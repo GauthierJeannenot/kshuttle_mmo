@@ -1,0 +1,51 @@
+/**
+ * Point d'entrée du serveur.
+ *
+ * Variables d'environnement (lues aussi depuis `server/.env` s'il existe) :
+ * - DATABASE_URL (obligatoire) : chaîne de connexion PostgreSQL.
+ * - PORT (optionnel) : port WebSocket, 8080 par défaut.
+ */
+
+import { existsSync } from "node:fs";
+import { config } from "./config.ts";
+import { consoleLogger, GameServer } from "./gateway.ts";
+import { PgCharacterStore } from "./persistence.ts";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  consoleLogger.error(
+    "DATABASE_URL manquante. Lancer PostgreSQL (npm run db:up) puis copier .env.example en .env.",
+  );
+  process.exit(1);
+}
+
+const port = process.env.PORT ? Number(process.env.PORT) : config.network.defaultPort;
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  consoleLogger.error(`PORT invalide : ${process.env.PORT}`);
+  process.exit(1);
+}
+
+let store: PgCharacterStore;
+try {
+  store = await PgCharacterStore.connect(databaseUrl);
+} catch (err) {
+  consoleLogger.error("connexion à PostgreSQL impossible (la base est-elle lancée ? npm run db:up)", err);
+  process.exit(1);
+}
+
+const server = new GameServer({ port, store });
+await server.start();
+
+let stopping = false;
+async function shutdown(signal: string): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  consoleLogger.info(`${signal} reçu, arrêt en cours...`);
+  await server.stop();
+  await store.close();
+  process.exit(0);
+}
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
