@@ -1,0 +1,112 @@
+# Intégration continue : vérifie chaque PR et chaque poussée sur main.
+# Trois tâches indépendantes : serveur (avec PostgreSQL), client, et un essai de bout en bout
+# où le test de fumée du client joue contre le vrai serveur.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Une nouvelle poussée sur la même branche annule la vérification précédente.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Identifiants de développement, les mêmes que server/docker-compose.yml.
+  DB_URL: postgres://mmo:mmo@localhost:5432/mmo
+
+jobs:
+  server:
+    name: Serveur (types, tests avec PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mmo
+          POSTGRES_PASSWORD: mmo
+          POSTGRES_DB: mmo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mmo -d mmo"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+        working-directory: server
+      # TEST_DATABASE_URL active les tests de persistance, sautés sinon.
+      - run: npm test
+        working-directory: server
+        env:
+          TEST_DATABASE_URL: ${{ env.DB_URL }}
+
+  client:
+    name: Client (types, tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+        working-directory: client
+      - run: npm test
+        working-directory: client
+      - run: npx vite build
+        working-directory: client
+
+  smoke:
+    name: Bout en bout (client contre le vrai serveur)
+    runs-on: ubuntu-latest
+    needs: [server, client]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mmo
+          POSTGRES_PASSWORD: mmo
+          POSTGRES_DB: mmo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mmo -d mmo"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Démarrer le serveur
+        working-directory: server
+        env:
+          DATABASE_URL: ${{ env.DB_URL }}
+          PORT: "8080"
+        run: |
+          nohup npx tsx src/main.ts > server.log 2>&1 &
+          # Attendre que le serveur écoute (migrations comprises), 30 s au plus.
+          for i in $(seq 1 60); do
+            grep -q "à l'écoute" server.log && exit 0
+            sleep 0.5
+          done
+          cat server.log
+          exit 1
+      - name: Test de fumée (prédiction, auto-combat, XP, butin)
+        working-directory: client
+        run: npx tsx dev/smoke.ts ws://localhost:8080
+      - name: Journal du serveur
+        if: always()
+        working-directory: server
+        run: cat server.log
