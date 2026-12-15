@@ -1,0 +1,63 @@
+/** Cadre du joueur : nom, rôle, niveau, PV, XP, monnaies, points à répartir. */
+import type { EntityState, SelfState } from "../../../shared/protocol";
+import { ROLE_LABELS } from "../game/labels";
+import { el } from "./dom";
+import { Memo } from "./window";
+
+export class PlayerFrame {
+  private readonly name: HTMLSpanElement;
+  private readonly level: HTMLSpanElement;
+  private readonly hpFill: HTMLDivElement;
+  private readonly hpText: HTMLSpanElement;
+  private readonly xpFill: HTMLDivElement;
+  private readonly xpText: HTMLSpanElement;
+  private readonly money: HTMLDivElement;
+  private readonly points: HTMLButtonElement;
+  private readonly memo = new Memo();
+
+  constructor(parent: HTMLElement, onOpenCharacter: () => void) {
+    this.name = el("span", { className: "pf-name" });
+    this.level = el("span", { className: "pf-level" });
+    this.hpFill = el("div", { className: "bar-fill hp" });
+    this.hpText = el("span", { className: "bar-text" });
+    this.xpFill = el("div", { className: "bar-fill xp" });
+    this.xpText = el("span", { className: "bar-text" });
+    this.money = el("div", { className: "pf-money" });
+    this.points = el("button", { type: "button", className: "pf-points", title: "Répartir (C)" });
+    this.points.addEventListener("click", onOpenCharacter);
+    parent.appendChild(
+      el(
+        "div",
+        { className: "player-frame" },
+        el("div", { className: "pf-head" }, this.level, this.name, this.points),
+        el("div", { className: "bar", title: "Points de vie" }, this.hpFill, this.hpText),
+        el("div", { className: "bar bar-xp", title: "Expérience" }, this.xpFill, this.xpText),
+        this.money,
+      ),
+    );
+  }
+
+  update(me: SelfState | null, entity: EntityState | undefined, name: string): void {
+    const hp = entity?.hp ?? 0;
+    const maxHp = entity?.maxHp ?? me?.stats.maxHp ?? 0;
+    const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.role, hp, maxHp, name]);
+    if (!this.memo.changed(sig)) return;
+    this.name.textContent = me ? `${name} · ${ROLE_LABELS[me.role]}` : name;
+    this.level.textContent = me ? String(me.level) : "–";
+    this.level.title = "Niveau";
+    const ratio = maxHp > 0 ? hp / maxHp : 0;
+    this.hpFill.style.width = `${Math.max(0, Math.min(1, ratio)) * 100}%`;
+    this.hpText.textContent = `${hp} / ${maxHp} PV`;
+    if (me) {
+      const xpRatio = me.xpToNext > 0 ? me.xp / me.xpToNext : 1;
+      this.xpFill.style.width = `${Math.max(0, Math.min(1, xpRatio)) * 100}%`;
+      this.xpText.textContent = me.xpToNext > 0 ? `${me.xp} / ${me.xpToNext} XP` : "Niveau maximum";
+      this.money.replaceChildren(
+        el("span", { className: "coin", title: "Monnaie courante" }, `◉ ${me.currency}`),
+        el("span", { className: "coin hunt", title: "Monnaie de chasse" }, `✦ ${me.huntCurrency}`),
+      );
+      this.points.hidden = me.unspentPoints <= 0;
+      this.points.textContent = `+${me.unspentPoints} point${me.unspentPoints > 1 ? "s" : ""}`;
+    }
+  }
+}

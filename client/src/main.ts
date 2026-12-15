@@ -1,16 +1,24 @@
 /**
  * Point d'entrée du client : écran de connexion, puis boucle de jeu.
  */
-import { PROTOCOL_VERSION } from "../../shared/protocol";
+import { CLOSE_CODES, PROTOCOL_VERSION } from "../../shared/protocol";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
+import { barSkills, skillBar } from "./game/skills";
 import { GameSession } from "./game/session";
 import { Connection } from "./net/connection";
 import { Renderer } from "./render/renderer";
 import { forgetSession, loadSession, saveSession } from "./storage";
+import { AutoConfigWindow } from "./ui/auto-config";
+import { CharacterWindow } from "./ui/character";
 import { ChatWindow } from "./ui/chat";
+import { CombatBar } from "./ui/combat-bar";
 import { Hud } from "./ui/hud";
+import { InventoryWindow } from "./ui/inventory";
 import { showLogin } from "./ui/login";
+import { ZoneMaps } from "./ui/map";
+import { NoticeArea } from "./ui/notices";
+import { PlayerFrame } from "./ui/player-frame";
 import "./style.css";
 
 const serverUrl = resolveServerUrl(window.location.search, import.meta.env.VITE_SERVER_URL);
@@ -31,7 +39,10 @@ async function start(): Promise<void> {
   view.className = "game";
   app.appendChild(view);
   const renderer = new Renderer(view);
-  const hud = new Hud(app);
+  const ui = document.createElement("div");
+  ui.className = "ui";
+  app.appendChild(ui);
+  const hud = new Hud(ui);
   const keyboard = new KeyboardInput();
   keyboard.attach(window);
 
@@ -40,7 +51,7 @@ async function start(): Promise<void> {
 
   const connection = new Connection({
     url: serverUrl,
-    hello: () => ({ t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token }),
+    hello: () => (token ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token } : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name }),
     onMessage: (msg) => session.onMessage(msg, performance.now()),
     onBadFrame: (raw) => console.warn("Trame serveur illisible ignorée :", raw.slice(0, 200)),
     onStatus: (status, detail) => {
@@ -49,7 +60,27 @@ async function start(): Promise<void> {
       if (status === "reconnecting") {
         session?.onDisconnected();
         hud.setLatency(null);
-        hud.showBanner("Connexion perdue, reconnexion en cours…", "warn");
+        hud.showBanner(`Connexion perdue, reconnexion en cours… (${detail ?? ""})`, "warn");
+      }
+    },
+    onClose: (code) => {
+      if (code === CLOSE_CODES.protocolMismatch) {
+        session?.onDisconnected();
+        hud.showBanner("Ce client n'est plus à jour pour ce serveur.", "error", undefined, {
+          label: "Recharger",
+          run: () => window.location.reload(),
+        });
+      } else if (code === CLOSE_CODES.connectedElsewhere) {
+        session?.onDisconnected();
+        hud.showBanner("Votre personnage s'est connecté ailleurs.", "error", undefined, {
+          label: "Reprendre ici",
+          run: () => {
+            hud.hideBanner();
+            connection.connect();
+          },
+        });
+      } else if (code === CLOSE_CODES.rateExceeded) {
+        hud.showBanner("Déconnecté : trop de messages envoyés. Reconnexion…", "warn");
       }
     },
   });
@@ -59,42 +90,131 @@ async function start(): Promise<void> {
       token = t;
       saveSession(localStorage, serverUrl, { name: login.name, token: t });
     },
-    onError: (code, message) => {
-      switch (code) {
+    onError: (e) => {
+      switch (e.code) {
         case "protocol_mismatch":
+          // La fermeture 4001 suit ; on arrête d'emblée pour ne pas réessayer.
           connection.stop("version incompatible");
-          hud.showBanner(`Version du client incompatible avec le serveur : ${message}`, "error", undefined, {
+          hud.showBanner(`Version du client incompatible avec le serveur : ${e.message}`, "error", undefined, {
             label: "Recharger",
             run: () => window.location.reload(),
           });
           break;
         case "server_full":
-          hud.showBanner("Serveur plein, nouvel essai automatique…", "warn");
+          if (e.retryAfterMs) connection.deferNextAttempt(e.retryAfterMs);
+          hud.showBanner(
+            `Serveur plein, nouvel essai ${e.retryAfterMs ? `dans ${Math.ceil(e.retryAfterMs / 1000)} s` : "automatique"}…`,
+            "warn",
+          );
           break;
         case "rate_limited":
-          hud.showBanner("Trop de messages envoyés, ralentissez.", "warn", 3000);
+          hud.showBanner(
+            `Trop de messages : ralentissez${e.retryAfterMs ? ` (${Math.ceil(e.retryAfterMs / 1000)} s)` : ""}.`,
+            "warn",
+            Math.max(2000, e.retryAfterMs ?? 0),
+          );
           break;
         case "bad_message":
-          console.warn("Le serveur a refusé un message :", message);
+          console.warn("Le serveur a refusé un message :", e.message);
           break;
       }
     },
   });
+  const state = session.state;
 
-  const chat = new ChatWindow(app, (text) => session.chat(text));
-  session.state.pushChat({ from: "Jeu", text: `Bienvenue, ${login.name}.`, system: true });
+  // --- Interface ---------------------------------------------------------------------
+  const playerName = () => state.selfEntity?.name ?? login.name;
+  const charWin = new CharacterWindow(ui, (stat, points) => session.assignPoints(stat, points));
+  const frame = new PlayerFrame(ui, () => charWin.open());
+  const maps = new ZoneMaps(ui, (pos) => session.moveTo(pos));
+  const notices = new NoticeArea(ui);
+  const autoWin = new AutoConfigWindow(ui, (config) => session.setAutoConfig(config));
+  const invWin = new InventoryWindow(ui, {
+    equip: (uid) => session.equip(uid),
+    unequip: (slot) => session.unequip(slot),
+  });
+  invWin.win.onClose = () => state.newItems.clear();
+  const combat = new CombatBar(ui, {
+    useSlot: (key) => useSlot(key),
+    toggleAuto: () => session.toggleAuto(),
+    openAutoConfig: () => (autoWin.win.visible ? autoWin.win.hide() : autoWin.open()),
+    toggleTarget: (type) => session.toggleAutoTarget(type),
+    targetAll: () => session.targetAllMonsters(),
+  });
+  const chat = new ChatWindow(
+    ui,
+    (channel, text) => session.chat(channel, text),
+    () => session.chatWaitMs(),
+  );
+  state.pushChat({ channel: "system", from: "Jeu", text: `Bienvenue, ${login.name}.` });
+  const koOverlay = document.createElement("div");
+  koOverlay.className = "ko-overlay";
+  koOverlay.textContent = "K.O. · réapparition imminente…";
+  koOverlay.hidden = true;
+  ui.appendChild(koOverlay);
 
-  // Souris : clic sur un monstre = attaquer ; survol = curseur.
-  const isMonster = (kind: string) => kind === "monster";
-  renderer.renderer.domElement.addEventListener("click", (e) => {
-    const id = renderer.pick(e.clientX, e.clientY, isMonster);
-    if (id) session.attack(id);
+  function useSlot(key: number): void {
+    const id = session.slotSkill(key);
+    if (!id) return;
+    const result = session.useSkill(id);
+    if (result !== "sent") combat.flash(key, performance.now());
+  }
+
+  // --- Clavier ---------------------------------------------------------------------------
+  window.addEventListener("keydown", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    if (e.repeat && !e.code.startsWith("Digit")) return;
+    const digit = /^Digit([1-6])$/.exec(e.code);
+    if (digit) {
+      e.preventDefault();
+      useSlot(Number(digit[1]));
+      return;
+    }
+    switch (e.key.toLowerCase()) {
+      case "enter":
+        e.preventDefault();
+        chat.focus();
+        break;
+      case "x":
+        session.toggleAuto();
+        break;
+      case "m":
+        maps.toggle();
+        break;
+      case "c":
+        if (charWin.win.visible) charWin.win.hide();
+        else charWin.open();
+        break;
+      case "i":
+        if (invWin.win.visible) invWin.win.hide();
+        else invWin.open();
+        break;
+      case "escape":
+        if (maps.expanded) maps.hide();
+        else if (autoWin.win.visible) autoWin.win.hide();
+        else if (invWin.win.visible) invWin.win.hide();
+        else if (charWin.win.visible) charWin.win.hide();
+        else session.select(null);
+        break;
+    }
   });
-  renderer.renderer.domElement.addEventListener("mousemove", (e) => {
-    const id = renderer.pick(e.clientX, e.clientY, isMonster);
-    renderer.renderer.domElement.style.cursor = id && !session.state.isDead(id) ? "crosshair" : "default";
+
+  // --- Souris ---------------------------------------------------------------------------------
+  // Clic gauche sur une entité : la sélectionner (monstre = cible des compétences et focus de l'auto).
+  // Survol d'un monstre : focus temporaire de l'auto-combat.
+  const canvas = renderer.renderer.domElement;
+  const notSelf = (id: string | null) => (id && id !== state.you ? id : null);
+  canvas.addEventListener("click", (e) => {
+    session.select(notSelf(renderer.pick(e.clientX, e.clientY)));
   });
-  renderer.renderer.domElement.addEventListener(
+  canvas.addEventListener("mousemove", (e) => {
+    const id = renderer.pick(e.clientX, e.clientY, (kind) => kind === "monster");
+    session.hover(id);
+    canvas.style.cursor = id && !state.isDead(id) ? "crosshair" : "default";
+  });
+  canvas.addEventListener("mouseleave", () => session.hover(null));
+  canvas.addEventListener(
     "wheel",
     (e) => {
       e.preventDefault();
@@ -106,29 +226,66 @@ async function start(): Promise<void> {
 
   connection.connect();
 
+  // --- Boucle d'affichage -------------------------------------------------------------------------
   let last = performance.now();
-  const frame = (now: number) => {
+  const loop = (now: number) => {
     const dt = Math.min(250, now - last);
     last = now;
     session.update(dt, keyboard.worldDir(), now);
-    const s = session.state;
-    if (s.zone && s.zone.id !== renderedZone) {
-      renderer.setZone(s.zone);
-      renderedZone = s.zone.id;
+    if (state.zone && state.zone.id !== renderedZone) {
+      renderer.setZone(state.zone);
+      renderedZone = state.zone.id;
     }
+    const entities = state.renderEntities(now);
+    const byId = new Map(entities.map((e) => [e.id, e]));
+    const taggedByOther = (e: (typeof entities)[number]) =>
+      state.isTaggedByOther(e) ? (state.latest.get(e.taggedBy!)?.name ?? "un autre joueur") : null;
     renderer.render({
-      entities: s.renderEntities(now),
-      you: s.you,
-      target: s.target,
-      isDead: (id) => s.isDead(id),
-      floaters: s.floaters,
+      entities,
+      you: state.you,
+      target: state.target,
+      hovered: session.focus.hovered,
+      moveTarget: state.moveTarget,
+      isDead: (id) => state.isDead(id),
+      taggedByOther,
+      floaters: state.floaters,
       now,
     });
-    hud.setLatency(s.latency.smoothedRtt);
-    chat.update(s.chat);
-    requestAnimationFrame(frame);
+
+    koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
+    const me = state.me;
+    frame.update(me, state.selfEntity, playerName());
+    if (me) {
+      const slots = skillBar(state.skills, me.role, me.level, me.cooldownsUntil, state.wallClock.serverNow(now));
+      combat.update({
+        slots,
+        autoEnabled: state.auto.enabled,
+        autoPending: state.auto.hasPending,
+        config: state.auto.config,
+        monsterTypes: state.monsterTypes,
+        now,
+      });
+      autoWin.update(state.auto.config, barSkills(state.skills, me.role), me.level, state.monsterTypes);
+    }
+    maps.update(
+      {
+        zone: state.zone,
+        entities: [...byId.values()],
+        you: state.you,
+        moveTarget: state.moveTarget,
+        isTaggedByOther: (e) => state.isTaggedByOther(e),
+        isDead: (id) => state.isDead(id),
+      },
+      now,
+    );
+    charWin.update(me, playerName());
+    invWin.update(state.inventory, me, state.newItems);
+    notices.update(state.notices);
+    hud.setLatency(state.latency.smoothedRtt);
+    chat.update(state.chat);
+    requestAnimationFrame(loop);
   };
-  requestAnimationFrame(frame);
+  requestAnimationFrame(loop);
 }
 
 start().catch((err) => {

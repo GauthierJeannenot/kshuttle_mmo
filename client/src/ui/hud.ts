@@ -1,4 +1,4 @@
-/** Bandeau d'état : connexion, latence, erreurs. */
+/** Bandeau d'état : connexion, latence, messages importants (erreurs, reconnexion). */
 import type { ConnectionStatus } from "../net/connection";
 import { el } from "./dom";
 
@@ -24,7 +24,11 @@ export class Hud {
     root.append(
       el("div", { className: "hud" }, this.status, this.ping),
       this.banner,
-      el("div", { className: "help" }, "ZQSD / flèches : se déplacer · clic sur un monstre : attaquer · molette : zoom · Entrée : chat"),
+      el(
+        "div",
+        { className: "help" },
+        "ZQSD : se déplacer · 1-6 : compétences · clic : cibler · X : auto-combat (clic droit : réglages) · M : carte · C : personnage · I : inventaire · Entrée : chat",
+      ),
     );
     this.setStatus("idle");
   }

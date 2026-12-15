@@ -1,7 +1,8 @@
 /**
  * Test de fumée sans rendu : un client Node utilise la même logique que le navigateur
  * (GameSession) contre un serveur (factice par défaut), se déplace puis s'arrête,
- * et mesure l'écart entre position prédite et position serveur.
+ * mesure l'écart entre position prédite et position serveur, puis active le combat
+ * automatique et attend de l'XP.
  *
  * Lancement : `npm run smoke` (serveur factice démarré à part), ou
  * `npx tsx dev/smoke.ts ws://localhost:8080` pour viser un autre serveur.
@@ -66,10 +67,27 @@ async function main() {
   console.log(`Écart prédit/serveur à l'arrêt : ${gap.toFixed(4)} tuile`);
   console.log(`Plus grande correction visuelle pendant le trajet : ${maxOffset.toFixed(4)} tuile`);
   console.log(`Intentions en attente : ${s.predictor.pending.length} · latence : ${s.latency.smoothedRtt?.toFixed(0)} ms`);
-  clearInterval(loop);
-  ws.close();
   if (gap > 0.01 || s.predictor.pending.length > 0 || maxOffset > 0.01) {
     console.error("ÉCHEC : écart final, intentions jamais acquittées ou corrections pendant le trajet.");
+    process.exit(1);
+  }
+
+  // Combat automatique : on l'active et on attend de l'XP (ou un niveau) pendant 20 s au plus.
+  const before = { level: s.me!.level, xp: s.me!.xp };
+  if (!s.auto.enabled) session.toggleAuto(performance.now());
+  const t1 = performance.now();
+  while (performance.now() - t1 < 20000) {
+    const me = s.me!;
+    if (me.level > before.level || me.xp > before.xp) break;
+    await wait(200);
+  }
+  const me = s.me!;
+  console.log(`Auto-combat : ${s.auto.enabled ? "actif" : "inactif"} · niveau ${before.level} → ${me.level}, XP ${before.xp} → ${me.xp}`);
+  console.log(`Inventaire : ${s.inventory.length} objets · notifications : ${s.notices.map((n) => n.text).join(" | ") || "aucune"}`);
+  clearInterval(loop);
+  ws.close();
+  if (me.level === before.level && me.xp === before.xp) {
+    console.error("ÉCHEC : aucune XP gagnée par le combat automatique.");
     process.exit(1);
   }
   console.log("OK");

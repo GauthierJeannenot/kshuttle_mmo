@@ -1,4 +1,6 @@
 /** Écran de connexion : choix du nom. */
+import { LIMITS } from "../../../shared/protocol";
+import { cleanText, validateName } from "../game/text";
 import { el } from "./dom";
 
 export interface LoginResult {
@@ -7,15 +9,6 @@ export interface LoginResult {
   fresh: boolean;
 }
 
-export const NAME_MAX_LENGTH = 20;
-
-/** Nettoie et valide un nom ; renvoie un message d'erreur ou null. */
-export function validateName(raw: string): string | null {
-  const name = raw.trim();
-  if (name.length < 2) return "Le nom doit faire au moins 2 caractères.";
-  if (name.length > NAME_MAX_LENGTH) return `Le nom doit faire au plus ${NAME_MAX_LENGTH} caractères.`;
-  return null;
-}
 
 export function showLogin(
   root: HTMLElement,
@@ -24,7 +17,7 @@ export function showLogin(
   return new Promise((resolve) => {
     const input = el("input", {
       type: "text",
-      maxLength: NAME_MAX_LENGTH,
+      maxLength: LIMITS.nameMax,
       value: opts.savedName ?? "",
       placeholder: "Nom du personnage",
       autocomplete: "off",
@@ -38,7 +31,7 @@ export function showLogin(
       "form",
       { className: "login-card" },
       el("h1", {}, "Projet MMO"),
-      el("p", { className: "login-sub" }, "Socle technique · visuels provisoires"),
+      el("p", { className: "login-sub" }, "Boucle de base · visuels provisoires"),
       el("label", {}, "Nom", input),
       error,
       el("div", { className: "login-actions" }, play, fresh),
@@ -57,7 +50,7 @@ export function showLogin(
         return;
       }
       screen.remove();
-      resolve({ name: input.value.trim(), fresh: isFresh });
+      resolve({ name: cleanText(input.value), fresh: isFresh });
     };
     form.addEventListener("submit", (e) => {
       e.preventDefault();

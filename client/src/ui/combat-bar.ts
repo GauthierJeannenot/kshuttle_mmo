@@ -1,0 +1,134 @@
+/**
+ * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 6, et sélection des monstres
+ * de l'auto-combat en un clic (puces des types vus dans la zone).
+ */
+import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
+import { isTargetSelected } from "../game/autocombat";
+import type { SkillSlot } from "../game/skills";
+import { formatCooldown } from "../game/skills";
+import type { MonsterTypeInfo } from "../game/state";
+import { el } from "./dom";
+import { Memo } from "./window";
+
+export interface CombatBarActions {
+  useSlot(key: number): void;
+  toggleAuto(): void;
+  openAutoConfig(): void;
+  toggleTarget(type: MonsterTypeId): void;
+  targetAll(): void;
+}
+
+const TARGET_TEXT: Record<"self" | "enemy" | "ally", string> = { self: "sur soi", enemy: "sur un monstre", ally: "sur un allié" };
+
+interface SlotEls {
+  root: HTMLButtonElement;
+  shade: HTMLDivElement;
+  timer: HTMLSpanElement;
+}
+
+export class CombatBar {
+  private readonly chips: HTMLDivElement;
+  private readonly slotsRow: HTMLDivElement;
+  private readonly autoBtn: HTMLButtonElement;
+  private slotEls: SlotEls[] = [];
+  private readonly slotsMemo = new Memo();
+  private readonly chipsMemo = new Memo();
+  private readonly autoMemo = new Memo();
+  private readonly flashUntil = new Map<number, number>();
+
+  constructor(
+    parent: HTMLElement,
+    private readonly actions: CombatBarActions,
+  ) {
+    this.chips = el("div", { className: "target-chips" });
+    this.autoBtn = el("button", { type: "button", className: "auto-btn", title: "Clic : activer/couper (X) · clic droit : réglages" });
+    this.autoBtn.addEventListener("click", () => actions.toggleAuto());
+    this.autoBtn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      actions.openAutoConfig();
+    });
+    this.slotsRow = el("div", { className: "skill-slots" });
+    parent.appendChild(el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow)));
+  }
+
+  /** Signale visuellement un emplacement (refus local : verrouillé, en recharge…). */
+  flash(key: number, now: number): void {
+    this.flashUntil.set(key, now + 350);
+  }
+
+  update(view: {
+    slots: SkillSlot[];
+    autoEnabled: boolean;
+    autoPending: boolean;
+    config: AutoCombatConfig;
+    monsterTypes: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>;
+    now: number;
+  }): void {
+    this.autoBtn.classList.toggle("on", view.autoEnabled);
+    this.autoBtn.classList.toggle("pending", view.autoPending);
+    if (this.autoMemo.changed(String(view.autoEnabled))) {
+      this.autoBtn.replaceChildren(el("span", { className: "auto-label" }, "Auto"), el("span", { className: "auto-state" }, view.autoEnabled ? "activé" : "coupé"));
+    }
+
+    const sig = JSON.stringify(view.slots.map((s) => [s.skill.id, s.locked]));
+    if (this.slotsMemo.changed(sig)) this.buildSlots(view.slots);
+    view.slots.forEach((s, i) => {
+      const e = this.slotEls[i];
+      if (!e) return;
+      e.shade.style.height = `${s.cooldownFraction * 100}%`;
+      e.timer.textContent = s.locked ? "" : formatCooldown(s.cooldownMs);
+      e.root.classList.toggle("cooling", s.cooldownMs > 0);
+      e.root.classList.toggle("flash", (this.flashUntil.get(s.key) ?? 0) > view.now);
+    });
+
+    this.updateChips(view.config, view.monsterTypes);
+  }
+
+  private buildSlots(slots: SkillSlot[]): void {
+    this.slotEls = slots.map((s) => {
+      const shade = el("div", { className: "slot-shade" });
+      const timer = el("span", { className: "slot-timer" });
+      const root = el(
+        "button",
+        {
+          type: "button",
+          className: `skill-slot${s.locked ? " locked" : ""}`,
+          title: `${s.skill.name} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${s.skill.range > 0 ? ` · portée ${s.skill.range}` : ""} · recharge ${s.skill.cooldownMs / 1000} s${s.locked ? ` · niveau ${s.skill.unlockLevel} requis` : ""}`,
+        },
+        el("span", { className: "slot-key" }, String(s.key)),
+        el("span", { className: "slot-name" }, s.skill.name),
+        s.locked ? el("span", { className: "slot-lock" }, `Nv ${s.skill.unlockLevel}`) : "",
+        shade,
+        timer,
+      );
+      root.addEventListener("click", () => this.actions.useSlot(s.key));
+      return { root, shade, timer };
+    });
+    this.slotsRow.replaceChildren(...this.slotEls.map((e) => e.root));
+  }
+
+  private updateChips(config: AutoCombatConfig, types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
+    const known = [...types.values()].sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
+    // Types choisis mais pas vus dans la zone : affichés quand même pour pouvoir les retirer.
+    const extra = config.targets === "all" ? [] : config.targets.filter((t) => !types.has(t));
+    const sig = JSON.stringify([config.targets, known.map((k) => [k.id, k.minLevel, k.maxLevel]), extra]);
+    if (!this.chipsMemo.changed(sig)) return;
+    const all = el("button", { type: "button", className: `chip${config.targets === "all" ? " on" : ""}`, title: "Chasser tous les monstres" }, "Tous");
+    all.addEventListener("click", () => this.actions.targetAll());
+    const chips = [
+      ...known.map((t) => ({ id: t.id, label: t.name, levels: t.minLevel === t.maxLevel ? `Nv ${t.minLevel}` : `Nv ${t.minLevel}-${t.maxLevel}` })),
+      ...extra.map((id) => ({ id, label: id, levels: "absent" })),
+    ].map((t) => {
+      const on = config.targets !== "all" && isTargetSelected(config.targets, t.id);
+      const b = el(
+        "button",
+        { type: "button", className: `chip${on ? " on" : ""}`, title: on ? "Retirer de la chasse" : config.targets === "all" ? "Ne chasser que ce type" : "Ajouter à la chasse" },
+        t.label,
+        el("small", {}, ` ${t.levels}`),
+      );
+      b.addEventListener("click", () => this.actions.toggleTarget(t.id));
+      return b;
+    });
+    this.chips.replaceChildren(el("span", { className: "chips-label" }, "Chasser :"), all, ...chips);
+  }
+}

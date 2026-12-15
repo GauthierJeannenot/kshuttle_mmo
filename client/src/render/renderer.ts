@@ -15,7 +15,13 @@ export interface RenderView {
   entities: EntityState[];
   you: EntityId | null;
   target: EntityId | null;
+  /** Monstre survolé (focus temporaire de l'auto-combat). */
+  hovered: EntityId | null;
+  /** Destination d'un `move_to` en cours. */
+  moveTarget: Vec2 | null;
   isDead: (id: EntityId) => boolean;
+  /** Nom du joueur à qui le monstre est attribué, s'il ne s'agit pas de nous. */
+  taggedByOther: (e: EntityState) => string | null;
   floaters: Floater[];
   now: number;
 }
@@ -29,9 +35,13 @@ const COLORS = {
   self: 0xf0c44c,
   player: 0x5aa0e6,
   monster: 0xd9544f,
+  /** Monstre attribué à un autre joueur : terne, pour ne pas inviter à le frapper. */
+  taggedOther: 0x8f7fa8,
   npc: 0x6cc28a,
   dead: 0x666666,
   target: 0xffe066,
+  hover: 0xffffff,
+  destination: 0xffffff,
 } as const;
 
 /** Taille de la vue, en tuiles visibles verticalement, au zoom 1. */
@@ -46,6 +56,7 @@ interface EntityVisual {
   label: HTMLDivElement;
   hpFill: HTMLDivElement;
   nameEl: HTMLSpanElement;
+  tagEl: HTMLSpanElement;
 }
 
 export class Renderer {
@@ -57,6 +68,8 @@ export class Renderer {
   private readonly entities = new Map<EntityId, EntityVisual>();
   private readonly floaterEls = new Map<number, HTMLDivElement>();
   private readonly targetRing: THREE.Mesh;
+  private readonly hoverRing: THREE.Mesh;
+  private readonly destination: THREE.Mesh;
   private readonly raycaster = new THREE.Raycaster();
   private readonly cameraTarget = new THREE.Vector3();
   private cameraInitialized = false;
@@ -94,6 +107,21 @@ export class Renderer {
     this.targetRing.position.y = 0.02;
     this.targetRing.visible = false;
     this.scene.add(this.targetRing);
+
+    this.hoverRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.47, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: COLORS.hover, transparent: true, opacity: 0.7 }),
+    );
+    this.hoverRing.position.y = 0.03;
+    this.hoverRing.visible = false;
+    this.scene.add(this.hoverRing);
+
+    this.destination = new THREE.Mesh(
+      new THREE.RingGeometry(0.15, 0.3, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: COLORS.destination, transparent: true, opacity: 0.8 }),
+    );
+    this.destination.visible = false;
+    this.scene.add(this.destination);
 
     this.resize();
   }
@@ -170,6 +198,15 @@ export class Renderer {
     const target = view.target ? view.entities.find((e) => e.id === view.target) : undefined;
     this.targetRing.visible = !!target;
     if (target) this.targetRing.position.set(target.pos.x, 0.02, target.pos.y);
+    const hovered = view.hovered && view.hovered !== view.target ? view.entities.find((e) => e.id === view.hovered) : undefined;
+    this.hoverRing.visible = !!hovered;
+    if (hovered) this.hoverRing.position.set(hovered.pos.x, 0.03, hovered.pos.y);
+    this.destination.visible = !!view.moveTarget;
+    if (view.moveTarget) {
+      this.destination.position.set(view.moveTarget.x, 0.03, view.moveTarget.y);
+      const pulse = 1 + 0.25 * Math.sin(view.now / 180);
+      this.destination.scale.set(pulse, 1, pulse);
+    }
 
     const me = view.you ? view.entities.find((e) => e.id === view.you) : undefined;
     if (me) this.follow(me.pos);
@@ -232,12 +269,15 @@ export class Renderer {
       this.entities.set(e.id, v);
     }
     const dead = view.isDead(e.id);
-    const base = e.id === view.you ? COLORS.self : COLORS[e.kind];
+    const tagger = view.taggedByOther(e);
+    const base = e.id === view.you ? COLORS.self : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
+    v.label.classList.toggle("tagged-other", tagger !== null);
+    v.tagEl.textContent = tagger !== null ? `à ${tagger}` : "";
     v.group.position.set(e.pos.x, 0, e.pos.y);
     // facing en radians dans le plan monde : (cos f, sin f) → rotation.y = -f.
     v.group.rotation.set(0, -e.facing, dead ? Math.PI / 2.4 : 0);
-    v.nameEl.textContent = e.name;
+    v.nameEl.textContent = e.kind === "npc" ? e.name : `${e.name} · ${e.level}`;
     const ratio = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 0;
     v.hpFill.style.width = `${ratio * 100}%`;
     v.hpFill.className = `hp-fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
@@ -262,9 +302,11 @@ export class Renderer {
     const hpFill = document.createElement("div");
     hpFill.className = "hp-fill high";
     bar.appendChild(hpFill);
-    label.append(nameEl, bar);
+    const tagEl = document.createElement("span");
+    tagEl.className = "label-tag";
+    label.append(nameEl, bar, tagEl);
     this.overlay.appendChild(label);
-    return { group, body, material, kind: e.kind, label, hpFill, nameEl };
+    return { group, body, material, kind: e.kind, label, hpFill, nameEl, tagEl };
   }
 
   private removeEntity(id: EntityId, v: EntityVisual): void {
