@@ -1,0 +1,80 @@
+/**
+ * Test de fumée sans rendu : un client Node utilise la même logique que le navigateur
+ * (GameSession) contre un serveur (factice par défaut), se déplace puis s'arrête,
+ * et mesure l'écart entre position prédite et position serveur.
+ *
+ * Lancement : `npm run smoke` (serveur factice démarré à part), ou
+ * `npx tsx dev/smoke.ts ws://localhost:8080` pour viser un autre serveur.
+ */
+import WebSocket from "ws";
+import { PROTOCOL_VERSION, type ClientMessage, type Vec2 } from "../../shared/protocol";
+import { GameSession } from "../src/game/session";
+import { parseServerMessage } from "../src/net/messages";
+
+const url = process.argv[2] ?? "ws://localhost:8090";
+const ws = new WebSocket(url);
+const sender = {
+  get isOpen() {
+    return ws.readyState === WebSocket.OPEN;
+  },
+  send(msg: ClientMessage) {
+    if (!this.isOpen) return false;
+    ws.send(JSON.stringify(msg));
+    return true;
+  },
+};
+const session = new GameSession(sender);
+const t0 = performance.now();
+ws.on("open", () => sender.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Fumee" }));
+ws.on("message", (raw) => {
+  const msg = parseServerMessage(String(raw));
+  if (msg) session.onMessage(msg, performance.now());
+});
+
+let maxOffset = 0;
+let dir: Vec2 = { x: 0, y: 0 };
+let last = performance.now();
+const loop = setInterval(() => {
+  const now = performance.now();
+  session.update(now - last, dir, now);
+  last = now;
+  const p = session.state.predictor;
+  maxOffset = Math.max(maxOffset, Math.hypot(p.visualOffset.x, p.visualOffset.y));
+}, 16);
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function main() {
+  while (!session.state.canMove()) {
+    if (performance.now() - t0 > 5000) throw new Error(`Pas de welcome/instantané depuis ${url}`);
+    await wait(50);
+  }
+  const start = { ...session.state.predictor.pos! };
+  // Deux tours d'un petit carré (≈ 6 s de déplacement continu).
+  for (let lap = 0; lap < 2; lap++) {
+    for (const d of [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }]) {
+      dir = d;
+      await wait(700);
+    }
+  }
+  dir = { x: 0, y: 0 };
+  await wait(1500);
+  const s = session.state;
+  const predicted = s.predictor.pos!;
+  const server = s.self!.pos;
+  const gap = Math.hypot(predicted.x - server.x, predicted.y - server.y);
+  console.log(`Départ (${start.x.toFixed(2)}, ${start.y.toFixed(2)}) → arrivée prédite (${predicted.x.toFixed(2)}, ${predicted.y.toFixed(2)})`);
+  console.log(`Écart prédit/serveur à l'arrêt : ${gap.toFixed(4)} tuile`);
+  console.log(`Plus grande correction visuelle pendant le trajet : ${maxOffset.toFixed(4)} tuile`);
+  console.log(`Intentions en attente : ${s.predictor.pending.length} · latence : ${s.latency.smoothedRtt?.toFixed(0)} ms`);
+  clearInterval(loop);
+  ws.close();
+  if (gap > 0.01 || s.predictor.pending.length > 0 || maxOffset > 0.01) {
+    console.error("ÉCHEC : écart final, intentions jamais acquittées ou corrections pendant le trajet.");
+    process.exit(1);
+  }
+  console.log("OK");
+}
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

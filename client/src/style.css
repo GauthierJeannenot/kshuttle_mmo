@@ -1,0 +1,65 @@
+/* Styles provisoires du socle client. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1b2030; color: #e8ecf4;
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app { position: relative; width: 100%; height: 100%; }
+button { font: inherit; cursor: pointer; border: 0; border-radius: 6px; padding: 8px 14px;
+  background: #f0c44c; color: #1b2030; font-weight: 600; }
+button.secondary { background: transparent; color: #c9d1e0; border: 1px solid #4a5370; }
+input { font: inherit; }
+
+/* Connexion */
+.login-screen { position: absolute; inset: 0; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 30%, #2c3550, #141826); z-index: 10; }
+.login-card { width: min(360px, 90vw); padding: 28px; border-radius: 12px; background: #232a3d;
+  box-shadow: 0 10px 40px #0008; display: flex; flex-direction: column; gap: 12px; }
+.login-card h1 { margin: 0; font-size: 24px; }
+.login-sub, .login-server { margin: 0; color: #8d97b0; font-size: 12px; }
+.login-card label { display: flex; flex-direction: column; gap: 6px; }
+.login-card input { padding: 9px 10px; border-radius: 6px; border: 1px solid #4a5370;
+  background: #161b29; color: inherit; }
+.login-error { margin: 0; min-height: 1.2em; color: #ff8a80; font-size: 13px; }
+.login-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Jeu */
+.game { position: absolute; inset: 0; }
+.game canvas { display: block; }
+.overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.label { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center;
+  gap: 2px; white-space: nowrap; font-size: 12px; text-shadow: 0 1px 2px #000; }
+.label.is-self .label-name { color: #f0c44c; font-weight: 700; }
+.label-monster .label-name { color: #ffb3ad; }
+.label.is-dead { opacity: 0.45; }
+.hp-bar { width: 40px; height: 5px; background: #0009; border-radius: 3px; overflow: hidden; }
+.hp-fill { height: 100%; transition: width 120ms linear; }
+.hp-fill.high { background: #5fd068; }
+.hp-fill.mid { background: #f0c44c; }
+.hp-fill.low { background: #e5534b; }
+.floater { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 16px;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000; white-space: nowrap; }
+.floater-damage { color: #ffdf5d; }
+.floater-death { color: #ff6b6b; }
+.floater-respawn { color: #8ff0a4; }
+
+/* Interface */
+.hud { position: absolute; top: 10px; right: 10px; display: flex; gap: 12px; padding: 6px 10px;
+  border-radius: 6px; background: #0009; font-size: 12px; }
+.hud-status[data-status="open"] { color: #8ff0a4; }
+.hud-status[data-status="reconnecting"], .hud-status[data-status="connecting"] { color: #f0c44c; }
+.hud-status[data-status="stopped"] { color: #ff8a80; }
+.hud-ping[data-level="good"] { color: #8ff0a4; }
+.hud-ping[data-level="ok"] { color: #f0c44c; }
+.hud-ping[data-level="bad"] { color: #ff8a80; }
+.banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 8px 14px;
+  border-radius: 6px; background: #000c; z-index: 5; }
+.banner-warn { border: 1px solid #f0c44c; }
+.banner-error { border: 1px solid #ff6b6b; }
+.help { position: absolute; bottom: 10px; right: 10px; font-size: 11px; color: #a8b1c7;
+  background: #0007; padding: 4px 8px; border-radius: 4px; }
+.chat { position: absolute; left: 10px; bottom: 10px; width: min(380px, 60vw); display: flex;
+  flex-direction: column; gap: 4px; }
+.chat-log { max-height: 180px; overflow-y: auto; padding: 6px 8px; border-radius: 6px; background: #0008;
+  font-size: 13px; }
+.chat-line.system { color: #a8b1c7; font-style: italic; }
+.chat input { padding: 6px 8px; border-radius: 6px; border: 1px solid #4a5370; background: #0009;
+  color: inherit; }

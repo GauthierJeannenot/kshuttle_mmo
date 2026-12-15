@@ -1,0 +1,318 @@
+/**
+ * Rendu three.js en vue isométrique (caméra orthographique), formes simples provisoires.
+ *
+ * Repère : la position monde (x, y) devient (x, 0, y) dans la scène ; une tuile (i, j)
+ * couvre [i, i+1] × [j, j+1]. La caméra regarde depuis (+x, +y, +z) : le haut de l'écran
+ * correspond à la direction monde (-1, -1), ce que suppose `screenToWorldDir`.
+ *
+ * Noms, barres de PV et textes flottants sont des éléments HTML superposés.
+ */
+import * as THREE from "three";
+import type { EntityId, EntityKind, EntityState, Vec2, ZoneInfo } from "../../../shared/protocol";
+import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
+
+export interface RenderView {
+  entities: EntityState[];
+  you: EntityId | null;
+  target: EntityId | null;
+  isDead: (id: EntityId) => boolean;
+  floaters: Floater[];
+  now: number;
+}
+
+/** Couleurs provisoires. */
+const COLORS = {
+  background: 0x1b2030,
+  floorA: 0x5b7a4a,
+  floorB: 0x56744a,
+  wall: 0x7d7468,
+  self: 0xf0c44c,
+  player: 0x5aa0e6,
+  monster: 0xd9544f,
+  npc: 0x6cc28a,
+  dead: 0x666666,
+  target: 0xffe066,
+} as const;
+
+/** Taille de la vue, en tuiles visibles verticalement, au zoom 1. */
+const VIEW_HEIGHT = 14;
+const CAMERA_DISTANCE = 40;
+
+interface EntityVisual {
+  group: THREE.Group;
+  body: THREE.Mesh;
+  material: THREE.MeshLambertMaterial;
+  kind: EntityKind;
+  label: HTMLDivElement;
+  hpFill: HTMLDivElement;
+  nameEl: HTMLSpanElement;
+}
+
+export class Renderer {
+  readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.OrthographicCamera;
+  private readonly overlay: HTMLDivElement;
+  private readonly zoneGroup = new THREE.Group();
+  private readonly entities = new Map<EntityId, EntityVisual>();
+  private readonly floaterEls = new Map<number, HTMLDivElement>();
+  private readonly targetRing: THREE.Mesh;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly cameraTarget = new THREE.Vector3();
+  private cameraInitialized = false;
+  private zoom = 1;
+  private width = 1;
+  private height = 1;
+  private readonly geometries = {
+    player: new THREE.CylinderGeometry(0.28, 0.32, 0.9, 16).translate(0, 0.45, 0),
+    monster: new THREE.DodecahedronGeometry(0.36).translate(0, 0.36, 0),
+    npc: new THREE.BoxGeometry(0.5, 0.8, 0.5).translate(0, 0.4, 0),
+    nose: new THREE.ConeGeometry(0.1, 0.25, 8).rotateZ(-Math.PI / 2),
+  };
+
+  constructor(private readonly container: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setClearColor(COLORS.background);
+    container.appendChild(this.renderer.domElement);
+
+    this.overlay = document.createElement("div");
+    this.overlay.className = "overlay";
+    container.appendChild(this.overlay);
+
+    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+    this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x403830, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(10, 20, 4);
+    this.scene.add(sun);
+    this.scene.add(this.zoneGroup);
+
+    this.targetRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.48, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: COLORS.target }),
+    );
+    this.targetRing.position.y = 0.02;
+    this.targetRing.visible = false;
+    this.scene.add(this.targetRing);
+
+    this.resize();
+  }
+
+  resize(): void {
+    this.width = Math.max(1, this.container.clientWidth);
+    this.height = Math.max(1, this.container.clientHeight);
+    this.renderer.setSize(this.width, this.height);
+    this.updateProjection();
+  }
+
+  /** Zoom par la molette, borné. */
+  zoomBy(factor: number): void {
+    this.zoom = Math.min(2.5, Math.max(0.5, this.zoom * factor));
+    this.updateProjection();
+  }
+
+  setZone(zone: ZoneInfo): void {
+    for (const child of [...this.zoneGroup.children]) {
+      this.zoneGroup.remove(child);
+      if (child instanceof THREE.InstancedMesh) child.dispose();
+    }
+    let floors = 0;
+    let walls = 0;
+    for (let y = 0; y < zone.height; y++) {
+      for (let x = 0; x < zone.width; x++) {
+        if ((zone.tiles[y]?.[x] ?? 1) === 0) floors++;
+        else walls++;
+      }
+    }
+    const floor = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 0.2, 1),
+      new THREE.MeshLambertMaterial({ color: 0xffffff }),
+      Math.max(1, floors),
+    );
+    const wall = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshLambertMaterial({ color: COLORS.wall }),
+      Math.max(1, walls),
+    );
+    floor.count = floors;
+    wall.count = walls;
+    const m = new THREE.Matrix4();
+    const color = new THREE.Color();
+    let fi = 0;
+    let wi = 0;
+    for (let y = 0; y < zone.height; y++) {
+      for (let x = 0; x < zone.width; x++) {
+        if ((zone.tiles[y]?.[x] ?? 1) === 0) {
+          m.makeTranslation(x + 0.5, -0.1, y + 0.5);
+          floor.setMatrixAt(fi, m);
+          floor.setColorAt(fi, color.setHex((x + y) % 2 === 0 ? COLORS.floorA : COLORS.floorB));
+          fi++;
+        } else {
+          m.makeTranslation(x + 0.5, 0.5, y + 0.5);
+          wall.setMatrixAt(wi++, m);
+        }
+      }
+    }
+    this.zoneGroup.add(floor, wall);
+    this.cameraInitialized = false;
+  }
+
+  render(view: RenderView): void {
+    const seen = new Set<EntityId>();
+    for (const e of view.entities) {
+      seen.add(e.id);
+      this.updateEntity(e, view);
+    }
+    for (const [id, v] of this.entities) {
+      if (!seen.has(id)) this.removeEntity(id, v);
+    }
+
+    const target = view.target ? view.entities.find((e) => e.id === view.target) : undefined;
+    this.targetRing.visible = !!target;
+    if (target) this.targetRing.position.set(target.pos.x, 0.02, target.pos.y);
+
+    const me = view.you ? view.entities.find((e) => e.id === view.you) : undefined;
+    if (me) this.follow(me.pos);
+    this.updateProjection();
+    this.renderer.render(this.scene, this.camera);
+
+    this.updateLabels(view);
+    this.updateFloaters(view);
+  }
+
+  /** Entité sous le pointeur (coordonnées client), ou null. */
+  pick(clientX: number, clientY: number, filter?: (kind: EntityKind) => boolean): EntityId | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const bodies: THREE.Object3D[] = [];
+    for (const v of this.entities.values()) if (!filter || filter(v.kind)) bodies.push(v.body);
+    const hit = this.raycaster.intersectObjects(bodies, false)[0];
+    return (hit?.object.userData.entityId as EntityId | undefined) ?? null;
+  }
+
+  dispose(): void {
+    for (const [id, v] of this.entities) this.removeEntity(id, v);
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+    this.overlay.remove();
+  }
+
+  private updateProjection(): void {
+    const h = VIEW_HEIGHT / this.zoom;
+    const w = h * (this.width / this.height);
+    this.camera.left = -w / 2;
+    this.camera.right = w / 2;
+    this.camera.top = h / 2;
+    this.camera.bottom = -h / 2;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private follow(pos: Vec2): void {
+    const goal = new THREE.Vector3(pos.x, 0, pos.y);
+    if (!this.cameraInitialized) {
+      this.cameraTarget.copy(goal);
+      this.cameraInitialized = true;
+    } else {
+      this.cameraTarget.lerp(goal, 0.15);
+    }
+    const d = CAMERA_DISTANCE / Math.sqrt(3);
+    this.camera.position.set(this.cameraTarget.x + d, d, this.cameraTarget.z + d);
+    this.camera.lookAt(this.cameraTarget);
+  }
+
+  private updateEntity(e: EntityState, view: RenderView): void {
+    let v = this.entities.get(e.id);
+    if (!v || v.kind !== e.kind) {
+      if (v) this.removeEntity(e.id, v);
+      v = this.createEntity(e);
+      this.entities.set(e.id, v);
+    }
+    const dead = view.isDead(e.id);
+    const base = e.id === view.you ? COLORS.self : COLORS[e.kind];
+    v.material.color.setHex(dead ? COLORS.dead : base);
+    v.group.position.set(e.pos.x, 0, e.pos.y);
+    // facing en radians dans le plan monde : (cos f, sin f) → rotation.y = -f.
+    v.group.rotation.set(0, -e.facing, dead ? Math.PI / 2.4 : 0);
+    v.nameEl.textContent = e.name;
+    const ratio = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 0;
+    v.hpFill.style.width = `${ratio * 100}%`;
+    v.hpFill.className = `hp-fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
+  }
+
+  private createEntity(e: EntityState): EntityVisual {
+    const material = new THREE.MeshLambertMaterial({ color: COLORS[e.kind] });
+    const body = new THREE.Mesh(this.geometries[e.kind], material);
+    body.userData.entityId = e.id;
+    const nose = new THREE.Mesh(this.geometries.nose, material);
+    nose.position.set(0.38, 0.4, 0);
+    const group = new THREE.Group();
+    group.add(body, nose);
+    this.scene.add(group);
+
+    const label = document.createElement("div");
+    label.className = `label label-${e.kind}`;
+    const nameEl = document.createElement("span");
+    nameEl.className = "label-name";
+    const bar = document.createElement("div");
+    bar.className = "hp-bar";
+    const hpFill = document.createElement("div");
+    hpFill.className = "hp-fill high";
+    bar.appendChild(hpFill);
+    label.append(nameEl, bar);
+    this.overlay.appendChild(label);
+    return { group, body, material, kind: e.kind, label, hpFill, nameEl };
+  }
+
+  private removeEntity(id: EntityId, v: EntityVisual): void {
+    this.scene.remove(v.group);
+    v.material.dispose();
+    v.label.remove();
+    this.entities.delete(id);
+  }
+
+  /** Projette un point monde (x, hauteur, y) en pixels dans le conteneur. */
+  private toScreen(pos: Vec2, height: number): { x: number; y: number } {
+    const p = new THREE.Vector3(pos.x, height, pos.y).project(this.camera);
+    return { x: ((p.x + 1) / 2) * this.width, y: ((1 - p.y) / 2) * this.height };
+  }
+
+  private updateLabels(view: RenderView): void {
+    for (const e of view.entities) {
+      const v = this.entities.get(e.id);
+      if (!v) continue;
+      const s = this.toScreen(e.pos, 1.15);
+      v.label.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
+      v.label.classList.toggle("is-self", e.id === view.you);
+      v.label.classList.toggle("is-dead", view.isDead(e.id));
+    }
+  }
+
+  private updateFloaters(view: RenderView): void {
+    const alive = new Set<number>();
+    for (const f of view.floaters) {
+      alive.add(f.id);
+      let el = this.floaterEls.get(f.id);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = `floater floater-${f.kind}`;
+        el.textContent = f.text;
+        this.overlay.appendChild(el);
+        this.floaterEls.set(f.id, el);
+      }
+      const age = Math.min(1, (view.now - f.born) / FLOATER_LIFETIME_MS);
+      const s = this.toScreen(f.pos, 1.4);
+      el.style.transform = `translate(${s.x}px, ${s.y - age * 40}px) translate(-50%, -100%)`;
+      el.style.opacity = String(1 - age * age);
+    }
+    for (const [id, el] of this.floaterEls) {
+      if (!alive.has(id)) {
+        el.remove();
+        this.floaterEls.delete(id);
+      }
+    }
+  }
+}
