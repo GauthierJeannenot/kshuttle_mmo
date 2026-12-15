@@ -55,7 +55,9 @@ export class Predictor {
     let p: Vec2 = { x: serverPos.x, y: serverPos.y };
     for (const input of this.pending) p = stepMovement(zone, p, input.dir);
 
-    if (this.pos) {
+    // Sans intention en attente, c'est le serveur qui déplace le joueur (auto-combat, `move_to`) :
+    // ce n'est pas une correction de prédiction, on suit sa position sans écart visuel.
+    if (this.pos && this.pending.length > 0) {
       const ox = this.visualOffset.x + this.pos.x - p.x;
       const oy = this.visualOffset.y + this.pos.y - p.y;
       this.visualOffset = Math.hypot(ox, oy) > SNAP_DISTANCE ? { x: 0, y: 0 } : { x: ox, y: oy };

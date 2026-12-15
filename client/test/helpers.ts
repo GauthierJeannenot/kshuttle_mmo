@@ -1,6 +1,7 @@
-import type { EntityState, ZoneInfo } from "../../shared/protocol";
+import type { EntityState, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
+import { PROTOCOL_VERSION } from "../../shared/protocol";
 
-/** Zone ouverte entourée de murs, avec un obstacle optionnel. */
+/** Zone ouverte entourée de murs, avec des obstacles optionnels. */
 export function openZone(width = 20, height = 20, walls: [number, number][] = []): ZoneInfo {
   const tiles: number[][] = [];
   for (let y = 0; y < height; y++) {
@@ -15,5 +16,56 @@ export function openZone(width = 20, height = 20, walls: [number, number][] = []
 }
 
 export function entity(id: string, x: number, y: number, extra: Partial<EntityState> = {}): EntityState {
-  return { id, kind: "player", name: id, pos: { x, y }, facing: 0, hp: 100, maxHp: 100, ...extra };
+  return { id, kind: "player", name: id, pos: { x, y }, facing: 0, hp: 100, maxHp: 100, level: 1, ...extra };
+}
+
+export function monster(id: string, x: number, y: number, type = "imp", extra: Partial<EntityState> = {}): EntityState {
+  return entity(id, x, y, { kind: "monster", name: `Monstre ${type}`, monsterType: type, taggedBy: null, ...extra });
+}
+
+export const SKILLS: SkillInfo[] = [
+  { id: "strike", name: "Frappe", role: "guardian", unlockLevel: 1, range: 1.5, cooldownMs: 1000, target: "enemy" },
+  { id: "bash", name: "Coup de bouclier", role: "guardian", unlockLevel: 1, range: 1.5, cooldownMs: 5000, target: "enemy" },
+  { id: "oak", name: "Endurance", role: "guardian", unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self" },
+  { id: "arrow", name: "Flèche", role: "striker", unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy" },
+  { id: "mend", name: "Soin", role: "support", unlockLevel: 1, range: 5, cooldownMs: 3000, target: "ally" },
+];
+
+export function selfState(extra: Partial<SelfState> = {}): SelfState {
+  return {
+    level: 1,
+    xp: 0,
+    xpToNext: 25,
+    currency: 0,
+    huntCurrency: 0,
+    role: "guardian",
+    stats: { maxHp: 100, attack: 10, defense: 3, power: 5, heal: 5 },
+    unspentPoints: 0,
+    autoCombat: { enabled: false, config: { skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null } },
+    equipment: {},
+    cooldownsUntil: {},
+    ...extra,
+  };
+}
+
+export function item(uid: string, extra: Partial<ItemInstance> = {}): ItemInstance {
+  return { uid, def: `def-${uid}`, name: uid, kind: "material", rarity: "common", quantity: 1, ...extra };
+}
+
+export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>> = {}): ServerMessage {
+  return {
+    t: "welcome",
+    protocol: PROTOCOL_VERSION,
+    you: "me",
+    token: "tok",
+    zone: openZone(),
+    skills: SKILLS,
+    self: selfState(),
+    inventory: [],
+    ...extra,
+  };
+}
+
+export function snapshot(tick: number, entities: EntityState[], ackSeq = 0, serverTime = 1_000_000 + tick * 50): ServerMessage {
+  return { t: "snapshot", tick, serverTime, ackSeq, entities };
 }
