@@ -1,4 +1,4 @@
-# Projet MMO (nom à définir)
+# kshuttle_mmo
 
 MMORPG léger original, jouable dans le navigateur, monde partagé (dizaines de joueurs).
 
