@@ -1,0 +1,102 @@
+/**
+ * Migrations du schéma PostgreSQL, appliquées dans l'ordre au démarrage.
+ *
+ * Règle : une migration publiée ne se modifie plus ; tout changement de schéma
+ * ajoute une nouvelle entrée à la fin de `MIGRATIONS`.
+ */
+
+import type pg from "pg";
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: "personnages du socle",
+    // IF NOT EXISTS : les bases créées par le socle (avant les migrations) ont déjà cette table.
+    sql: `
+      CREATE TABLE IF NOT EXISTS characters (
+        id          BIGSERIAL PRIMARY KEY,
+        token_hash  TEXT NOT NULL UNIQUE,
+        name        TEXT NOT NULL,
+        zone        TEXT NOT NULL,
+        x           DOUBLE PRECISION NOT NULL,
+        y           DOUBLE PRECISION NOT NULL,
+        hp          INTEGER NOT NULL,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+    `,
+  },
+  {
+    version: 2,
+    name: "boucle de base : progression, auto-combat, objets",
+    sql: `
+      ALTER TABLE characters
+        ADD COLUMN level          INTEGER NOT NULL DEFAULT 1,
+        ADD COLUMN xp             INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN role           TEXT    NOT NULL DEFAULT 'striker',
+        ADD COLUMN allocated      JSONB   NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN unspent_points INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN currency       BIGINT  NOT NULL DEFAULT 0,
+        ADD COLUMN hunt_currency  BIGINT  NOT NULL DEFAULT 0,
+        ADD COLUMN auto_enabled   BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN auto_config    JSONB;
+
+      -- Objets d'un personnage : inventaire (equipped_slot NULL) ou équipement.
+      -- Nom, sorte et emplacement viennent de la définition (content/items.ts) au chargement.
+      CREATE TABLE items (
+        uid           TEXT PRIMARY KEY,
+        character_id  BIGINT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        def           TEXT NOT NULL,
+        rarity        TEXT NOT NULL,
+        quantity      INTEGER NOT NULL CHECK (quantity > 0),
+        stats         JSONB,
+        equipped_slot TEXT,
+        position      INTEGER NOT NULL,
+        UNIQUE (character_id, equipped_slot)
+      );
+      CREATE INDEX items_character_idx ON items (character_id);
+    `,
+  },
+];
+
+/** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */
+export async function migrate(pool: pg.Pool, migrations: Migration[] = MIGRATIONS): Promise<number[]> {
+  const client = await pool.connect();
+  const applied: number[] = [];
+  try {
+    // Verrou : deux serveurs qui démarrent ensemble n'appliquent pas deux fois la même migration.
+    await client.query("SELECT pg_advisory_lock(727001)");
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version    INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+    const res = await client.query<{ version: number }>("SELECT version FROM schema_migrations");
+    const done = new Set(res.rows.map((r) => r.version));
+    for (const m of [...migrations].sort((a, b) => a.version - b.version)) {
+      if (done.has(m.version)) continue;
+      await client.query("BEGIN");
+      try {
+        await client.query(m.sql);
+        await client.query("INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", [m.version, m.name]);
+        await client.query("COMMIT");
+        applied.push(m.version);
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw new Error(`migration ${m.version} (${m.name}) en échec : ${(err as Error).message}`);
+      }
+    }
+  } finally {
+    await client.query("SELECT pg_advisory_unlock(727001)").catch(() => {});
+    client.release();
+  }
+  return applied;
+}

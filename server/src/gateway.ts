@@ -1,36 +1,32 @@
 /**
  * Passerelle WebSocket : connexions, poignée de main, validation, limitation de débit,
- * boucle de simulation et diffusion des instantanés.
+ * boucle de simulation à pas fixe et diffusion des instantanés et événements.
  */
 
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import {
+  CLOSE_CODES,
+  LIMITS,
   PROTOCOL_VERSION,
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
   type ClientMessage,
+  type RejectReason,
   type ServerMessage,
 } from "../../shared/protocol.ts";
+import { newCharacterData } from "./character.ts";
 import { config } from "./config.ts";
+import { DEFAULT_ROLE } from "./content/progression.ts";
+import { skillInfos } from "./content/skills.ts";
 import type { CharacterRecord, CharacterStore } from "./persistence.ts";
 import { TokenBucket } from "./rateLimit.ts";
 import { parseClientMessage } from "./validate.ts";
 import { World, type Player } from "./world.ts";
-import { createTestZone, type Zone } from "./zone.ts";
-
-/** Codes de fermeture WebSocket propres au serveur (plage 4000-4999 réservée aux applications). */
-export const CloseCode = {
-  protocolMismatch: 4001,
-  serverFull: 4002,
-  /** Le même personnage s'est reconnecté ailleurs : l'ancienne connexion est fermée. */
-  replaced: 4003,
-  rateLimited: 4004,
-  helloTimeout: 4005,
-  shuttingDown: 4006,
-} as const;
+import { createDefaultZone, type Zone } from "./zone.ts";
 
 /** Au-delà de ce volume en attente d'envoi, un client lent ne reçoit plus d'instantanés. */
 const MAX_BUFFERED_BYTES = 1 << 20;
+const TICK_MS = 1000 / SERVER_TICK_HZ;
 
 type SessionState = "awaiting_hello" | "joining" | "playing" | "closed";
 
@@ -69,6 +65,8 @@ export interface GameServerOptions {
   /** Options transmises à la simulation (aléa déterministe, monstres...). */
   rng?: () => number;
   spawnMonsters?: boolean;
+  /** Ne pas lancer la boucle de ticks (les tests appellent `runTick` eux-mêmes). */
+  manualTicks?: boolean;
 }
 
 export class GameServer {
@@ -78,18 +76,22 @@ export class GameServer {
   private readonly sessions = new Set<Session>();
   /** Joueurs en jeu, par identifiant de personnage. */
   private readonly byCharacter = new Map<number, Session>();
+  private readonly byPlayer = new Map<string, Session>();
   private wss: WebSocketServer | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private autosaveTimer: NodeJS.Timeout | null = null;
-  private lastTickAt = 0;
-  private accumulator = 0;
+  /** Heure (performance.now) prévue du prochain tick. */
+  private nextTickAt = 0;
+  private running = false;
   private readonly port: number;
+  private readonly manualTicks: boolean;
 
   constructor(options: GameServerOptions) {
     this.port = options.port;
     this.store = options.store;
     this.logger = options.logger ?? consoleLogger;
-    this.world = new World(options.zone ?? createTestZone(), {
+    this.manualTicks = options.manualTicks ?? false;
+    this.world = new World(options.zone ?? createDefaultZone(), {
       rng: options.rng,
       spawnMonsters: options.spawnMonsters,
     });
@@ -105,25 +107,29 @@ export class GameServer {
     });
     wss.on("connection", (ws) => this.onConnection(ws));
 
-    this.lastTickAt = performance.now();
-    this.tickTimer = setInterval(() => this.onTimer(), 1000 / SERVER_TICK_HZ);
+    this.running = true;
+    if (!this.manualTicks) {
+      this.nextTickAt = performance.now() + TICK_MS;
+      this.scheduleTick();
+    }
     this.autosaveTimer = setInterval(() => void this.saveAll(), config.persistence.autosaveMs);
 
     const address = wss.address();
     const port = typeof address === "object" && address ? address.port : this.port;
-    this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s)`);
+    this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s, zone ${this.world.zone.info.name})`);
     return port;
   }
 
-  /** Arrête le serveur proprement : sauvegarde les personnages, ferme les connexions. */
+  /** Arrête le serveur proprement : sauvegarde les personnages, ferme les connexions (4006). */
   async stop(): Promise<void> {
-    if (this.tickTimer) clearInterval(this.tickTimer);
+    this.running = false;
+    if (this.tickTimer) clearTimeout(this.tickTimer);
     if (this.autosaveTimer) clearInterval(this.autosaveTimer);
     this.tickTimer = this.autosaveTimer = null;
     await this.saveAll();
     for (const s of [...this.sessions]) {
       this.endSession(s, false);
-      s.ws.close(CloseCode.shuttingDown, "arrêt du serveur");
+      s.ws.close(CLOSE_CODES.serverShutdown, "arrêt du serveur");
     }
     const wss = this.wss;
     this.wss = null;
@@ -137,30 +143,69 @@ export class GameServer {
   // Boucle de simulation
   // -------------------------------------------------------------------------
 
+  /**
+   * Boucle à pas fixe qui rattrape le temps réel. Chaque tick a une heure prévue
+   * (`nextTickAt`, espacées de 50 ms) ; le minuteur vise la prochaine, et au réveil on
+   * exécute tous les ticks dus. Les minuteurs de Windows (granularité ~15,6 ms) réveillent
+   * en retard : le rattrapage garde 20 ticks par seconde en moyenne. Au-delà de
+   * `maxCatchUpTicks` de retard (machine en pause), le retard est abandonné.
+   */
+  private scheduleTick(): void {
+    if (!this.running) return;
+    const delay = Math.max(0, this.nextTickAt - performance.now());
+    this.tickTimer = setTimeout(() => this.onTimer(), delay);
+  }
+
   private onTimer(): void {
-    // Pas de temps fixe : on rattrape le temps réel écoulé, en évitant la spirale de rattrapage.
+    if (!this.running) return;
     const now = performance.now();
-    const dt = 1 / SERVER_TICK_HZ;
-    this.accumulator = Math.min(this.accumulator + (now - this.lastTickAt) / 1000, dt * 5);
-    this.lastTickAt = now;
-    while (this.accumulator >= dt) {
-      this.accumulator -= dt;
-      this.runTick(dt);
+    let ran = 0;
+    while (now >= this.nextTickAt && ran < config.loop.maxCatchUpTicks) {
+      this.runTick();
+      this.nextTickAt += TICK_MS;
+      ran++;
     }
+    if (now - this.nextTickAt > TICK_MS * config.loop.maxCatchUpTicks) {
+      this.logger.warn(`boucle en retard de ${Math.round(now - this.nextTickAt)} ms : retard abandonné`);
+      this.nextTickAt = now + TICK_MS;
+    }
+    this.scheduleTick();
   }
 
   /** Un tick de simulation, suivi de la diffusion des événements et, si c'est le moment, d'un instantané. */
-  runTick(dt: number): void {
-    this.world.step(dt);
-    for (const ev of this.world.drainEvents()) this.broadcast(ev);
+  runTick(): void {
+    this.world.step();
+    for (const ev of this.world.drainEvents()) this.broadcastZone(ev);
+    this.flushPlayerUpdates();
 
     const ticksPerSnapshot = Math.max(1, Math.round(SERVER_TICK_HZ / SNAPSHOT_HZ));
     if (this.world.tick % ticksPerSnapshot === 0) {
       const entities = this.world.snapshot();
+      const serverTime = Date.now();
       for (const s of this.sessions) {
         if (s.state !== "playing" || !s.player) continue;
         if (s.ws.bufferedAmount > MAX_BUFFERED_BYTES) continue;
-        this.send(s, { t: "snapshot", tick: this.world.tick, ackSeq: s.player.ackSeq, entities });
+        this.send(s, { t: "snapshot", tick: this.world.tick, serverTime, ackSeq: s.player.ackSeq, entities });
+      }
+    }
+  }
+
+  /** Messages privés (butin) puis `inventory` et `self` des joueurs modifiés. */
+  private flushPlayerUpdates(): void {
+    for (const { to, msg } of this.world.drainOutbox()) {
+      const s = this.byPlayer.get(to);
+      if (s) this.send(s, msg);
+    }
+    const now = Date.now();
+    for (const s of this.byPlayer.values()) {
+      const p = s.player!;
+      if (p.inventoryDirty) {
+        p.inventoryDirty = false;
+        this.send(s, { t: "inventory", items: p.data.inventory });
+      }
+      if (p.selfDirty) {
+        p.selfDirty = false;
+        this.send(s, { t: "self", self: this.world.selfState(p, now) });
       }
     }
   }
@@ -170,12 +215,11 @@ export class GameServer {
   // -------------------------------------------------------------------------
 
   private onConnection(ws: WebSocket): void {
-    const rl = config.rateLimit;
     const session: Session = {
       ws,
       state: "awaiting_hello",
-      bucket: new TokenBucket(rl.messagesPerSecond, rl.burst),
-      chatBucket: new TokenBucket(rl.chatPerSecond, rl.chatBurst),
+      bucket: new TokenBucket(LIMITS.messagesPerSecond, LIMITS.messagesBurst),
+      chatBucket: new TokenBucket(LIMITS.chatPerSecond, LIMITS.chatBurst),
       lastRateErrorAt: -Infinity,
       droppedCount: 0,
       droppedWindowStart: performance.now(),
@@ -186,8 +230,8 @@ export class GameServer {
     this.sessions.add(session);
 
     session.helloTimer = setTimeout(() => {
-      if (session.state === "awaiting_hello") ws.close(CloseCode.helloTimeout, "hello attendu");
-    }, config.network.helloTimeoutMs);
+      if (session.state === "awaiting_hello") ws.close(CLOSE_CODES.helloTimeout, "hello attendu");
+    }, LIMITS.helloTimeoutMs);
 
     ws.on("message", (data, isBinary) => this.onMessage(session, data, isBinary));
     ws.on("close", () => this.endSession(session, true));
@@ -198,7 +242,7 @@ export class GameServer {
     if (s.state === "closed") return;
 
     if (!s.bucket.take()) {
-      this.rejectForRate(s);
+      this.rejectForRate(s, s.bucket);
       return;
     }
     if (isBinary) {
@@ -229,7 +273,7 @@ export class GameServer {
     this.handleGameMessage(s, msg);
   }
 
-  private rejectForRate(s: Session): void {
+  private rejectForRate(s: Session, bucket: TokenBucket): void {
     const now = performance.now();
     const rl = config.rateLimit;
     if (now - s.droppedWindowStart > rl.dropWindowMs) {
@@ -239,90 +283,115 @@ export class GameServer {
     s.droppedCount++;
     if (s.droppedCount > rl.kickAfterDropped) {
       this.logger.warn("connexion fermée : débit excessif");
-      s.ws.close(CloseCode.rateLimited, "débit excessif");
+      s.ws.close(CLOSE_CODES.rateExceeded, "débit excessif");
       return;
     }
     if (now - s.lastRateErrorAt >= rl.errorCooldownMs) {
       s.lastRateErrorAt = now;
-      this.sendError(s, "rate_limited", "trop de messages, message ignoré");
+      this.sendError(s, "rate_limited", "trop de messages, message ignoré", bucket.retryAfterMs());
     }
   }
 
   private async handleHello(s: Session, msg: Extract<ClientMessage, { t: "hello" }>): Promise<void> {
     if (msg.protocol !== PROTOCOL_VERSION) {
       this.sendError(s, "protocol_mismatch", `protocole ${PROTOCOL_VERSION} attendu, reçu ${msg.protocol}`);
-      s.ws.close(CloseCode.protocolMismatch, "version de protocole");
+      s.ws.close(CLOSE_CODES.protocolMismatch, "version de protocole");
       return;
     }
     if (this.byCharacter.size >= config.network.maxPlayers) {
-      this.sendError(s, "server_full", "serveur plein");
-      s.ws.close(CloseCode.serverFull, "serveur plein");
+      this.sendError(s, "server_full", "serveur plein", config.network.serverFullRetryMs);
+      s.ws.close(CLOSE_CODES.serverFull, "serveur plein");
       return;
     }
 
     s.state = "joining";
     if (s.helloTimer) clearTimeout(s.helloTimer);
 
-    const zoneId = this.world.zone.info.id;
+    const zone = this.world.zone;
     let record = msg.token ? await this.store.findByToken(msg.token) : null;
     let token = msg.token;
     if (!record) {
       // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
-      const created = await this.store.create(msg.name, {
-        zone: zoneId,
-        pos: this.world.zone.playerSpawn,
-        hp: config.player.maxHp,
-      });
+      const created = await this.store.create(msg.name, newCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_ROLE));
       record = created.record;
       token = created.token;
     }
     // La connexion a pu se fermer pendant l'accès à la base.
     if (s.state !== "joining") return;
 
-    // Même personnage déjà en jeu : la nouvelle connexion le reprend, l'ancienne est fermée.
-    let resumeFrom: { pos: { x: number; y: number }; hp: number } | null = null;
+    // Même personnage déjà en jeu : la nouvelle connexion le reprend (état en mémoire, plus
+    // récent que la base), l'ancienne est fermée avec 4003.
     const previous = this.byCharacter.get(record.id);
     if (previous?.player) {
-      resumeFrom = { pos: { ...previous.player.pos }, hp: previous.player.hp };
+      record = { ...record, data: this.world.syncData(previous.player) };
       this.endSession(previous, false);
-      previous.ws.close(CloseCode.replaced, "connecté ailleurs");
+      previous.ws.close(CLOSE_CODES.connectedElsewhere, "connecté ailleurs");
     }
 
-    const savedPos = resumeFrom?.pos ?? (record.zone === zoneId ? record.pos : undefined);
-    const player = this.world.addPlayer({
-      characterId: record.id,
-      name: record.name,
-      pos: savedPos,
-      hp: resumeFrom?.hp ?? record.hp,
-    });
+    const player = this.world.addPlayer({ characterId: record.id, name: record.name, data: record.data });
     s.player = player;
     s.character = record;
     s.state = "playing";
     this.byCharacter.set(record.id, s);
+    this.byPlayer.set(player.id, s);
 
-    this.send(s, { t: "welcome", protocol: PROTOCOL_VERSION, you: player.id, token: token!, zone: this.world.zone.info });
-    this.logger.info(`${record.name} (${player.id}) entre dans la zone ${zoneId}`);
+    this.send(s, {
+      t: "welcome",
+      protocol: PROTOCOL_VERSION,
+      you: player.id,
+      token: token!,
+      zone: zone.info,
+      skills: skillInfos(),
+      self: this.world.selfState(player, Date.now()),
+      inventory: player.data.inventory,
+    });
+    this.logger.info(`${record.name} (${player.id}) entre dans la zone ${zone.info.id}`);
   }
 
   private handleGameMessage(s: Session, msg: ClientMessage): void {
     const player = s.player!;
+    const w = this.world;
+    const reply = (action: ClientMessage["t"], result: "ok" | RejectReason) => {
+      if (result !== "ok") this.send(s, { t: "rejected", action, reason: result });
+    };
     switch (msg.t) {
       case "hello":
         this.sendError(s, "bad_message", "hello déjà reçu");
         return;
       case "move":
-        this.world.setMove(player.id, msg.seq, msg.dir);
+        w.queueMove(player.id, msg.seq, msg.dir);
         return;
-      case "attack":
-        // Refus silencieux (hors de portée, recharge...) : le contrat n'a pas de message pour ça.
-        this.world.attack(player.id, msg.target);
+      case "move_to":
+        reply("move_to", w.moveTo(player.id, msg.pos));
+        return;
+      case "use_skill":
+        reply("use_skill", w.useSkill(player.id, msg.skill, msg.target));
+        return;
+      case "focus":
+        reply("focus", w.setFocus(player.id, msg.target));
+        return;
+      case "auto_toggle":
+        w.setAutoEnabled(player.id, msg.enabled);
+        return;
+      case "auto_config":
+        w.setAutoConfig(player.id, msg.config);
+        return;
+      case "equip":
+        reply("equip", w.equipItem(player.id, msg.item));
+        return;
+      case "unequip":
+        reply("unequip", w.unequipItem(player.id, msg.slot));
+        return;
+      case "assign_points":
+        reply("assign_points", w.assignPoints(player.id, msg.stat, msg.points));
         return;
       case "chat":
         if (!s.chatBucket.take()) {
-          this.sendError(s, "rate_limited", "chat : trop de messages");
+          this.sendError(s, "rate_limited", "chat : trop de messages", s.chatBucket.retryAfterMs());
           return;
         }
-        this.broadcast({ t: "chat", from: player.name, text: msg.text });
+        if (msg.channel === "global") this.broadcastAll({ t: "chat", channel: "global", from: player.name, text: msg.text });
+        else this.broadcastZone({ t: "chat", channel: "zone", from: player.name, text: msg.text });
         return;
       case "ping":
         this.send(s, { t: "pong", clientTime: msg.clientTime, serverTime: Date.now() });
@@ -339,10 +408,11 @@ export class GameServer {
     const { player, character } = s;
     if (player && character) {
       if (this.byCharacter.get(character.id) === s) this.byCharacter.delete(character.id);
+      if (this.byPlayer.get(player.id) === s) this.byPlayer.delete(player.id);
       this.world.removePlayer(player.id);
       if (save) {
         void this.store
-          .save(character.id, { zone: this.world.zone.info.id, pos: player.pos, hp: player.hp })
+          .save(character.id, structuredClone(player.data))
           .catch((err) => this.logger.error(`sauvegarde de ${character.name} impossible`, err));
       }
       this.logger.info(`${character.name} (${player.id}) quitte la zone`);
@@ -350,9 +420,8 @@ export class GameServer {
   }
 
   private async saveAll(): Promise<void> {
-    const zone = this.world.zone.info.id;
     const saves = [...this.byCharacter.values()].map((s) =>
-      this.store.save(s.character!.id, { zone, pos: { ...s.player!.pos }, hp: s.player!.hp }),
+      this.store.save(s.character!.id, structuredClone(this.world.syncData(s.player!))),
     );
     const results = await Promise.allSettled(saves);
     for (const r of results) {
@@ -368,11 +437,22 @@ export class GameServer {
     if (s.ws.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify(msg));
   }
 
-  private sendError(s: Session, code: Extract<ServerMessage, { t: "error" }>["code"], message: string): void {
-    this.send(s, { t: "error", code, message });
+  private sendError(
+    s: Session,
+    code: Extract<ServerMessage, { t: "error" }>["code"],
+    message: string,
+    retryAfterMs?: number,
+  ): void {
+    this.send(s, retryAfterMs === undefined ? { t: "error", code, message } : { t: "error", code, message, retryAfterMs });
   }
 
-  private broadcast(msg: ServerMessage): void {
+  /** Diffusion aux joueurs de la zone (une seule zone par serveur pour l'instant). */
+  private broadcastZone(msg: ServerMessage): void {
+    this.broadcastAll(msg);
+  }
+
+  /** Diffusion à tous les joueurs en jeu, toutes zones confondues. */
+  private broadcastAll(msg: ServerMessage): void {
     const data = JSON.stringify(msg);
     for (const s of this.sessions) {
       if (s.state === "playing" && s.ws.readyState === WebSocket.OPEN) s.ws.send(data);

@@ -1,77 +1,85 @@
 /**
- * Valeurs de réglage du serveur, toutes au même endroit.
+ * Valeurs de réglage techniques du serveur, toutes au même endroit.
  *
- * Ce sont des valeurs de socle technique, volontairement simples :
- * le gameplay définitif (classes, monstres, équilibrage) n'est pas encore décidé.
+ * Les limites publiées (débits, longueurs, file des `move`) viennent du contrat
+ * (`LIMITS` dans `shared/protocol.ts`) et ne sont pas recopiées ici.
+ * Le contenu de jeu (monstres, objets, compétences, progression) est dans `src/content/`.
  */
 
 export const config = {
   network: {
     /** Port d'écoute par défaut (surchargé par la variable d'environnement PORT). */
     defaultPort: 8080,
-    /** Taille maximale d'une trame entrante, en octets. */
+    /** Taille maximale d'une trame entrante, en octets (4 Kio, voir le contrat). */
     maxPayloadBytes: 4096,
-    /** Délai laissé au client pour envoyer `hello` après connexion, en ms. */
-    helloTimeoutMs: 10_000,
     /** Nombre maximal de joueurs connectés en même temps. */
     maxPlayers: 64,
+    /** Délai conseillé avant de réessayer quand le serveur est plein, en ms. */
+    serverFullRetryMs: 30_000,
   },
 
   rateLimit: {
-    /** Seau à jetons : messages par seconde autorisés en régime continu. */
-    messagesPerSecond: 30,
-    /** Rafale maximale (capacité du seau). */
-    burst: 60,
-    /** Messages de chat par seconde (seau séparé, plus strict). */
-    chatPerSecond: 1,
-    chatBurst: 5,
     /** Intervalle minimal entre deux erreurs `rate_limited` envoyées au même client, en ms. */
     errorCooldownMs: 1000,
-    /** Au-delà de ce nombre de messages rejetés dans la fenêtre, la connexion est fermée. */
+    /** Au-delà de ce nombre de messages rejetés dans la fenêtre, la connexion est fermée (4004). */
     kickAfterDropped: 200,
     dropWindowMs: 10_000,
   },
 
+  loop: {
+    /** Nombre maximal de ticks rattrapés d'un coup ; au-delà, le retard est abandonné. */
+    maxCatchUpTicks: 10,
+  },
+
   player: {
-    /** Vitesse de déplacement, en tuiles par seconde. */
-    speed: 4,
-    /** Demi-largeur de la boîte de collision, en tuiles. */
-    radius: 0.3,
-    maxHp: 100,
-    /** Dégâts d'une attaque. */
-    attackDamage: 10,
-    /** Portée d'attaque (distance entre centres), en tuiles. */
-    attackRange: 1.5,
-    /** Temps minimal entre deux attaques, en secondes. */
-    attackCooldown: 0.8,
     /** Délai avant réapparition après la mort, en secondes. */
     respawnDelay: 5,
+    /** Délai sans dégâts reçus avant la régénération, en secondes. */
+    regenDelay: 3,
+    /** Régénération hors combat : fraction des PV max par seconde. */
+    regenPerSecond: 0.06,
+    /** Recharge globale entre deux compétences, en secondes. */
+    globalCooldown: 0.5,
+    /**
+     * File de `move` vide sans `move` nul reçu (paquet perdu, onglet en arrière-plan) :
+     * l'auto-combat reprend après ce nombre de ticks.
+     */
+    autoResumeTicks: 4,
+    /** Capacité de l'inventaire, en entrées (une pile de composants = une entrée). */
+    inventorySlots: 100,
   },
 
   monster: {
-    name: "Créature d'essai",
-    speed: 1.5,
-    radius: 0.35,
-    maxHp: 40,
-    attackDamage: 6,
-    attackRange: 1.2,
-    attackCooldown: 1.2,
-    respawnDelay: 10,
     /** Rayon d'errance autour du point d'apparition, en tuiles. */
-    wanderRadius: 4,
+    wanderRadius: 3,
     /** Durée d'une phase d'errance (marche ou pause), en secondes : [min, max]. */
-    wanderPhase: [1, 3] as [number, number],
-    /** Distance au point d'apparition au-delà de laquelle le monstre abandonne sa cible. */
+    wanderPhase: [1.5, 4] as [number, number],
+    /** Distance au point d'apparition au-delà de laquelle le monstre abandonne et rentre. */
     leashDistance: 10,
+    /** Demi-côté de la boîte de collision d'un monstre, en tuiles. */
+    radius: 0.35,
   },
 
-  chat: {
-    maxLength: 200,
+  auto: {
+    /** Recalcul du chemin vers une cible mobile, en secondes. */
+    repathInterval: 0.5,
+    /** Un monstre jugé inaccessible est ignoré pendant ce temps, en secondes. */
+    unreachableCooldown: 5,
+    /** Le soutien soigne automatiquement un allié sous cette fraction de ses PV. */
+    healBelow: 0.75,
+    /**
+     * Repos : sans potion (pas encore en jeu), l'auto-combat n'engage pas de nouvelle cible
+     * sous `restBelow` des PV ; il attend d'être revenu à `restUntil` (sauf s'il est attaqué).
+     */
+    restBelow: 0.5,
+    restUntil: 0.9,
+    /** Marge retirée à la portée pour s'arrêter franchement à portée, en tuiles. */
+    rangeMargin: 0.2,
   },
 
-  name: {
-    minLength: 1,
-    maxLength: 16,
+  pathfinding: {
+    /** Nombre maximal de tuiles explorées par recherche (borne le coût CPU). */
+    maxExpanded: 4000,
   },
 
   persistence: {
