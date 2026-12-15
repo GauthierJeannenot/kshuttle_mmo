@@ -10,6 +10,7 @@ import {
   type EntityId,
   type EquipSlot,
   type ItemUid,
+  type Role,
   type ServerMessage,
   type SkillId,
   type StatName,
@@ -145,10 +146,11 @@ export class GameSession {
   /**
    * Utilise une compétence sur la cible sélectionnée.
    * - `self` : cible nulle ;
-   * - `enemy` : monstre sélectionné, sinon survolé, sinon le plus proche à portée (le serveur refuse
-   *   une cible nulle, voir NOTES-PROTOCOLE.md) ;
+   * - `enemy` : monstre sélectionné, sinon survolé, sinon `null` : le serveur prend la cible de
+   *   l'auto-combat, à défaut le monstre autorisé le plus proche à portée (contrat 2.1) ;
    * - `ally` : joueur sélectionné, sinon soi-même.
-   * Les refus évidents (verrouillée, en recharge, K.O.) sont signalés localement sans rien envoyer.
+   * Les refus évidents (verrouillée, en recharge, recharge globale, K.O., aucun monstre à portée)
+   * sont signalés localement sans rien envoyer.
    */
   useSkill(id: SkillId, now = this.now): SkillUseResult {
     const s = this.state;
@@ -163,7 +165,8 @@ export class GameSession {
       s.notify("rejected", REJECT_TEXT.dead, now);
       return "dead";
     }
-    if (cooldownRemaining(me.cooldownsUntil, id, s.wallClock.serverNow(now)) > 0) {
+    const serverNow = s.wallClock.serverNow(now);
+    if (cooldownRemaining(me.cooldownsUntil, id, serverNow) > 0 || me.globalCooldownUntil > serverNow) {
       s.notify("rejected", `${skill.name} : ${REJECT_TEXT.cooldown.toLowerCase()}`, now);
       return "cooldown";
     }
@@ -182,9 +185,15 @@ export class GameSession {
     switch (kind) {
       case "self":
         return null;
-      case "enemy":
-        if (sel && sel.kind === "monster") return sel.id;
-        return this.focus.hovered ?? this.nearestMonster(range) ?? undefined;
+      case "enemy": {
+        if (sel && sel.kind === "monster" && !s.isEvading(sel.id)) return sel.id;
+        const hovered = this.focus.hovered;
+        if (hovered && !s.isEvading(hovered)) return hovered;
+        // Le serveur choisit : cible de l'auto-combat, sinon le plus proche à portée.
+        const auto = s.autoTarget;
+        if ((auto && s.latest.has(auto) && !s.isDead(auto)) || this.nearestMonster(range)) return null;
+        return undefined;
+      }
       case "ally":
         if (sel && sel.kind === "player") return sel.id;
         return s.you;
@@ -198,7 +207,7 @@ export class GameSession {
     if (!me) return null;
     let best: { id: EntityId; score: number } | null = null;
     for (const e of s.latest.values()) {
-      if (e.kind !== "monster" || s.isDead(e.id)) continue;
+      if (e.kind !== "monster" || s.isDead(e.id) || e.evading) continue;
       const d = Math.hypot(e.pos.x - me.x, e.pos.y - me.y);
       if (d > range) continue;
       const score = d + (s.isTaggedByOther(e) ? 1000 : 0);
@@ -262,6 +271,17 @@ export class GameSession {
 
   unequip(slot: EquipSlot): boolean {
     return this.send({ t: "unequip", slot });
+  }
+
+  /** Change de rôle (préréglage simple). Refusé localement en combat. */
+  setRole(role: Role, now = this.now): boolean {
+    const me = this.state.me;
+    if (!me || me.role === role) return false;
+    if (me.inCombat) {
+      this.state.notify("rejected", REJECT_TEXT.in_combat, now);
+      return false;
+    }
+    return this.send({ t: "set_role", role });
   }
 
   assignPoints(stat: StatName, points = 1): boolean {

@@ -124,7 +124,10 @@ async function start(): Promise<void> {
 
   // --- Interface ---------------------------------------------------------------------
   const playerName = () => state.selfEntity?.name ?? login.name;
-  const charWin = new CharacterWindow(ui, (stat, points) => session.assignPoints(stat, points));
+  const charWin = new CharacterWindow(ui, {
+    assign: (stat, points) => session.assignPoints(stat, points),
+    setRole: (role) => session.setRole(role),
+  });
   const frame = new PlayerFrame(ui, () => charWin.open());
   const maps = new ZoneMaps(ui, (pos) => session.moveTo(pos));
   const notices = new NoticeArea(ui);
@@ -211,7 +214,7 @@ async function start(): Promise<void> {
   canvas.addEventListener("mousemove", (e) => {
     const id = renderer.pick(e.clientX, e.clientY, (kind) => kind === "monster");
     session.hover(id);
-    canvas.style.cursor = id && !state.isDead(id) ? "crosshair" : "default";
+    canvas.style.cursor = id && !state.isDead(id) ? (state.isEvading(id) ? "not-allowed" : "crosshair") : "default";
   });
   canvas.addEventListener("mouseleave", () => session.hover(null));
   canvas.addEventListener(
@@ -244,6 +247,7 @@ async function start(): Promise<void> {
       entities,
       you: state.you,
       target: state.target,
+      autoTarget: state.auto.enabled ? state.autoTarget : null,
       hovered: session.focus.hovered,
       moveTarget: state.moveTarget,
       isDead: (id) => state.isDead(id),
@@ -254,9 +258,10 @@ async function start(): Promise<void> {
 
     koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
     const me = state.me;
-    frame.update(me, state.selfEntity, playerName());
+    const serverNow = state.wallClock.serverNow(now);
+    frame.update(me, state.selfEntity, playerName(), state.skills, serverNow);
     if (me) {
-      const slots = skillBar(state.skills, me.role, me.level, me.cooldownsUntil, state.wallClock.serverNow(now));
+      const slots = skillBar(state.skills, me.role, me.level, me.cooldownsUntil, serverNow, me.globalCooldownUntil);
       combat.update({
         slots,
         autoEnabled: state.auto.enabled,
@@ -278,8 +283,8 @@ async function start(): Promise<void> {
       },
       now,
     );
-    charWin.update(me, playerName());
-    invWin.update(state.inventory, me, state.newItems);
+    charWin.update(me, playerName(), state.pointValues);
+    invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     notices.update(state.notices);
     hud.setLatency(state.latency.smoothedRtt);
     chat.update(state.chat);

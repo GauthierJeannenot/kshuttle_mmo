@@ -24,7 +24,7 @@ import {
   type ServerMessage,
 } from "../../shared/protocol";
 import { validateClientMessage } from "./mock/validate";
-import { MockWorld, type Character } from "./mock/world";
+import { INVENTORY_SIZE, MockWorld, POINT_VALUE, type Character } from "./mock/world";
 
 const PORT = Number(process.env.PORT ?? 8090);
 const LATENCY_MS = Number(process.env.MOCK_LATENCY_MS ?? 0);
@@ -138,6 +138,8 @@ function handle(c: Client, msg: ClientMessage): void {
       skills: world.skillInfos(),
       self: world.selfState(character),
       inventory: structuredClone(character.inventory),
+      pointValues: { ...POINT_VALUE },
+      inventorySize: INVENTORY_SIZE,
     });
     chatAll("Serveur factice", `${character.name} entre dans la zone.`);
     return;

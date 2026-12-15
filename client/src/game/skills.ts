@@ -1,7 +1,7 @@
 /**
  * Barre de compétences : quelles compétences, dans quel emplacement, verrouillées ou en recharge.
  */
-import type { Role, SkillId, SkillInfo } from "../../../shared/protocol";
+import { GLOBAL_COOLDOWN_MS, type Role, type SkillId, type SkillInfo } from "../../../shared/protocol";
 import { SKILL_BAR_SLOTS } from "../config";
 
 export interface SkillSlot {
@@ -40,15 +40,20 @@ export function skillBar(
   level: number,
   cooldownsUntil: Record<SkillId, number>,
   serverNow: number,
+  /** Fin de la recharge globale (`SelfState.globalCooldownUntil`), temps serveur. */
+  globalCooldownUntil = 0,
 ): SkillSlot[] {
+  const global = Math.max(0, globalCooldownUntil - serverNow);
   return barSkills(skills, role).map((skill, i) => {
-    const cooldownMs = cooldownRemaining(cooldownsUntil, skill.id, serverNow);
+    const own = cooldownRemaining(cooldownsUntil, skill.id, serverNow);
+    // La recharge globale ne s'affiche que si elle dépasse celle de la compétence.
+    const cooldownMs = Math.max(own, global);
     return {
       key: i + 1,
       skill,
       locked: level < skill.unlockLevel,
       cooldownMs,
-      cooldownFraction: skill.cooldownMs > 0 ? Math.min(1, cooldownMs / skill.cooldownMs) : 0,
+      cooldownFraction: own >= global ? (skill.cooldownMs > 0 ? Math.min(1, own / skill.cooldownMs) : 0) : Math.min(1, global / GLOBAL_COOLDOWN_MS),
     };
   });
 }

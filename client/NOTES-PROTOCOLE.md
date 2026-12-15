@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier client, contrat v2)
+# Notes sur le protocole (chantier client, contrat 2.1)
 
 `shared/protocol.ts` et `shared/simulation.ts` font foi et n'ont pas été modifiés. Ce fichier dit
 comment le client interprète le contrat là où il laisse un choix, puis liste les demandes de
@@ -15,11 +15,13 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 | Déplacement par le serveur | Sans `move` en attente (auto-combat, `move_to`), le joueur est affiché **interpolé** comme les autres entités ; il repasse en position prédite dès qu'une touche est enfoncée. Le passage d'un mode à l'autre est lissé. |
 | Arrêt | À l'arrêt, un `move` de direction nulle puis plus rien (le serveur y relance l'auto-combat). |
 | `move_to` | Envoyé au clic sur la mini-carte ou la carte agrandie. Refusé localement sur un obstacle. Le marqueur disparaît à l'arrivée (0,6 tuile), au premier `move` non nul, ou sur `rejected`. |
-| `use_skill` | `self` : `target: null`. `enemy` : monstre sélectionné, sinon survolé, sinon le plus proche **à portée** (non attribué à un autre de préférence) ; s'il n'y en a aucun, rien n'est envoyé. `ally` : joueur sélectionné, sinon soi-même (son propre id). Verrouillée (`unlockLevel`) ou en recharge (`cooldownsUntil`) : refus affiché localement, rien n'est envoyé. |
+| `use_skill` | `self` : `target: null`. `enemy` : monstre sélectionné, sinon survolé (jamais un monstre `evading`), sinon `target: null` et le serveur choisit (cible de l'auto, sinon le plus proche à portée) ; s'il n'y a ni cible d'auto ni monstre à portée, rien n'est envoyé. `ally` : joueur sélectionné, sinon soi-même (son propre id). Verrouillée, en recharge ou en recharge globale (`globalCooldownUntil`) : refus affiché localement, rien n'est envoyé. |
 | Barre de compétences | Les compétences du rôle de `SelfState.role`, par `unlockLevel` puis dans l'ordre de `welcome.skills`, 6 au plus. L'ordre de la barre est indépendant de l'ordre de priorité de l'auto-combat. |
-| Recharges | `cooldownsUntil` est en temps serveur : le client estime l'horloge serveur par `pong.serverTime` (+ demi aller-retour), ou à défaut par `snapshot.serverTime`. |
+| Recharges | La barre montre la recharge globale sur les compétences prêtes. `cooldownsUntil`, `globalCooldownUntil` et `buffs[].until` sont en temps serveur : le client estime l'horloge serveur par `pong.serverTime` (+ demi aller-retour), ou à défaut par `snapshot.serverTime`. |
 | `focus` | Monstre survolé, sinon monstre sélectionné (clic), sinon `null`. Envoyé seulement quand il change, au plus un toutes les 150 ms (le dernier état part toujours). Jamais un joueur ni un monstre mort. Un `rejected` sur `focus` n'est pas affiché. |
-| Sélection des monstres | Depuis « tous », un clic sur un type ne garde que ce type ; une sélection vidée revient à `"all"` (le contrat n'a pas de « aucun » : on coupe l'auto-combat). Les types proposés sont ceux **vus dans les instantanés** de la zone (voir demande 2). |
+| Sélection des monstres | Depuis « tous », un clic sur un type ne garde que ce type ; une sélection vidée revient à `"all"` (le contrat n'a pas de « aucun » : on coupe l'auto-combat). Les types proposés sont ceux de `ZoneInfo.monsterTypes`. |
+| Rôle | Choisi dans le panneau personnage (C) ; bouton désactivé et refus local tant que `inCombat`. |
+| Affichage 2.1 | Anneau orange sur la cible de l'auto-combat (`autoCombat.target`), monstre `evading` grisé avec la mention « rentre chez lui », renforts actifs sous le cadre du joueur, description dans l'infobulle des compétences, valeur d'un point (`pointValues`) et points répartis (`assigned`) dans le panneau personnage, `Sac (n / inventorySize)`, butin perdu (`loot.lost`) en notification. |
 | Modifications d'auto-combat | Affichées tout de suite (« optimistes »), confirmées par le `self` suivant, annulées sur `rejected` ou au bout de 3 s sans confirmation. |
 | `potionBelowPct` | Réglable (1 à 99 ou désactivé) dans l'onglet « ordre des compétences ». Le vrai serveur l'accepte sans effet tant qu'il n'y a pas de potions. |
 | Inventaire | `inventory` = objets non équipés (comme le serveur) ; l'équipement porté vient de `SelfState.equipment`. Les nouveautés sont calculées par différence d'inventaire (quantité gagnée par `uid`), ce qui marche aussi quand `loot` porte l'uid d'une pile existante. |
@@ -31,30 +33,10 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 
 ## 2. Demandes de changement du contrat
 
-Par ordre d'importance :
+Les demandes 1 à 8 de la version précédente (types de monstres, cible de l'auto-combat, rôle,
+recharge globale, `evading`, détail des attributs, unité des longueurs, cible `ally`) sont
+satisfaites par le contrat 2.1 et intégrées.
 
-1. **Types de monstres de la zone** (même demande que le serveur, `server/NOTES-PROTOCOLE.md`) :
-   l'onglet « monstres » et les puces de sélection ne connaissent que les types déjà **vus vivants**
-   dans les instantanés ; un type dont tous les monstres sont morts ou loin n'apparaît pas encore.
-   Proposition : `ZoneInfo.monsterTypes: { id: MonsterTypeId; name: string; minLevel: number; maxLevel: number }[]`.
-2. **Cible courante de l'auto-combat** : le client ne sait pas quel monstre l'auto-combat attaque.
-   Il ne peut ni le montrer (anneau) ni l'utiliser comme cible par défaut d'une compétence
-   manuelle. Proposition : `SelfState.autoCombat.target: EntityId | null`, ou accepter
-   `use_skill` `enemy` avec `target: null` = « la cible de l'auto-combat ».
-3. **Changer de rôle / préréglage** (même demande que le serveur) : sans message, la barre de
-   compétences ne montre qu'un rôle. Proposition : `{ t: "set_role"; role: Role }`.
-4. **Recharge globale** : le serveur impose 0,5 s entre deux compétences, ce que le contrat ne dit
-   pas. Le client l'apprend par `rejected cooldown`. Proposition : publier
-   `GLOBAL_COOLDOWN_MS` dans `shared/` ou l'inclure dans `cooldownsUntil` (clé réservée).
-5. **Monstre inattaquable** (même demande que le serveur) : `EntityState.evading?: boolean` pour
-   griser un monstre qui rentre chez lui, plutôt qu'un `rejected invalid_target` inexpliqué.
-6. **Statistiques et attributs** : `assign_points` prend un `StatName` et `SelfState.stats` donne
-   des valeurs totales. Le panneau ne peut pas montrer ce que vaut un point (+8 PV, +1 attaque…)
-   ni la part des points, du niveau et de l'équipement. Proposition :
-   `SelfState.assigned: Record<StatName, number>` et une constante publiée `POINT_VALUE`.
-7. **Longueur des textes** : préciser l'unité de `LIMITS.nameMax` et `chatMax` (unités UTF-16
-   ou points de code). Le client compte en UTF-16, le plus strict.
-8. **Cible `ally`** : préciser si `target: null` ou son propre id désigne soi-même (le serveur
-   accepte les deux ; le client envoie son id).
-9. **Comptes** (décision du propriétaire, toujours ouverte) : `hello` ne porte toujours qu'un nom
-   et un jeton.
+Toujours ouverte :
+
+1. **Comptes** (décision du propriétaire) : `hello` ne porte toujours qu'un nom et un jeton.

@@ -87,10 +87,10 @@ describe("compétences", () => {
     expect([1, 2, 3, 4].map((k) => session.slotSkill(k))).toEqual(["strike", "bash", "oak", null]);
   });
 
-  it("use_skill sur le monstre sélectionné, sinon survolé, sinon le plus proche à portée", () => {
+  it("use_skill sur le monstre sélectionné, sinon survolé, sinon null (le serveur choisit)", () => {
     const { sender, session } = readySession();
     expect(session.useSkill("strike")).toBe("sent");
-    expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "strike", target: "m1" });
+    expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "strike", target: null });
     session.hover("m2");
     session.useSkill("bash");
     expect(sender.last("use_skill")?.target).toBe("m2");
@@ -100,19 +100,37 @@ describe("compétences", () => {
     expect(sender.last("use_skill")?.target).toBe("m1");
   });
 
-  it("aucun monstre à portée : rien n'est envoyé ; un monstre attribué à un autre passe après", () => {
+  it("aucun monstre à portée ni cible d'auto : rien n'est envoyé ; un monstre qui rentre ne compte pas", () => {
     const sender = new FakeSender();
     const session = new GameSession(sender);
     session.onMessage(welcome(), 0);
-    session.onMessage(snapshot(1, [entity("me", 5, 5), monster("far", 12, 12), monster("taken", 5.5, 5, "imp", { taggedBy: "other" })]), 0);
-    expect(session.useSkill("strike")).toBe("sent");
-    expect(sender.last("use_skill")?.target).toBe("taken");
-    session.onMessage(snapshot(2, [entity("me", 5, 5), monster("far", 12, 12), monster("free", 6, 5), monster("taken", 5.5, 5, "imp", { taggedBy: "other" })]), 0);
-    session.useSkill("strike", 5000);
-    expect(sender.last("use_skill")?.target).toBe("free");
-    session.onMessage(snapshot(3, [entity("me", 5, 5), monster("far", 12, 12)]), 0);
-    expect(session.useSkill("strike", 9000)).toBe("no_target");
+    session.onMessage(snapshot(1, [entity("me", 5, 5), monster("far", 12, 12), monster("home", 5.5, 5, "imp", { evading: true })]), 0);
+    expect(session.useSkill("strike")).toBe("no_target");
     expect(session.state.notices.at(-1)?.text).toBe("Frappe : aucun monstre à portée");
+    // Sélectionné mais en train de rentrer : ignoré.
+    session.select("home");
+    expect(session.useSkill("strike", 100)).toBe("no_target");
+    // La cible de l'auto-combat suffit, même hors de portée : le serveur tranche.
+    session.onMessage({ t: "self", self: selfState({ autoCombat: { ...selfState().autoCombat, enabled: true, target: "far" } }) }, 0);
+    expect(session.useSkill("strike", 200)).toBe("sent");
+    expect(sender.last("use_skill")?.target).toBeNull();
+  });
+
+  it("recharge globale : refus local", () => {
+    const { sender, session } = readySession({ globalCooldownUntil: SERVER_TIME + 400 });
+    expect(session.useSkill("strike")).toBe("cooldown");
+    expect(sender.count("use_skill")).toBe(0);
+  });
+
+  it("set_role : envoyé hors combat, refusé localement en combat", () => {
+    const { sender, session } = readySession();
+    expect(session.setRole("guardian")).toBe(false);
+    expect(session.setRole("support")).toBe(true);
+    expect(sender.last("set_role")).toEqual({ t: "set_role", role: "support" });
+    expect(validateClientMessage(sender.last("set_role")!)).toBeNull();
+    session.onMessage({ t: "self", self: selfState({ inCombat: true }) }, 0);
+    expect(session.setRole("striker")).toBe(false);
+    expect(session.state.notices.at(-1)?.text).toBe("Impossible en combat");
   });
 
   it("compétence sur soi : cible nulle ; sur un allié : allié sélectionné sinon soi", () => {
@@ -187,7 +205,7 @@ describe("auto-combat", () => {
     expect(sender.last("auto_toggle")).toEqual({ t: "auto_toggle", enabled: true });
     expect(session.state.auto.enabled).toBe(true);
     expect(session.state.auto.hasPending).toBe(true);
-    session.onMessage({ t: "self", self: selfState({ autoCombat: { enabled: true, config: selfState().autoCombat.config } }) }, 10);
+    session.onMessage({ t: "self", self: selfState({ autoCombat: { enabled: true, config: selfState().autoCombat.config, target: null } }) }, 10);
     expect(session.state.auto.hasPending).toBe(false);
     session.toggleAuto(20);
     expect(sender.last("auto_toggle")).toEqual({ t: "auto_toggle", enabled: false });

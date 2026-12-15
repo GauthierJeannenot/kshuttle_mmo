@@ -221,3 +221,11 @@ input { font: inherit; }
 }
 .ko-overlay { position: absolute; top: 35%; left: 50%; transform: translateX(-50%); padding: 10px 22px;
   border-radius: 8px; background: #000c; color: #ff8a80; font-size: 20px; font-weight: 800; pointer-events: none; }
+
+/* Contrat 2.1 : rôle, renforts, monstres qui rentrent, inventaire plein */
+.role-choice { display: flex; gap: 4px; align-items: center; margin: 4px 0 6px; flex-wrap: wrap; }
+.stats td.assigned { color: #8d97b0; font-size: 11px; }
+.pf-buffs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
+.pf-buffs .buff { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #2e4a33; color: #b9f0c4; }
+.label.evading .label-name { color: #9aa3b5; font-style: italic; }
+h3.full { color: #ffb3ad; }

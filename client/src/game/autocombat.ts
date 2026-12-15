@@ -115,7 +115,7 @@ export class AutoCombatModel {
   }
 
   /** Nouvel état serveur : une demande en attente confirmée disparaît. */
-  onServer(auto: SelfState["autoCombat"]): void {
+  onServer(auto: Pick<SelfState["autoCombat"], "enabled" | "config">): void {
     this.serverEnabled = auto.enabled;
     this.serverConfig = cloneConfig(auto.config);
     if (this.pendingEnabled && this.pendingEnabled.value === auto.enabled) this.pendingEnabled = null;

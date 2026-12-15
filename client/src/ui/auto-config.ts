@@ -143,7 +143,7 @@ export class AutoConfigWindow {
     });
     const seen = new Set(types.map((t) => t.id));
     const extra = config.targets === "all" ? [] : config.targets.filter((t) => !seen.has(t));
-    const rows = [...types.map((t) => ({ id: t.id, name: t.name, levels: t.minLevel === t.maxLevel ? `Nv ${t.minLevel}` : `Nv ${t.minLevel} à ${t.maxLevel}` })), ...extra.map((id) => ({ id, name: id, levels: "pas vu dans cette zone" }))].map(
+    const rows = [...types.map((t) => ({ id: t.id, name: t.name, levels: t.minLevel === t.maxLevel ? `Nv ${t.minLevel}` : `Nv ${t.minLevel} à ${t.maxLevel}` })), ...extra.map((id) => ({ id, name: id, levels: "absent de cette zone" }))].map(
       (t) => {
         const box = el("input", { type: "checkbox", checked: config.targets !== "all" && config.targets.includes(t.id), disabled: config.targets === "all" });
         box.addEventListener("change", () => this.send((c) => (c.targets = toggleTargetType(c.targets, t.id))));
@@ -155,7 +155,7 @@ export class AutoConfigWindow {
       {},
       el("label", { className: "radio" }, all, " Tous les monstres de la zone"),
       el("label", { className: "radio" }, some, " Seulement les types cochés :"),
-      el("div", { className: "monster-list" }, ...(rows.length > 0 ? rows : [el("p", { className: "hint" }, "Aucun monstre vu pour l'instant dans cette zone.")])),
+      el("div", { className: "monster-list" }, ...(rows.length > 0 ? rows : [el("p", { className: "hint" }, "Aucun monstre dans cette zone.")])),
       el("p", { className: "hint" }, "Astuce : les puces au-dessus de la barre de compétences changent cette sélection en un clic. Survoler ou cliquer un monstre en fait la cible prioritaire."),
     );
   }

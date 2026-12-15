@@ -37,7 +37,7 @@ export class InventoryWindow {
     this.win.show();
   }
 
-  update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>): void {
+  update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>, size = 0): void {
     if (!this.win.visible || !me) return;
     if (!this.memo.changed(JSON.stringify([items, me.equipment, [...newItems]]))) return;
 
@@ -85,7 +85,7 @@ export class InventoryWindow {
     this.win.body.replaceChildren(
       el("h3", {}, "Équipement"),
       el("div", { className: "equip-grid" }, ...slots),
-      el("h3", {}, `Sac (${items.length})`),
+      el("h3", { className: size > 0 && items.length >= size ? "full" : "" }, size > 0 ? `Sac (${items.length} / ${size})` : `Sac (${items.length})`),
       el("div", { className: "inv-list" }, ...(list.length > 0 ? list : [el("p", { className: "hint" }, "Vide.")])),
     );
   }

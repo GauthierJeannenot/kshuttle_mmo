@@ -58,6 +58,7 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   equip: { shape: { t: isStr, item: isStr } },
   unequip: { shape: { t: isStr, slot: SLOT } },
   assign_points: { shape: { t: isStr, stat: STAT, points: isNum } },
+  set_role: { shape: { t: isStr, role: oneOf("guardian", "striker", "support") } },
   chat: { shape: { t: isStr, channel: oneOf("zone", "global"), text: isStr } },
   ping: { shape: { t: isStr, clientTime: isNum } },
 };
