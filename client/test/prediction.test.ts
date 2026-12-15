@@ -1,32 +1,57 @@
 import { describe, expect, it } from "vitest";
+import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation";
 import { Predictor } from "../src/game/prediction";
-import { stepMovement } from "../src/game/movement";
-import { TICK_MS } from "../src/config";
 import { openZone } from "./helpers";
 
 const zone = openZone(30, 30);
-const dt = TICK_MS / 1000;
 const right = { x: 1, y: 0 };
+const step = PLAYER_SPEED * TICK_SECONDS;
 
-describe("prédiction locale", () => {
-  it("applique chaque intention immédiatement avec un seq croissant", () => {
+describe("prédiction locale avec la simulation partagée", () => {
+  it("un move = un tick de la simulation partagée, seq croissant", () => {
     const p = new Predictor();
     p.reset({ x: 5, y: 5 });
     const m1 = p.applyInput(zone, right);
     const m2 = p.applyInput(zone, right);
     expect(m1).toMatchObject({ t: "move", seq: 1 });
     expect(m2).toMatchObject({ t: "move", seq: 2 });
-    expect(p.pos!.x).toBeCloseTo(5 + 2 * 4 * dt);
+    expect(p.pos!.x).toBeCloseTo(5 + 2 * step);
     expect(p.pending).toHaveLength(2);
+  });
+
+  it("un serveur qui applique la même fonction ne provoque aucune correction (même le long d'un mur)", () => {
+    const walled = openZone(30, 30, [[8, 4], [8, 5], [8, 6]]);
+    const p = new Predictor();
+    p.reset({ x: 5.5, y: 5.5 });
+    const dirs = [
+      ...Array(30).fill({ x: 1, y: 0.4 }),
+      ...Array(10).fill({ x: 0, y: 0 }),
+      ...Array(20).fill({ x: -0.6, y: -1 }),
+    ];
+    let server = { x: 5.5, y: 5.5 };
+    const history: { x: number; y: number }[] = [];
+    dirs.forEach((d, i) => {
+      const msg = p.applyInput(walled, d);
+      if (msg.t !== "move") throw new Error("move attendu");
+      server = stepMovement(walled, server, msg.dir);
+      history.push(server);
+      // Un instantané tous les deux ticks, en retard d'un tick : il acquitte le seq i (position history[i - 1]).
+      if (i % 2 === 1) {
+        p.reconcile(walled, history[i - 1]!, i);
+        expect(Math.hypot(p.visualOffset.x, p.visualOffset.y)).toBeLessThan(1e-9);
+      }
+    });
+    p.reconcile(walled, server, dirs.length);
+    expect(p.pos).toEqual(server);
+    expect(Math.hypot(p.visualOffset.x, p.visualOffset.y)).toBeLessThan(1e-9);
   });
 
   it("réconciliation sans écart : la position ne bouge pas", () => {
     const p = new Predictor();
     p.reset({ x: 5, y: 5 });
     for (let i = 0; i < 5; i++) p.applyInput(zone, right);
-    // Le serveur a traité les 3 premières intentions.
     let server = { x: 5, y: 5 };
-    for (let i = 0; i < 3; i++) server = stepMovement(zone, server, right, dt);
+    for (let i = 0; i < 3; i++) server = stepMovement(zone, server, right);
     const before = { ...p.pos! };
     p.reconcile(zone, server, 3);
     expect(p.pending.map((i) => i.seq)).toEqual([4, 5]);
@@ -39,13 +64,18 @@ describe("prédiction locale", () => {
     const p = new Predictor();
     p.reset({ x: 5, y: 5 });
     for (let i = 0; i < 4; i++) p.applyInput(zone, right);
-    // Le serveur nous a bloqués : position inchangée après 2 intentions.
     p.reconcile(zone, { x: 5, y: 5 }, 2);
-    expect(p.pos!.x).toBeCloseTo(5 + 2 * 4 * dt);
-    // L'écart visuel conserve l'ancienne position affichée, puis se résorbe.
-    expect(p.renderPos!.x).toBeCloseTo(5 + 4 * 4 * dt);
+    expect(p.pos!.x).toBeCloseTo(5 + 2 * step);
+    expect(p.renderPos!.x).toBeCloseTo(5 + 4 * step);
     p.decayOffset(1);
     expect(p.renderPos!.x).toBeCloseTo(p.pos!.x, 3);
+  });
+
+  it("déplacement par le serveur (auto-combat, move_to) : sans intention en attente, on suit le serveur", () => {
+    const p = new Predictor();
+    p.reset({ x: 5, y: 5 });
+    p.reconcile(zone, { x: 5.4, y: 5 }, 0);
+    expect(p.pos).toEqual({ x: 5.4, y: 5 });
   });
 
   it("grand écart : téléportation sans lissage", () => {
@@ -57,19 +87,13 @@ describe("prédiction locale", () => {
     expect(p.visualOffset).toEqual({ x: 0, y: 0 });
   });
 
-  it("ignore un ackSeq ancien (instantané en retard)", () => {
+  it("ignore un ackSeq ancien et les seq continuent après un reset", () => {
     const p = new Predictor();
     p.reset({ x: 5, y: 5 });
     for (let i = 0; i < 3; i++) p.applyInput(zone, right);
     p.reconcile(zone, { x: 5, y: 5 }, 0);
     expect(p.pending).toHaveLength(3);
-  });
-
-  it("les seq continuent de croître après un reset", () => {
-    const p = new Predictor();
     p.reset({ x: 5, y: 5 });
-    p.applyInput(zone, right);
-    p.reset({ x: 5, y: 5 });
-    expect(p.applyInput(zone, right)).toMatchObject({ seq: 2 });
+    expect(p.applyInput(zone, right)).toMatchObject({ seq: 4 });
   });
 });

@@ -1,261 +1,182 @@
 /**
- * Serveur FACTICE pour essayer le client sans le vrai serveur (qui vit sur une autre branche).
- * Il imite `shared/protocol.ts` de façon simple ; ce n'est pas le serveur du jeu.
+ * Serveur FACTICE pour essayer le client sans le vrai serveur. Il imite le contrat v2
+ * (`shared/protocol.ts`) de façon simple ; ce n'est pas le serveur du jeu.
  *
  * Lancement : `npm run mock` (port 8090 par défaut).
- * Variables : PORT (port d'écoute), MOCK_LATENCY_MS (latence simulée dans chaque sens).
+ * Variables :
+ * - PORT : port d'écoute ;
+ * - MOCK_LATENCY_MS : latence simulée dans chaque sens ;
+ * - MOCK_ROLE : rôle des nouveaux personnages (`guardian` par défaut, `striker`, `support`) ;
+ * - MOCK_MAX_PLAYERS : joueurs simultanés au plus (30 par défaut) ;
+ * - MOCK_BOT : `0` pour ne pas faire apparaître le compagnon factice qui chasse seul.
  *
- * Hypothèses imitées (voir NOTES-PROTOCOLE.md) : un `move` = un tick de déplacement,
- * vitesse et collisions identiques à `src/game/movement.ts`, portée d'attaque de 2 tuiles.
+ * Imite : un `move` = un tick (`shared/simulation.ts`), validation stricte (`bad_message`),
+ * débits (`LIMITS`), codes de fermeture (`CLOSE_CODES`), entités mortes gardées à `hp = 0`.
  */
 import { WebSocketServer, type WebSocket } from "ws";
 import {
+  CLOSE_CODES,
+  LIMITS,
   PROTOCOL_VERSION,
   SERVER_TICK_HZ,
-  SNAPSHOT_HZ,
   type ClientMessage,
-  type EntityState,
+  type Role,
   type ServerMessage,
-  type Vec2,
-  type ZoneInfo,
 } from "../../shared/protocol";
-import { collides, normalize, stepMovement } from "../src/game/movement";
+import { validateClientMessage } from "./mock/validate";
+import { MockWorld, type Character } from "./mock/world";
 
 const PORT = Number(process.env.PORT ?? 8090);
 const LATENCY_MS = Number(process.env.MOCK_LATENCY_MS ?? 0);
-const TICK_S = 1 / SERVER_TICK_HZ;
-const ATTACK_RANGE = 2;
-const ATTACK_COOLDOWN_S = 0.6;
-const MONSTER_RESPAWN_S = 5;
-const PLAYER_RESPAWN_S = 3;
-const MAX_MESSAGES_PER_SECOND = 60;
-const MONSTER_SPEED = 1.2;
-
-// --- Zone de démonstration : bordure de murs + quelques blocs, générée de façon déterministe.
-function makeZone(): ZoneInfo {
-  const width = 40;
-  const height = 30;
-  const tiles: number[][] = [];
-  let seed = 7;
-  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let y = 0; y < height; y++) {
-    const row: number[] = [];
-    for (let x = 0; x < width; x++) {
-      const border = x === 0 || y === 0 || x === width - 1 || y === height - 1;
-      const nearSpawn = Math.abs(x - 20) < 4 && Math.abs(y - 15) < 4;
-      row.push(border || (!nearSpawn && rand() < 0.07) ? 1 : 0);
-    }
-    tiles.push(row);
-  }
-  // Un petit mur en L pour tester le glissement.
-  for (let x = 8; x < 16; x++) tiles[8]![x] = 1;
-  for (let y = 8; y < 14; y++) tiles[y]![8] = 1;
-  return { id: "clairiere-test", name: "Clairière de test", width, height, tiles };
-}
-
-const zone = makeZone();
-
-interface Entity extends EntityState {
-  spawn: Vec2;
-  deadUntil: number | null;
-  wanderDir: Vec2;
-  wanderUntil: number;
-}
+const ROLE = (["guardian", "striker", "support"].includes(process.env.MOCK_ROLE ?? "") ? process.env.MOCK_ROLE : "guardian") as Role;
+const MAX_PLAYERS = Number(process.env.MOCK_MAX_PLAYERS ?? 30);
+const WITH_BOT = process.env.MOCK_BOT !== "0";
+/** Violations de débit tolérées (sur 10 s) avant fermeture 4004. */
+const RATE_STRIKES = 5;
 
 interface Client {
   ws: WebSocket;
-  entityId: string | null;
+  character: Character | null;
   token: string | null;
-  queue: { seq: number; dir: Vec2 }[];
-  ackSeq: number;
-  lastAttack: number;
-  msgWindowStart: number;
-  msgCount: number;
+  bucket: Bucket;
+  chatBucket: Bucket;
+  strikes: number[];
+  helloTimer: ReturnType<typeof setTimeout>;
 }
 
-const entities = new Map<string, Entity>();
+class Bucket {
+  private tokens: number;
+  private last = Date.now();
+  constructor(
+    private readonly rate: number,
+    private readonly burst: number,
+  ) {
+    this.tokens = burst;
+  }
+  take(): boolean {
+    const now = Date.now();
+    this.tokens = Math.min(this.burst, this.tokens + ((now - this.last) / 1000) * this.rate);
+    this.last = now;
+    if (this.tokens < 1) return false;
+    this.tokens--;
+    return true;
+  }
+  retryAfterMs(): number {
+    return Math.ceil(((1 - this.tokens) / this.rate) * 1000);
+  }
+}
+
 const clients = new Set<Client>();
 /** Personnages connus par jeton (survivent à la déconnexion tant que le factice tourne). */
-const characters = new Map<string, Entity>();
-let tick = 0;
-let nextId = 1;
-const now = () => tick * TICK_S;
+const characters = new Map<string, Character>();
 
-function freeSpot(near: Vec2): Vec2 {
-  for (let i = 0; i < 200; i++) {
-    const p = { x: near.x + (Math.random() - 0.5) * 6, y: near.y + (Math.random() - 0.5) * 6 };
-    if (!collides(zone, p)) return p;
-  }
-  return { ...near };
-}
-
-function makeEntity(kind: EntityState["kind"], name: string, pos: Vec2, maxHp: number): Entity {
-  return {
-    id: `${kind[0]}${nextId++}`,
-    kind,
-    name,
-    pos: { ...pos },
-    facing: 0,
-    hp: maxHp,
-    maxHp,
-    spawn: { ...pos },
-    deadUntil: null,
-    wanderDir: { x: 0, y: 0 },
-    wanderUntil: 0,
-  };
-}
-
-// Monstres provisoires (noms inventés, passifs).
-const MONSTER_NAMES = ["Gloubule", "Ronceboule", "Pétiole", "Mousserin", "Cailloute"];
-for (let i = 0; i < 12; i++) {
-  const spot = freeSpot({ x: 6 + Math.random() * 28, y: 5 + Math.random() * 20 });
-  const m = makeEntity("monster", MONSTER_NAMES[i % MONSTER_NAMES.length]!, spot, 40);
-  entities.set(m.id, m);
-}
-const guide = makeEntity("npc", "Guide", { x: 22.5, y: 13.5 }, 100);
-entities.set(guide.id, guide);
-
-function send(c: Client, msg: ServerMessage): void {
+function sendRaw(ws: WebSocket, msg: ServerMessage): void {
   const data = JSON.stringify(msg);
-  const out = () => c.ws.readyState === c.ws.OPEN && c.ws.send(data);
+  const out = () => ws.readyState === ws.OPEN && ws.send(data);
   if (LATENCY_MS > 0) setTimeout(out, LATENCY_MS);
   else out();
 }
 
-function broadcast(msg: ServerMessage): void {
-  for (const c of clients) if (c.entityId) send(c, msg);
+function closeWith(ws: WebSocket, code: number, reason: string): void {
+  const close = () => ws.readyState === ws.OPEN && ws.close(code, reason);
+  if (LATENCY_MS > 0) setTimeout(close, LATENCY_MS + 5);
+  else close();
+}
+
+const world = new MockWorld((to, msg) => {
+  for (const c of clients) {
+    if (!c.character) continue;
+    if (to === "zone" || to === c.character.id) sendRaw(c.ws, msg);
+  }
+});
+
+function chatAll(from: string, text: string): void {
+  for (const c of clients) if (c.character) sendRaw(c.ws, { t: "chat", channel: "zone", from, text });
 }
 
 function handle(c: Client, msg: ClientMessage): void {
-  if (msg.t !== "hello" && !c.entityId) {
-    send(c, { t: "error", code: "bad_message", message: "Envoyez d'abord hello." });
+  if (msg.t === "hello") {
+    if (c.character) {
+      sendRaw(c.ws, { t: "error", code: "bad_message", message: "hello déjà reçu." });
+      return;
+    }
+    clearTimeout(c.helloTimer);
+    if (msg.protocol !== PROTOCOL_VERSION) {
+      sendRaw(c.ws, { t: "error", code: "protocol_mismatch", message: `Le serveur parle la version ${PROTOCOL_VERSION}.` });
+      closeWith(c.ws, CLOSE_CODES.protocolMismatch, "protocol_mismatch");
+      return;
+    }
+    const playing = [...clients].filter((o) => o.character).length;
+    let character = msg.token ? characters.get(msg.token) : undefined;
+    // Même personnage connecté ailleurs : l'ancienne connexion est fermée (4003).
+    const previous = character ? [...clients].find((o) => o !== c && o.character === character) : undefined;
+    if (!previous && playing >= MAX_PLAYERS) {
+      sendRaw(c.ws, { t: "error", code: "server_full", message: "Serveur plein.", retryAfterMs: 5000 });
+      closeWith(c.ws, CLOSE_CODES.serverFull, "server_full");
+      return;
+    }
+    if (previous) {
+      previous.character = null;
+      closeWith(previous.ws, CLOSE_CODES.connectedElsewhere, "connected_elsewhere");
+    }
+    let token = msg.token;
+    if (!character || !token) {
+      token = `jeton-${Math.random().toString(36).slice(2)}`;
+      const name = msg.name.trim().slice(0, LIMITS.nameMax) || "Anonyme";
+      character = world.createCharacter(name, ROLE);
+      characters.set(token, character);
+    }
+    world.enter(character);
+    c.character = character;
+    c.token = token;
+    sendRaw(c.ws, {
+      t: "welcome",
+      protocol: PROTOCOL_VERSION,
+      you: character.id,
+      token,
+      zone: world.zone,
+      skills: world.skillInfos(),
+      self: world.selfState(character),
+      inventory: structuredClone(character.inventory),
+    });
+    chatAll("Serveur factice", `${character.name} entre dans la zone.`);
+    return;
+  }
+  const me = c.character;
+  if (!me) {
+    sendRaw(c.ws, { t: "error", code: "bad_message", message: "Envoyez d'abord hello." });
     return;
   }
   switch (msg.t) {
-    case "hello": {
-      if (msg.protocol !== PROTOCOL_VERSION) {
-        send(c, { t: "error", code: "protocol_mismatch", message: `Le serveur parle la version ${PROTOCOL_VERSION}.` });
-        c.ws.close();
-        return;
-      }
-      let entity = msg.token ? characters.get(msg.token) : undefined;
-      let token = msg.token;
-      if (!entity || !token) {
-        token = `jeton-${Math.random().toString(36).slice(2)}`;
-        entity = makeEntity("player", String(msg.name).slice(0, 20) || "Anonyme", freeSpot({ x: 20, y: 15 }), 100);
-        characters.set(token, entity);
-      }
-      entity.name = String(msg.name).slice(0, 20) || entity.name;
-      entities.set(entity.id, entity);
-      c.entityId = entity.id;
-      c.token = token;
-      send(c, { t: "welcome", protocol: PROTOCOL_VERSION, you: entity.id, token, zone });
-      broadcast({ t: "chat", from: "Serveur factice", text: `${entity.name} entre dans la zone.` });
-      break;
-    }
-    case "move":
-      if (typeof msg.seq !== "number" || typeof msg.dir?.x !== "number" || typeof msg.dir?.y !== "number") {
-        send(c, { t: "error", code: "bad_message", message: "move invalide" });
-        return;
-      }
-      if (msg.seq <= c.ackSeq) return;
-      if (c.queue.length > 10) {
-        console.warn(`File des move pleine pour ${c.entityId} : intention ${msg.seq} ignorée.`);
-        return;
-      }
-      c.queue.push({ seq: msg.seq, dir: normalize(msg.dir) });
-      break;
-    case "attack": {
-      const self = entities.get(c.entityId!)!;
-      const target = entities.get(msg.target);
-      if (!target || target.kind !== "monster" || target.deadUntil !== null || self.deadUntil !== null) return;
-      if (Math.hypot(target.pos.x - self.pos.x, target.pos.y - self.pos.y) > ATTACK_RANGE) {
-        send(c, { t: "chat", from: "Serveur factice", text: "Trop loin pour attaquer." });
-        return;
-      }
-      if (now() - c.lastAttack < ATTACK_COOLDOWN_S) return;
-      c.lastAttack = now();
-      self.facing = Math.atan2(target.pos.y - self.pos.y, target.pos.x - self.pos.x);
-      const amount = 6 + Math.floor(Math.random() * 10);
-      target.hp = Math.max(0, target.hp - amount);
-      broadcast({ t: "event", kind: "damage", target: target.id, amount, source: self.id });
-      if (target.hp === 0) {
-        target.deadUntil = now() + MONSTER_RESPAWN_S;
-        broadcast({ t: "event", kind: "death", target: target.id, source: self.id });
-      } else {
-        // Monstre passif : il riposte seulement quand on le frappe.
-        const back = 2 + Math.floor(Math.random() * 5);
-        self.hp = Math.max(0, self.hp - back);
-        broadcast({ t: "event", kind: "damage", target: self.id, amount: back, source: target.id });
-        if (self.hp === 0) {
-          self.deadUntil = now() + PLAYER_RESPAWN_S;
-          broadcast({ t: "event", kind: "death", target: self.id, source: target.id });
-        }
-      }
-      break;
-    }
     case "chat": {
-      const text = String(msg.text ?? "").trim().slice(0, 200);
-      if (text) broadcast({ t: "chat", from: entities.get(c.entityId!)!.name, text });
+      if (!c.chatBucket.take()) {
+        sendRaw(c.ws, { t: "error", code: "rate_limited", message: "Chat trop rapide.", retryAfterMs: c.chatBucket.retryAfterMs() });
+        return;
+      }
+      for (const o of clients) {
+        if (o.character) sendRaw(o.ws, { t: "chat", channel: msg.channel, from: me.name, text: msg.text.trim() });
+      }
       break;
     }
     case "ping":
-      send(c, { t: "pong", clientTime: msg.clientTime, serverTime: Date.now() });
+      sendRaw(c.ws, { t: "pong", clientTime: msg.clientTime, serverTime: world.wall() });
       break;
     default:
-      send(c, { t: "error", code: "bad_message", message: "Type de message inconnu." });
+      world.handle(me, msg);
   }
 }
 
-function simulate(): void {
-  tick++;
-  const t = now();
-  // Un `move` consommé par tick et par joueur.
-  for (const c of clients) {
-    const e = c.entityId ? entities.get(c.entityId) : undefined;
-    const input = c.queue.shift();
-    if (!e || !input) continue;
-    c.ackSeq = input.seq;
-    if (e.deadUntil !== null) continue;
-    e.pos = stepMovement(zone, e.pos, input.dir, TICK_S);
-    if (input.dir.x !== 0 || input.dir.y !== 0) e.facing = Math.atan2(input.dir.y, input.dir.x);
-  }
-  for (const e of entities.values()) {
-    if (e.deadUntil !== null) {
-      if (t >= e.deadUntil) {
-        e.deadUntil = null;
-        e.hp = e.maxHp;
-        e.pos = e.kind === "monster" ? freeSpot(e.spawn) : freeSpot({ x: 20, y: 15 });
-        broadcast({ t: "event", kind: "respawn", target: e.id });
-      }
-      continue;
-    }
-    if (e.kind === "monster") {
-      if (t >= e.wanderUntil) {
-        const a = Math.random() * Math.PI * 2;
-        e.wanderDir = Math.random() < 0.4 ? { x: 0, y: 0 } : { x: Math.cos(a), y: Math.sin(a) };
-        e.wanderUntil = t + 1 + Math.random() * 3;
-      }
-      const before = e.pos;
-      e.pos = stepMovement(zone, e.pos, e.wanderDir, TICK_S, MONSTER_SPEED);
-      if (e.wanderDir.x !== 0 || e.wanderDir.y !== 0) e.facing = Math.atan2(e.wanderDir.y, e.wanderDir.x);
-      if (before.x === e.pos.x && before.y === e.pos.y) e.wanderUntil = t;
-    }
-  }
-  if (tick % (SERVER_TICK_HZ / SNAPSHOT_HZ) === 0) {
-    // Les monstres morts disparaissent de l'instantané ; les joueurs morts restent (hp = 0).
-    const list: EntityState[] = [...entities.values()]
-      .filter((e) => e.kind !== "monster" || e.deadUntil === null)
-      .map(({ id, kind, name, pos, facing, hp, maxHp }) => ({ id, kind, name, pos: { ...pos }, facing, hp, maxHp }));
-    for (const c of clients) {
-      if (c.entityId) send(c, { t: "snapshot", tick, ackSeq: c.ackSeq, entities: list });
-    }
-  }
+function strike(c: Client): void {
+  const now = Date.now();
+  c.strikes = c.strikes.filter((t) => now - t < 10_000);
+  c.strikes.push(now);
+  sendRaw(c.ws, { t: "error", code: "rate_limited", message: "Trop de messages.", retryAfterMs: c.bucket.retryAfterMs() });
+  if (c.strikes.length >= RATE_STRIKES) closeWith(c.ws, CLOSE_CODES.rateExceeded, "rate_exceeded");
 }
 
 const wss = new WebSocketServer({ port: PORT });
 wss.on("listening", () => {
-  console.log(`Serveur factice prêt sur ws://localhost:${PORT} (latence simulée : ${LATENCY_MS} ms)`);
+  console.log(`Serveur factice prêt sur ws://localhost:${PORT} (latence simulée : ${LATENCY_MS} ms, rôle : ${ROLE})`);
 });
 wss.on("error", (err) => {
   console.error(`Serveur factice : impossible d'écouter sur le port ${PORT} :`, err.message);
@@ -264,47 +185,59 @@ wss.on("error", (err) => {
 wss.on("connection", (ws) => {
   const c: Client = {
     ws,
-    entityId: null,
+    character: null,
     token: null,
-    queue: [],
-    ackSeq: 0,
-    lastAttack: -Infinity,
-    msgWindowStart: Date.now(),
-    msgCount: 0,
+    bucket: new Bucket(LIMITS.messagesPerSecond, LIMITS.messagesBurst),
+    chatBucket: new Bucket(LIMITS.chatPerSecond, LIMITS.chatBurst),
+    strikes: [],
+    helloTimer: setTimeout(() => closeWith(ws, CLOSE_CODES.helloTimeout, "hello_timeout"), LIMITS.helloTimeoutMs),
   };
   clients.add(c);
   ws.on("message", (raw) => {
-    const at = Date.now();
-    if (at - c.msgWindowStart > 1000) {
-      c.msgWindowStart = at;
-      c.msgCount = 0;
-    }
-    if (++c.msgCount > MAX_MESSAGES_PER_SECOND) {
-      if (c.msgCount === MAX_MESSAGES_PER_SECOND + 1) {
-        send(c, { t: "error", code: "rate_limited", message: "Trop de messages." });
-      }
+    if (String(raw).length > 4096) {
+      sendRaw(ws, { t: "error", code: "bad_message", message: "Trame trop longue." });
       return;
     }
-    let msg: ClientMessage;
+    if (!c.bucket.take()) {
+      strike(c);
+      return;
+    }
+    let data: unknown;
     try {
-      msg = JSON.parse(String(raw)) as ClientMessage;
+      data = JSON.parse(String(raw));
     } catch {
-      send(c, { t: "error", code: "bad_message", message: "JSON invalide." });
+      sendRaw(ws, { t: "error", code: "bad_message", message: "JSON invalide." });
       return;
     }
-    const process = () => handle(c, msg);
-    if (LATENCY_MS > 0) setTimeout(process, LATENCY_MS);
-    else process();
+    const problem = validateClientMessage(data);
+    if (problem) {
+      console.warn("Message refusé :", problem, String(raw).slice(0, 200));
+      sendRaw(ws, { t: "error", code: "bad_message", message: problem });
+      return;
+    }
+    const msg = data as ClientMessage;
+    const run = () => {
+      if (clients.has(c)) handle(c, msg);
+    };
+    if (LATENCY_MS > 0) setTimeout(run, LATENCY_MS);
+    else run();
   });
   ws.on("close", () => {
+    clearTimeout(c.helloTimer);
     clients.delete(c);
-    if (c.entityId) {
-      const e = entities.get(c.entityId);
-      entities.delete(c.entityId);
-      if (e) broadcast({ t: "chat", from: "Serveur factice", text: `${e.name} quitte la zone.` });
+    const ch = c.character;
+    if (ch) {
+      world.leave(ch.id);
+      chatAll("Serveur factice", `${ch.name} quitte la zone.`);
     }
   });
 });
+
+// Compagnon factice : un autre « joueur » qui chasse seul, pour voir des monstres attribués à quelqu'un d'autre.
+if (WITH_BOT) {
+  const bot = world.createCharacter("Ylva (compagnon factice)", "striker", true);
+  world.enter(bot);
+}
 
 // Pas fixe qui rattrape le temps réel : sous Windows, setInterval(50) tourne plus lentement
 // (résolution ≈ 15,6 ms), ce qui ferait déborder la file des `move` envoyés à 20 Hz.
@@ -314,8 +247,27 @@ setInterval(() => {
   const t = performance.now();
   let steps = 0;
   while (t >= nextTickAt && steps++ < 10) {
-    simulate();
+    world.step();
+    if (world.snapshotDue()) {
+      const entities = world.snapshotEntities();
+      for (const c of clients) {
+        if (!c.character) continue;
+        sendRaw(c.ws, {
+          t: "snapshot",
+          tick: world.tick,
+          serverTime: world.wall(),
+          ackSeq: world.ackOf(c.character.id),
+          entities,
+        });
+      }
+    }
     nextTickAt += TICK_MS;
   }
   if (t - nextTickAt > 1000) nextTickAt = t; // trop de retard (machine en pause) : on repart
 }, 5);
+
+// Arrêt propre : les clients sont prévenus (4006) et se reconnecteront.
+process.on("SIGINT", () => {
+  for (const c of clients) c.ws.close(CLOSE_CODES.serverShutdown, "server_shutdown");
+  setTimeout(() => process.exit(0), 100);
+});

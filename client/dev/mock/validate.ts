@@ -1,0 +1,85 @@
+/**
+ * Validation stricte des messages client par le serveur FACTICE, à l'image de ce que promet le contrat :
+ * un champ absent, en trop ou de mauvais type donne `bad_message`. Sert à repérer tôt les écarts du client.
+ */
+import { LIMITS } from "../../../shared/protocol";
+
+type Check = (v: unknown) => boolean;
+
+const isNum: Check = (v) => typeof v === "number" && Number.isFinite(v);
+const isStr: Check = (v) => typeof v === "string";
+const isBool: Check = (v) => typeof v === "boolean";
+const isVec: Check = (v) => isObj(v) && exactKeys(v, { x: isNum, y: isNum }) === null;
+const nullOr =
+  (c: Check): Check =>
+  (v) =>
+    v === null || c(v);
+const oneOf =
+  (...values: string[]): Check =>
+  (v) =>
+    typeof v === "string" && values.includes(v);
+const STAT = oneOf("maxHp", "attack", "defense", "power", "heal");
+const SLOT = oneOf("weapon", "head", "body", "hands", "feet", "accessory");
+// eslint-disable-next-line no-control-regex
+const hasControl = (s: string) => /[\u0000-\u001f\u007f-\u009f]/.test(s);
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function exactKeys(o: Record<string, unknown>, shape: Record<string, Check>, optional: string[] = []): string | null {
+  for (const k of Object.keys(o)) if (!(k in shape)) return `champ en trop : ${k}`;
+  for (const [k, check] of Object.entries(shape)) {
+    if (!(k in o)) {
+      if (optional.includes(k)) continue;
+      return `champ manquant : ${k}`;
+    }
+    if (!check(o[k])) return `champ invalide : ${k}`;
+  }
+  return null;
+}
+
+const isConfig: Check = (v) =>
+  isObj(v) &&
+  exactKeys(v, {
+    skillOrder: (x) => Array.isArray(x) && x.every(isStr),
+    targets: (x) => x === "all" || (Array.isArray(x) && x.every(isStr)),
+    potionBelowPct: nullOr((x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 99),
+  }) === null;
+
+const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[] }> = {
+  hello: { shape: { t: isStr, protocol: isNum, name: isStr, token: isStr }, optional: ["token"] },
+  move: { shape: { t: isStr, seq: isNum, dir: isVec } },
+  move_to: { shape: { t: isStr, pos: isVec } },
+  use_skill: { shape: { t: isStr, skill: isStr, target: nullOr(isStr) } },
+  focus: { shape: { t: isStr, target: nullOr(isStr) } },
+  auto_toggle: { shape: { t: isStr, enabled: isBool } },
+  auto_config: { shape: { t: isStr, config: isConfig } },
+  equip: { shape: { t: isStr, item: isStr } },
+  unequip: { shape: { t: isStr, slot: SLOT } },
+  assign_points: { shape: { t: isStr, stat: STAT, points: isNum } },
+  chat: { shape: { t: isStr, channel: oneOf("zone", "global"), text: isStr } },
+  ping: { shape: { t: isStr, clientTime: isNum } },
+};
+
+/** Renvoie une explication si le message est invalide, sinon null. */
+export function validateClientMessage(data: unknown): string | null {
+  if (!isObj(data) || typeof data.t !== "string") return "message sans type";
+  const spec = SHAPES[data.t];
+  if (!spec) return `type inconnu : ${data.t}`;
+  const problem = exactKeys(data, spec.shape, spec.optional);
+  if (problem) return `${data.t} : ${problem}`;
+  if (data.t === "move") {
+    const d = data.dir as { x: number; y: number };
+    if (Math.hypot(d.x, d.y) > 1.001) return "move : direction de norme > 1,001";
+  }
+  if (data.t === "hello") {
+    const name = (data.name as string).trim();
+    if (name.length < LIMITS.nameMin || name.length > LIMITS.nameMax || hasControl(name)) return "hello : nom invalide";
+  }
+  if (data.t === "chat") {
+    const text = (data.text as string).trim();
+    if (!text || text.length > LIMITS.chatMax || hasControl(text)) return "chat : texte invalide";
+  }
+  return null;
+}

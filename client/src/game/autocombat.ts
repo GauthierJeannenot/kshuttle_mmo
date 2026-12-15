@@ -1,0 +1,149 @@
+/**
+ * Combat automatique côté client : le serveur l'exécute, le client n'en règle que la configuration.
+ *
+ * - Fonctions pures d'édition de la configuration (ordre des compétences, sélection des monstres).
+ * - `AutoCombatModel` : état affiché, avec modifications « optimistes » en attente de confirmation
+ *   par le serveur (message `self`), pour que l'interface réagisse au clic sans attendre l'aller-retour.
+ */
+import type { AutoCombatConfig, MonsterTypeId, SelfState, SkillId } from "../../../shared/protocol";
+import { PENDING_CONFIG_TIMEOUT_MS } from "../config";
+
+export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], targets: "all", potionBelowPct: null };
+
+export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
+  return {
+    skillOrder: [...c.skillOrder],
+    targets: c.targets === "all" ? "all" : [...c.targets],
+    potionBelowPct: c.potionBelowPct,
+  };
+}
+
+export function sameConfig(a: AutoCombatConfig, b: AutoCombatConfig): boolean {
+  if (a.potionBelowPct !== b.potionBelowPct) return false;
+  if (a.skillOrder.length !== b.skillOrder.length || a.skillOrder.some((s, i) => s !== b.skillOrder[i])) return false;
+  if (a.targets === "all" || b.targets === "all") return a.targets === b.targets;
+  // L'ordre des types sélectionnés n'a pas de sens : on compare des ensembles.
+  if (a.targets.length !== b.targets.length) return false;
+  const set = new Set(a.targets);
+  return b.targets.every((t) => set.has(t));
+}
+
+// --- Ordre des compétences -------------------------------------------------
+
+/** Déplace la compétence d'indice `from` vers l'indice `to` (glisser-déposer). */
+export function reorderSkill(order: readonly SkillId[], from: number, to: number): SkillId[] {
+  const out = [...order];
+  if (from < 0 || from >= out.length) return out;
+  const clamped = Math.max(0, Math.min(out.length - 1, to));
+  const [moved] = out.splice(from, 1);
+  out.splice(clamped, 0, moved!);
+  return out;
+}
+
+/** Monte (`delta` = -1) ou descend (+1) une compétence d'un cran (flèches). */
+export function moveSkill(order: readonly SkillId[], skill: SkillId, delta: -1 | 1): SkillId[] {
+  const i = order.indexOf(skill);
+  if (i < 0) return [...order];
+  return reorderSkill(order, i, i + delta);
+}
+
+/** Active ou retire une compétence de la rotation (ajoutée en fin de liste). */
+export function toggleSkillInOrder(order: readonly SkillId[], skill: SkillId): SkillId[] {
+  return order.includes(skill) ? order.filter((s) => s !== skill) : [...order, skill];
+}
+
+/**
+ * Liste affichée dans l'onglet « ordre des compétences » : la rotation d'abord, dans son ordre,
+ * puis les compétences disponibles qui n'y sont pas.
+ */
+export function skillOrderView(order: readonly SkillId[], available: readonly SkillId[]): { id: SkillId; enabled: boolean }[] {
+  const known = new Set(available);
+  const inOrder = order.filter((s) => known.has(s));
+  const rest = available.filter((s) => !order.includes(s));
+  return [...inOrder.map((id) => ({ id, enabled: true })), ...rest.map((id) => ({ id, enabled: false }))];
+}
+
+// --- Sélection des monstres --------------------------------------------------
+
+export function isTargetSelected(targets: AutoCombatConfig["targets"], type: MonsterTypeId): boolean {
+  return targets === "all" || targets.includes(type);
+}
+
+/**
+ * Bascule un type de monstre.
+ * Depuis « tous », un clic sur un type ne garde que celui-là (c'est le geste fréquent : « je ne chasse que ça »).
+ * Une sélection vidée revient à « tous » (le contrat n'a pas de « aucun » ; pour ne rien chasser,
+ * on coupe l'auto-combat).
+ */
+export function toggleTargetType(targets: AutoCombatConfig["targets"], type: MonsterTypeId): AutoCombatConfig["targets"] {
+  if (targets === "all") return [type];
+  const next = targets.includes(type) ? targets.filter((t) => t !== type) : [...targets, type];
+  return next.length === 0 ? "all" : next;
+}
+
+/** Valeur du seuil de potion bornée à 1–99, ou null. */
+export function clampPotionPct(v: number | null): number | null {
+  if (v === null || !Number.isFinite(v)) return null;
+  return Math.max(1, Math.min(99, Math.round(v)));
+}
+
+// --- État affiché --------------------------------------------------------------
+
+interface Pending<T> {
+  value: T;
+  at: number;
+}
+
+export class AutoCombatModel {
+  /** Dernier état confirmé par le serveur. */
+  serverEnabled = false;
+  serverConfig: AutoCombatConfig = cloneConfig(DEFAULT_AUTO_CONFIG);
+  private pendingEnabled: Pending<boolean> | null = null;
+  private pendingConfig: Pending<AutoCombatConfig> | null = null;
+
+  /** État affiché : la demande en attente si elle existe, sinon l'état serveur. */
+  get enabled(): boolean {
+    return this.pendingEnabled ? this.pendingEnabled.value : this.serverEnabled;
+  }
+
+  get config(): AutoCombatConfig {
+    return this.pendingConfig ? this.pendingConfig.value : this.serverConfig;
+  }
+
+  get hasPending(): boolean {
+    return this.pendingEnabled !== null || this.pendingConfig !== null;
+  }
+
+  /** Nouvel état serveur : une demande en attente confirmée disparaît. */
+  onServer(auto: SelfState["autoCombat"]): void {
+    this.serverEnabled = auto.enabled;
+    this.serverConfig = cloneConfig(auto.config);
+    if (this.pendingEnabled && this.pendingEnabled.value === auto.enabled) this.pendingEnabled = null;
+    if (this.pendingConfig && sameConfig(this.pendingConfig.value, auto.config)) this.pendingConfig = null;
+  }
+
+  requestEnabled(enabled: boolean, now: number): void {
+    this.pendingEnabled = { value: enabled, at: now };
+  }
+
+  requestConfig(config: AutoCombatConfig, now: number): void {
+    this.pendingConfig = { value: cloneConfig(config), at: now };
+  }
+
+  /** Refus du serveur : on revient à son état. */
+  onRejected(action: "auto_toggle" | "auto_config"): void {
+    if (action === "auto_toggle") this.pendingEnabled = null;
+    else this.pendingConfig = null;
+  }
+
+  /** Abandonne les demandes restées sans réponse trop longtemps (message perdu, reconnexion). */
+  expire(now: number): void {
+    if (this.pendingEnabled && now - this.pendingEnabled.at > PENDING_CONFIG_TIMEOUT_MS) this.pendingEnabled = null;
+    if (this.pendingConfig && now - this.pendingConfig.at > PENDING_CONFIG_TIMEOUT_MS) this.pendingConfig = null;
+  }
+
+  clearPending(): void {
+    this.pendingEnabled = null;
+    this.pendingConfig = null;
+  }
+}

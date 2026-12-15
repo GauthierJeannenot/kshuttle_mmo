@@ -1,0 +1,782 @@
+/**
+ * Monde du serveur FACTICE : déplacement (simulation partagée), `move_to`, combat automatique simple,
+ * compétences, monstres qui ripostent, XP et niveaux, butin individuel, paliers de chasse.
+ *
+ * Volontairement simple : il sert à essayer le client, pas à préfigurer le vrai serveur.
+ * Le monde n'émet que des messages du contrat, via `out` (un destinataire ou toute la zone).
+ */
+import {
+  LIMITS,
+  SERVER_TICK_HZ,
+  SNAPSHOT_HZ,
+  type AutoCombatConfig,
+  type ClientMessage,
+  type EntityId,
+  type EntityState,
+  type EquipSlot,
+  type ItemInstance,
+  type RejectReason,
+  type Role,
+  type SelfState,
+  type ServerMessage,
+  type StatName,
+  type Vec2,
+} from "../../../shared/protocol";
+import { collides, isBlockedTile, normalize, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../../shared/simulation";
+import {
+  defaultSkillOrder,
+  EQUIPMENT,
+  makeEquipment,
+  makeStack,
+  makeZone,
+  MONSTER_TYPES,
+  monsterStats,
+  POTION,
+  rollRarity,
+  SKILLS,
+  skillInfo,
+  SPAWN,
+  type MonsterType,
+} from "./content";
+
+const TICK_MS = 1000 / SERVER_TICK_HZ;
+const MAX_LEVEL = 30;
+const POINTS_PER_LEVEL = 3;
+const MONSTER_RESPAWN_MS = 8000;
+const PLAYER_RESPAWN_MS = 4000;
+const MONSTER_SPEED = 1.2;
+const MONSTER_CHASE_SPEED = 2.6;
+const MONSTER_ATTACK_RANGE = 1.4;
+const MONSTER_ATTACK_MS = 1600;
+const LEASH_DISTANCE = 11;
+const AUTO_SEARCH_RADIUS = 18;
+const REGEN_DELAY_MS = 5000;
+const POINT_VALUE: Record<StatName, number> = { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 };
+
+type SkillDef = (typeof SKILLS)[number];
+
+interface Entity extends EntityState {
+  spawn: Vec2;
+  deadUntil: number | null;
+  /** Dernier coup reçu (pour la régénération). */
+  lastHitAt: number;
+}
+
+interface Monster extends Entity {
+  kind: "monster";
+  type: MonsterType;
+  attack: number;
+  defense: number;
+  xp: number;
+  wanderDir: Vec2;
+  wanderUntil: number;
+  /** Joueur poursuivi (riposte). */
+  aggro: EntityId | null;
+  nextAttackAt: number;
+  returning: boolean;
+}
+
+export interface Character extends Entity {
+  kind: "player";
+  role: Role;
+  xp: number;
+  currency: number;
+  huntCurrency: number;
+  /** Points répartis par statistique. */
+  assigned: Record<StatName, number>;
+  unspentPoints: number;
+  auto: { enabled: boolean; config: AutoCombatConfig };
+  equipment: Partial<Record<EquipSlot, ItemInstance>>;
+  inventory: ItemInstance[];
+  cooldownsUntil: Record<string, number>;
+  potionReadyAt: number;
+  focus: EntityId | null;
+  autoTarget: EntityId | null;
+  path: Vec2[] | null;
+  /** Tick du dernier `move` non nul appliqué. */
+  lastManualTick: number;
+  /** Tableau de chasse : monstres tués par type. */
+  kills: Record<string, number>;
+  /** Pilotée par le factice (compagnon) plutôt que par un client. */
+  bot: boolean;
+}
+
+export type Outbox = (to: EntityId | "zone", msg: ServerMessage) => void;
+
+export class MockWorld {
+  readonly zone = makeZone();
+  readonly entities = new Map<EntityId, Entity>();
+  tick = 0;
+  /** Temps simulé, en ms (avance de TICK_MS par tick). */
+  time = 0;
+  private nextId = 1;
+  private readonly queues = new Map<EntityId, { seq: number; dir: Vec2 }[]>();
+  private readonly ackSeq = new Map<EntityId, number>();
+  private readonly lastSelf = new Map<EntityId, string>();
+  private readonly dirtyInventory = new Set<EntityId>();
+  /** Horloge murale au tick 0 : le temps serveur publié vaut `wallBase + time`. */
+  private readonly wallBase = Date.now();
+
+  constructor(private readonly out: Outbox) {
+    for (const type of MONSTER_TYPES) {
+      for (let i = 0; i < type.count; i++) this.spawnMonster(type);
+    }
+  }
+
+  // --- Personnages -----------------------------------------------------------------
+
+  createCharacter(name: string, role: Role, bot = false): Character {
+    const pos = this.freeSpot(SPAWN, 3);
+    const c: Character = {
+      id: `p${this.nextId++}`,
+      kind: "player",
+      name,
+      pos,
+      facing: 0,
+      hp: 1,
+      maxHp: 1,
+      level: 1,
+      role,
+      spawn: { ...SPAWN },
+      deadUntil: null,
+      lastHitAt: -Infinity,
+      xp: 0,
+      currency: 0,
+      huntCurrency: 0,
+      assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
+      unspentPoints: 0,
+      auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(role), targets: "all", potionBelowPct: 35 } },
+      equipment: {},
+      inventory: [
+        makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
+        makeEquipment(EQUIPMENT.find((e) => e.slot === "weapon")!, "common"),
+      ],
+      cooldownsUntil: {},
+      potionReadyAt: 0,
+      focus: null,
+      autoTarget: null,
+      path: null,
+      lastManualTick: -Infinity,
+      kills: {},
+      bot,
+    };
+    c.maxHp = this.stats(c).maxHp;
+    c.hp = c.maxHp;
+    return c;
+  }
+
+  /** Le personnage entre dans la zone. */
+  enter(c: Character): void {
+    this.entities.set(c.id, c);
+    this.queues.set(c.id, []);
+    this.ackSeq.set(c.id, 0);
+    this.lastSelf.delete(c.id);
+    c.path = null;
+    c.focus = null;
+  }
+
+  leave(id: EntityId): void {
+    this.entities.delete(id);
+    this.queues.delete(id);
+    this.ackSeq.delete(id);
+    for (const e of this.entities.values()) {
+      if (e.kind === "monster") {
+        const m = e as Monster;
+        if (m.taggedBy === id) m.taggedBy = null;
+        if (m.aggro === id) m.aggro = null;
+      }
+    }
+  }
+
+  stats(c: Character): Record<StatName, number> {
+    const lvl = c.level;
+    const s: Record<StatName, number> = {
+      maxHp: 90 + 14 * lvl,
+      attack: 8 + 2 * lvl,
+      defense: 2 + lvl,
+      power: 6 + 2 * lvl,
+      heal: 5 + lvl,
+    };
+    for (const k of Object.keys(s) as StatName[]) {
+      s[k] += c.assigned[k] * POINT_VALUE[k];
+      for (const item of Object.values(c.equipment)) s[k] += item?.stats?.[k] ?? 0;
+    }
+    return s;
+  }
+
+  xpToNext(level: number): number {
+    return level >= MAX_LEVEL ? 0 : Math.round(25 * level ** 1.6);
+  }
+
+  selfState(c: Character): SelfState {
+    return {
+      level: c.level,
+      xp: c.xp,
+      xpToNext: this.xpToNext(c.level),
+      currency: c.currency,
+      huntCurrency: c.huntCurrency,
+      role: c.role,
+      stats: this.stats(c),
+      unspentPoints: c.unspentPoints,
+      autoCombat: { enabled: c.auto.enabled, config: structuredClone(c.auto.config) },
+      equipment: structuredClone(c.equipment),
+      cooldownsUntil: { ...c.cooldownsUntil },
+    };
+  }
+
+  /** Temps serveur publié (`serverTime`, `cooldownsUntil`) : horloge murale calée sur le temps simulé. */
+  wall(): number {
+    return this.wallBase + this.time;
+  }
+
+  skillInfos() {
+    return SKILLS.map(skillInfo);
+  }
+
+  ackOf(id: EntityId): number {
+    return this.ackSeq.get(id) ?? 0;
+  }
+
+  // --- Intentions -------------------------------------------------------------------
+
+  handle(c: Character, msg: ClientMessage): void {
+    switch (msg.t) {
+      case "move": {
+        if (msg.seq <= this.ackOf(c.id)) return;
+        const q = this.queues.get(c.id)!;
+        if (q.length > 0 && msg.seq <= q[q.length - 1]!.seq) return;
+        q.push({ seq: msg.seq, dir: normalize(msg.dir) });
+        while (q.length > LIMITS.moveQueueMax) q.shift();
+        break;
+      }
+      case "move_to": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        const path = this.findPath(c.pos, msg.pos);
+        if (!path) return this.reject(c, msg.t, "unreachable");
+        c.path = path;
+        break;
+      }
+      case "use_skill":
+        this.manualSkill(c, msg.skill, msg.target);
+        break;
+      case "focus": {
+        const t = msg.target ? this.entities.get(msg.target) : undefined;
+        c.focus = t && t.kind === "monster" ? t.id : null;
+        break;
+      }
+      case "auto_toggle":
+        c.auto.enabled = msg.enabled;
+        if (!msg.enabled) c.autoTarget = null;
+        break;
+      case "auto_config": {
+        const known = new Set(SKILLS.map((s) => s.id));
+        if (!msg.config.skillOrder.every((s) => known.has(s))) return this.reject(c, msg.t, "invalid_target");
+        c.auto.config = structuredClone(msg.config);
+        if (c.autoTarget && !this.allowedTarget(c, this.entities.get(c.autoTarget) as Monster | undefined)) c.autoTarget = null;
+        break;
+      }
+      case "equip": {
+        const idx = c.inventory.findIndex((i) => i.uid === msg.item);
+        const item = c.inventory[idx];
+        if (!item || item.kind !== "equipment" || !item.slot) return this.reject(c, msg.t, "invalid_item");
+        c.inventory.splice(idx, 1);
+        const previous = c.equipment[item.slot];
+        if (previous) c.inventory.push(previous);
+        c.equipment[item.slot] = item;
+        this.refreshMaxHp(c);
+        this.dirtyInventory.add(c.id);
+        break;
+      }
+      case "unequip": {
+        const item = c.equipment[msg.slot];
+        if (!item) return this.reject(c, msg.t, "invalid_item");
+        delete c.equipment[msg.slot];
+        c.inventory.push(item);
+        this.refreshMaxHp(c);
+        this.dirtyInventory.add(c.id);
+        break;
+      }
+      case "assign_points": {
+        if (!Number.isInteger(msg.points) || msg.points < 1 || msg.points > c.unspentPoints) {
+          return this.reject(c, msg.t, "not_enough_points");
+        }
+        c.unspentPoints -= msg.points;
+        c.assigned[msg.stat] += msg.points;
+        this.refreshMaxHp(c);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private reject(c: Character, action: ClientMessage["t"], reason: RejectReason): void {
+    if (!c.bot) this.out(c.id, { t: "rejected", action, reason });
+  }
+
+  // --- Simulation ----------------------------------------------------------------------
+
+  step(): void {
+    this.tick++;
+    this.time += TICK_MS;
+    for (const e of this.entities.values()) {
+      if (e.deadUntil !== null) {
+        if (this.time >= e.deadUntil) this.respawn(e);
+        continue;
+      }
+      if (e.kind === "player") this.stepPlayer(e as Character);
+      else if (e.kind === "monster") this.stepMonster(e as Monster);
+    }
+    for (const e of this.entities.values()) {
+      if (e.kind !== "player") continue;
+      const c = e as Character;
+      if (c.bot) continue;
+      const self = this.selfState(c);
+      const json = JSON.stringify(self);
+      if (json !== this.lastSelf.get(c.id)) {
+        this.lastSelf.set(c.id, json);
+        this.out(c.id, { t: "self", self });
+      }
+      if (this.dirtyInventory.delete(c.id)) this.out(c.id, { t: "inventory", items: structuredClone(c.inventory) });
+    }
+  }
+
+  /** Instantané si c'est le moment (SNAPSHOT_HZ), pour chaque joueur. */
+  snapshotDue(): boolean {
+    return this.tick % (SERVER_TICK_HZ / SNAPSHOT_HZ) === 0;
+  }
+
+  snapshotEntities(): EntityState[] {
+    const round = (v: number) => Math.round(v * 1000) / 1000;
+    return [...this.entities.values()].map((e) => {
+      const s: EntityState = {
+        id: e.id,
+        kind: e.kind,
+        name: e.name,
+        pos: { x: round(e.pos.x), y: round(e.pos.y) },
+        facing: round(e.facing),
+        hp: e.hp,
+        maxHp: e.maxHp,
+        level: e.level,
+      };
+      if (e.kind === "monster") {
+        s.monsterType = (e as Monster).type.id;
+        s.taggedBy = e.taggedBy ?? null;
+      }
+      if (e.kind === "player") s.role = (e as Character).role;
+      return s;
+    });
+  }
+
+  private stepPlayer(c: Character): void {
+    const q = this.queues.get(c.id);
+    const input = q?.shift();
+    if (input) {
+      this.ackSeq.set(c.id, input.seq);
+      if (input.dir.x !== 0 || input.dir.y !== 0) {
+        c.path = null;
+        c.lastManualTick = this.tick;
+        this.moveEntity(c, input.dir, PLAYER_SPEED);
+      }
+    } else if (c.path) {
+      this.followPath(c);
+    }
+    const manual = this.tick - c.lastManualTick <= 1 || (q?.length ?? 0) > 0;
+    if (c.auto.enabled && !manual && !c.path) this.autoCombat(c);
+    this.regen(c);
+  }
+
+  private moveEntity(e: Entity, dir: Vec2, speed: number): void {
+    e.pos = stepMovement(this.zone, e.pos, dir, TICK_SECONDS, speed);
+    if (dir.x !== 0 || dir.y !== 0) e.facing = Math.atan2(dir.y, dir.x);
+  }
+
+  private followPath(c: Character): void {
+    const path = c.path!;
+    const next = path[0];
+    if (!next) {
+      c.path = null;
+      return;
+    }
+    const dx = next.x - c.pos.x;
+    const dy = next.y - c.pos.y;
+    const dist = Math.hypot(dx, dy);
+    const step = PLAYER_SPEED * TICK_SECONDS;
+    if (dist <= step) {
+      c.pos = { ...next };
+      path.shift();
+      if (path.length === 0) c.path = null;
+    } else {
+      this.moveEntity(c, { x: dx, y: dy }, PLAYER_SPEED);
+    }
+  }
+
+  // --- Combat automatique ---------------------------------------------------------
+
+  private allowedTarget(c: Character, m: Monster | undefined): m is Monster {
+    if (!m || m.kind !== "monster" || this.isDead(m)) return false;
+    if (m.taggedBy && m.taggedBy !== c.id) return false;
+    const t = c.auto.config.targets;
+    return t === "all" || t.includes(m.type.id);
+  }
+
+  private pickAutoTarget(c: Character): Monster | null {
+    const focus = c.focus ? (this.entities.get(c.focus) as Monster | undefined) : undefined;
+    // Le focus prime sur la sélection de types (cible prioritaire explicite du joueur).
+    if (focus && focus.kind === "monster" && !this.isDead(focus) && dist(c.pos, focus.pos) < AUTO_SEARCH_RADIUS) return focus;
+    const current = c.autoTarget ? (this.entities.get(c.autoTarget) as Monster | undefined) : undefined;
+    if (this.allowedTarget(c, current)) return current;
+    let best: Monster | null = null;
+    let bestD = AUTO_SEARCH_RADIUS;
+    for (const e of this.entities.values()) {
+      if (e.kind !== "monster") continue;
+      const m = e as Monster;
+      // Monstres qui nous poursuivent d'abord (légère préférence), puis le plus proche.
+      const d = dist(c.pos, m.pos) - (m.aggro === c.id ? 4 : 0);
+      if (d < bestD && this.allowedTarget(c, m)) {
+        best = m;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private autoCombat(c: Character): void {
+    const target = this.pickAutoTarget(c);
+    c.autoTarget = target?.id ?? null;
+    this.autoPotion(c);
+    if (!target) return;
+    const order = c.auto.config.skillOrder
+      .map((id) => SKILLS.find((s) => s.id === id))
+      .filter((s): s is SkillDef => !!s && s.role === c.role && s.unlockLevel <= c.level);
+    // Première compétence prête et applicable.
+    for (const s of order) {
+      if ((c.cooldownsUntil[s.id] ?? 0) > this.wall()) continue;
+      if (s.target === "self" || s.target === "ally") {
+        if (c.hp / c.maxHp < 0.6 && this.inCombat(c)) {
+          this.castSkill(c, s, c);
+          return;
+        }
+        continue;
+      }
+      if (dist(c.pos, target.pos) <= s.range) {
+        this.castSkill(c, s, target);
+        return;
+      }
+    }
+    // Rien à portée : on s'approche jusqu'à la portée de la plus courte compétence offensive.
+    const enemySkills = order.filter((s) => s.target === "enemy");
+    if (enemySkills.length === 0) return;
+    const range = Math.min(...enemySkills.map((s) => s.range));
+    if (dist(c.pos, target.pos) > range * 0.9) {
+      const dir = { x: target.pos.x - c.pos.x, y: target.pos.y - c.pos.y };
+      const before = c.pos;
+      this.moveEntity(c, dir, PLAYER_SPEED);
+      if (before.x === c.pos.x && before.y === c.pos.y) {
+        // Bloqué par un obstacle : on contourne par un chemin.
+        const path = this.findPath(c.pos, target.pos);
+        if (path && path[0]) this.moveEntity(c, { x: path[0].x - c.pos.x, y: path[0].y - c.pos.y }, PLAYER_SPEED);
+      }
+    }
+  }
+
+  private autoPotion(c: Character): void {
+    const pct = c.auto.config.potionBelowPct;
+    if (pct === null || this.time < c.potionReadyAt || (c.hp / c.maxHp) * 100 >= pct) return;
+    const potion = c.inventory.find((i) => i.def === POTION.def);
+    if (!potion) return;
+    potion.quantity--;
+    if (potion.quantity <= 0) c.inventory.splice(c.inventory.indexOf(potion), 1);
+    this.dirtyInventory.add(c.id);
+    c.potionReadyAt = this.time + POTION.cooldownMs;
+    this.healEntity(c, c, Math.round(c.maxHp * POTION.healPct));
+  }
+
+  private inCombat(c: Character): boolean {
+    return this.time - c.lastHitAt < REGEN_DELAY_MS || c.autoTarget !== null;
+  }
+
+  // --- Compétences ---------------------------------------------------------------------
+
+  private manualSkill(c: Character, skillId: string, targetId: EntityId | null): void {
+    const s = SKILLS.find((k) => k.id === skillId);
+    if (!s || s.role !== c.role) return this.reject(c, "use_skill", "invalid_target");
+    if (this.isDead(c)) return this.reject(c, "use_skill", "dead");
+    if (s.unlockLevel > c.level) return this.reject(c, "use_skill", "not_unlocked");
+    if ((c.cooldownsUntil[s.id] ?? 0) > this.wall()) return this.reject(c, "use_skill", "cooldown");
+    let target: Entity | undefined;
+    if (s.target === "self") target = c;
+    else if (s.target === "ally") target = targetId ? this.entities.get(targetId) : c;
+    else {
+      // Comme le vrai serveur (boucle-serveur) : une compétence offensive exige une cible.
+      target = targetId ? this.entities.get(targetId) : undefined;
+    }
+    if (!target || this.isDead(target)) return this.reject(c, "use_skill", "invalid_target");
+    if (s.target === "enemy" && target.kind !== "monster") return this.reject(c, "use_skill", "invalid_target");
+    if (s.target === "ally" && target.kind !== "player") return this.reject(c, "use_skill", "invalid_target");
+    if (target !== c && dist(c.pos, target.pos) > s.range + 0.05) return this.reject(c, "use_skill", "out_of_range");
+    this.castSkill(c, s, target);
+  }
+
+  private castSkill(c: Character, s: SkillDef, target: Entity): void {
+    // Recharges publiées en temps serveur (horloge murale), comparées au même temps ici.
+    c.cooldownsUntil[s.id] = this.wall() + s.cooldownMs;
+    if (target !== c) c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
+    this.out("zone", { t: "event", kind: "skill", source: c.id, target: target.id, skill: s.id });
+    const stats = this.stats(c);
+    if (s.effect.heal) {
+      this.healEntity(c, target, Math.round(stats.heal * s.effect.heal + 5));
+      return;
+    }
+    const base = s.effect.scales === "power" ? stats.power : stats.attack;
+    const victims = s.effect.area
+      ? [...this.entities.values()].filter(
+          (e) => e.kind === "monster" && !this.isDead(e) && dist(e.pos, target.pos) <= s.effect.area!,
+        )
+      : [target];
+    for (const v of victims) {
+      const m = v as Monster;
+      const amount = Math.max(1, Math.round(base * (s.effect.damage ?? 1) * (0.85 + Math.random() * 0.3) - m.defense));
+      this.damageMonster(c, m, amount, s.id);
+    }
+  }
+
+  private healEntity(source: Entity, target: Entity, amount: number): void {
+    const real = Math.min(amount, target.maxHp - target.hp);
+    target.hp += real;
+    this.out("zone", { t: "event", kind: "heal", target: target.id, source: source.id, amount: real });
+  }
+
+  private damageMonster(c: Character, m: Monster, amount: number, skill: string): void {
+    if (this.isDead(m)) return;
+    m.taggedBy ??= c.id;
+    m.aggro ??= c.id;
+    m.returning = false;
+    m.hp = Math.max(0, m.hp - amount);
+    m.lastHitAt = this.time;
+    this.out("zone", { t: "event", kind: "damage", target: m.id, source: c.id, amount, skill });
+    if (m.hp === 0) this.killMonster(m, c);
+  }
+
+  private killMonster(m: Monster, killer: Character): void {
+    m.deadUntil = this.time + MONSTER_RESPAWN_MS;
+    m.aggro = null;
+    this.out("zone", { t: "event", kind: "death", target: m.id, source: killer.id });
+    const owner = m.taggedBy ? (this.entities.get(m.taggedBy) as Character | undefined) : undefined;
+    if (owner && owner.kind === "player") this.reward(owner, m);
+    for (const e of this.entities.values()) {
+      if (e.kind === "player" && (e as Character).autoTarget === m.id) (e as Character).autoTarget = null;
+    }
+  }
+
+  private reward(c: Character, m: Monster): void {
+    // XP
+    if (c.level < MAX_LEVEL) {
+      c.xp += Math.round(m.xp * Math.max(0.3, 1 - Math.max(0, c.level - m.level) * 0.15));
+      while (c.level < MAX_LEVEL && c.xp >= this.xpToNext(c.level)) {
+        c.xp -= this.xpToNext(c.level);
+        c.level++;
+        c.unspentPoints += POINTS_PER_LEVEL;
+        this.refreshMaxHp(c);
+        c.hp = c.maxHp;
+        this.out("zone", { t: "event", kind: "level_up", target: c.id, level: c.level });
+      }
+      if (c.level >= MAX_LEVEL) c.xp = 0;
+    }
+    // Paliers de chasse (simplifiés) : monnaie tous les 5, monnaie de chasse tous les 15.
+    const kills = (c.kills[m.type.id] = (c.kills[m.type.id] ?? 0) + 1);
+    if (kills % 5 === 0) c.currency += 10 * m.level;
+    if (kills % 15 === 0) c.huntCurrency += 1;
+    // Butin individuel.
+    const loot: ItemInstance[] = [];
+    if (Math.random() < 0.6) loot.push(makeStack(m.type.material.def, m.type.material.name, "material", m.type.material.rarity, 1 + Math.floor(Math.random() * 2)));
+    if (Math.random() < 0.15) loot.push(makeEquipment(EQUIPMENT[Math.floor(Math.random() * EQUIPMENT.length)]!, rollRarity()));
+    if (Math.random() < 0.08) loot.push(makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 1));
+    if (Math.random() < 0.03) loot.push(makeStack(m.type.soul.def, m.type.soul.name, "soul", m.type.soul.rarity, 1));
+    if (loot.length === 0) return;
+    for (const item of loot) this.addItem(c, item);
+    this.dirtyInventory.add(c.id);
+    if (!c.bot) this.out(c.id, { t: "loot", items: structuredClone(loot), from: m.id });
+  }
+
+  private addItem(c: Character, item: ItemInstance): void {
+    if (item.kind !== "equipment") {
+      const stack = c.inventory.find((i) => i.def === item.def);
+      if (stack) {
+        stack.quantity += item.quantity;
+        return;
+      }
+    }
+    c.inventory.push(structuredClone(item));
+  }
+
+  private refreshMaxHp(c: Character): void {
+    const ratio = c.maxHp > 0 ? c.hp / c.maxHp : 1;
+    c.maxHp = this.stats(c).maxHp;
+    c.hp = Math.max(1, Math.min(c.maxHp, Math.round(c.maxHp * ratio)));
+  }
+
+  private regen(c: Character): void {
+    if (this.time - c.lastHitAt < REGEN_DELAY_MS || c.hp >= c.maxHp) return;
+    if (this.tick % SERVER_TICK_HZ === 0) c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * 0.03));
+  }
+
+  // --- Monstres ---------------------------------------------------------------------------
+
+  private spawnMonster(type: MonsterType): void {
+    const level = type.minLevel + Math.floor(Math.random() * (type.maxLevel - type.minLevel + 1));
+    const st = monsterStats(level);
+    const pos = this.freeSpot(type.area, type.area.r);
+    const m: Monster = {
+      id: `m${this.nextId++}`,
+      kind: "monster",
+      name: type.name,
+      pos,
+      facing: 0,
+      hp: st.maxHp,
+      maxHp: st.maxHp,
+      level,
+      taggedBy: null,
+      spawn: { ...pos },
+      deadUntil: null,
+      lastHitAt: -Infinity,
+      type,
+      attack: st.attack,
+      defense: st.defense,
+      xp: st.xp,
+      wanderDir: { x: 0, y: 0 },
+      wanderUntil: 0,
+      aggro: null,
+      nextAttackAt: 0,
+      returning: false,
+    };
+    this.entities.set(m.id, m);
+  }
+
+  private stepMonster(m: Monster): void {
+    const prey = m.aggro ? (this.entities.get(m.aggro) as Character | undefined) : undefined;
+    if (m.aggro && (!prey || this.isDead(prey) || dist(m.pos, m.spawn) > LEASH_DISTANCE)) {
+      // Abandon : retour au point d'apparition, PV rendus, plus attribué.
+      m.aggro = null;
+      m.returning = true;
+    }
+    if (m.returning) {
+      this.moveEntity(m, { x: m.spawn.x - m.pos.x, y: m.spawn.y - m.pos.y }, MONSTER_CHASE_SPEED);
+      if (dist(m.pos, m.spawn) < 0.5) {
+        m.returning = false;
+        m.hp = m.maxHp;
+        m.taggedBy = null;
+      }
+      return;
+    }
+    if (prey && m.aggro) {
+      const d = dist(m.pos, prey.pos);
+      if (d > MONSTER_ATTACK_RANGE * 0.9) this.moveEntity(m, { x: prey.pos.x - m.pos.x, y: prey.pos.y - m.pos.y }, MONSTER_CHASE_SPEED);
+      else if (this.time >= m.nextAttackAt) {
+        m.nextAttackAt = this.time + MONSTER_ATTACK_MS;
+        m.facing = Math.atan2(prey.pos.y - m.pos.y, prey.pos.x - m.pos.x);
+        const def = this.stats(prey).defense;
+        const amount = Math.max(1, Math.round(m.attack * (0.8 + Math.random() * 0.4) - def * 0.5));
+        prey.hp = Math.max(0, prey.hp - amount);
+        prey.lastHitAt = this.time;
+        this.out("zone", { t: "event", kind: "damage", target: prey.id, source: m.id, amount });
+        if (prey.hp === 0) {
+          prey.deadUntil = this.time + PLAYER_RESPAWN_MS;
+          prey.path = null;
+          prey.autoTarget = null;
+          this.out("zone", { t: "event", kind: "death", target: prey.id, source: m.id });
+        }
+      }
+      return;
+    }
+    // Errance paisible.
+    if (this.time >= m.wanderUntil) {
+      const a = Math.random() * Math.PI * 2;
+      m.wanderDir = Math.random() < 0.5 || dist(m.pos, m.spawn) > 4 ? { x: m.spawn.x - m.pos.x, y: m.spawn.y - m.pos.y } : { x: Math.cos(a), y: Math.sin(a) };
+      if (Math.random() < 0.4) m.wanderDir = { x: 0, y: 0 };
+      m.wanderUntil = this.time + 1000 + Math.random() * 3000;
+    }
+    const before = m.pos;
+    this.moveEntity(m, m.wanderDir, MONSTER_SPEED);
+    if (before.x === m.pos.x && before.y === m.pos.y) m.wanderUntil = this.time;
+  }
+
+  private respawn(e: Entity): void {
+    e.deadUntil = null;
+    e.hp = e.maxHp;
+    e.lastHitAt = -Infinity;
+    if (e.kind === "monster") {
+      const m = e as Monster;
+      m.taggedBy = null;
+      m.aggro = null;
+      m.returning = false;
+      m.pos = this.freeSpot(m.type.area, m.type.area.r);
+      m.spawn = { ...m.pos };
+    } else {
+      e.pos = this.freeSpot(SPAWN, 3);
+    }
+    this.out("zone", { t: "event", kind: "respawn", target: e.id });
+  }
+
+  // --- Outils ---------------------------------------------------------------------------------
+
+  isDead(e: Entity): boolean {
+    return e.deadUntil !== null || e.hp <= 0;
+  }
+
+  freeSpot(near: Vec2, spread: number): Vec2 {
+    for (let i = 0; i < 300; i++) {
+      const p = { x: near.x + (Math.random() - 0.5) * 2 * spread, y: near.y + (Math.random() - 0.5) * 2 * spread };
+      if (!collides(this.zone, p)) return p;
+    }
+    return { ...SPAWN };
+  }
+
+  /** Chemin (centres de tuiles) par parcours en largeur, 8 directions sans couper les coins. */
+  findPath(from: Vec2, to: Vec2): Vec2[] | null {
+    const z = this.zone;
+    const sx = Math.floor(from.x);
+    const sy = Math.floor(from.y);
+    const tx = Math.floor(to.x);
+    const ty = Math.floor(to.y);
+    if (isBlockedTile(z, tx, ty)) return null;
+    const key = (x: number, y: number) => y * z.width + x;
+    const prev = new Map<number, number>([[key(sx, sy), -1]]);
+    const queue: [number, number][] = [[sx, sy]];
+    const dirs = [
+      [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
+    ] as const;
+    let found = false;
+    while (queue.length > 0) {
+      const [x, y] = queue.shift()!;
+      if (x === tx && y === ty) {
+        found = true;
+        break;
+      }
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (isBlockedTile(z, nx, ny) || prev.has(key(nx, ny))) continue;
+        if (dx !== 0 && dy !== 0 && (isBlockedTile(z, x + dx, y) || isBlockedTile(z, x, y + dy))) continue;
+        prev.set(key(nx, ny), key(x, y));
+        queue.push([nx, ny]);
+      }
+    }
+    if (!found) return null;
+    const path: Vec2[] = [];
+    let k = key(tx, ty);
+    while (k !== key(sx, sy)) {
+      path.push({ x: (k % z.width) + 0.5, y: Math.floor(k / z.width) + 0.5 });
+      k = prev.get(k)!;
+    }
+    path.reverse();
+    // Dernier point : la position exacte demandée si elle est libre.
+    if (path.length > 0 && !collides(z, to)) path[path.length - 1] = { x: to.x, y: to.y };
+    if (path.length === 0 && !collides(z, to)) path.push({ x: to.x, y: to.y });
+    return path;
+  }
+}
+
+function dist(a: Vec2, b: Vec2): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}

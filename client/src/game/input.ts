@@ -4,7 +4,7 @@
  * Une future entrée tactile (joystick virtuel) n'aura qu'à fournir une direction écran.
  */
 import type { Vec2 } from "../../../shared/protocol";
-import { screenToWorldDir } from "./movement";
+import { screenToWorldDir } from "./direction";
 
 const UP = new Set(["KeyW", "ArrowUp"]);
 const DOWN = new Set(["KeyS", "ArrowDown"]);

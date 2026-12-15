@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ClientMessage } from "../../shared/protocol";
-import { PROTOCOL_VERSION } from "../../shared/protocol";
+import { CLOSE_CODES, LIMITS, PROTOCOL_VERSION } from "../../shared/protocol";
+import { FOCUS_MIN_INTERVAL_MS, TICK_MS } from "../src/config";
 import { GameSession } from "../src/game/session";
 import { Connection, reconnectDelay, type SocketLike } from "../src/net/connection";
-import { TICK_MS } from "../src/config";
-import { entity, openZone } from "./helpers";
+import { validateClientMessage } from "../dev/mock/validate";
+import { entity, monster, openZone, selfState, snapshot, welcome } from "./helpers";
 
 class FakeSender {
   isOpen = true;
@@ -14,30 +15,35 @@ class FakeSender {
     this.sent.push(msg);
     return true;
   }
+  last<T extends ClientMessage["t"]>(t: T): Extract<ClientMessage, { t: T }> | undefined {
+    return this.sent.filter((m) => m.t === t).at(-1) as Extract<ClientMessage, { t: T }> | undefined;
+  }
+  count(t: ClientMessage["t"]) {
+    return this.sent.filter((m) => m.t === t).length;
+  }
 }
 
-function readySession() {
+const SERVER_TIME = 1_000_050;
+
+function readySession(selfExtra: Parameters<typeof selfState>[0] = {}) {
   const sender = new FakeSender();
   const session = new GameSession(sender);
-  session.onMessage({ t: "welcome", protocol: PROTOCOL_VERSION, you: "me", token: "t", zone: openZone() }, 0);
+  session.onMessage(welcome({ self: selfState(selfExtra), zone: openZone(20, 20, [[10, 10]]) }), 0);
   session.onMessage(
-    { t: "snapshot", tick: 1, ackSeq: 0, entities: [entity("me", 5, 5), entity("m1", 6, 5, { kind: "monster" })] },
+    snapshot(1, [entity("me", 5, 5), monster("m1", 6, 5, "imp"), monster("m2", 9, 9, "wolf"), entity("ally", 4, 4)], 0, SERVER_TIME),
     0,
   );
   return { sender, session };
 }
 
-const moves = (s: FakeSender) => s.sent.filter((m) => m.t === "move");
-
-describe("boucle d'intentions", () => {
+describe("boucle d'intentions de déplacement", () => {
   it("un move par tick pendant le déplacement, puis un move nul à l'arrêt, puis plus rien", () => {
     const { sender, session } = readySession();
     session.update(TICK_MS * 3, { x: 1, y: 0 }, 0);
-    expect(moves(sender)).toHaveLength(3);
+    expect(sender.count("move")).toBe(3);
     session.update(TICK_MS * 3, { x: 0, y: 0 }, 0);
-    const all = moves(sender);
-    expect(all).toHaveLength(4);
-    expect(all[3]).toMatchObject({ t: "move", seq: 4, dir: { x: 0, y: 0 } });
+    expect(sender.count("move")).toBe(4);
+    expect(sender.last("move")).toMatchObject({ seq: 4, dir: { x: 0, y: 0 } });
   });
 
   it("n'envoie rien hors connexion", () => {
@@ -52,22 +58,228 @@ describe("boucle d'intentions", () => {
     session.update(1, { x: 0, y: 0 }, 0);
     session.update(1, { x: 0, y: 0 }, 500);
     session.update(1, { x: 0, y: 0 }, 2100);
-    expect(sender.sent.filter((m) => m.t === "ping")).toHaveLength(2);
+    expect(sender.count("ping")).toBe(2);
   });
 
-  it("attaque seulement un monstre vivant", () => {
+  it("move_to : envoie la destination ; une touche de déplacement reprend la main", () => {
     const { sender, session } = readySession();
-    expect(session.attack("me")).toBe(false);
-    expect(session.attack("m1")).toBe(true);
-    expect(sender.sent.at(-1)).toEqual({ t: "attack", target: "m1" });
-    expect(session.state.target).toBe("m1");
+    expect(session.moveTo({ x: 15.5, y: 12.5 })).toBe(true);
+    expect(sender.last("move_to")).toEqual({ t: "move_to", pos: { x: 15.5, y: 12.5 } });
+    expect(session.state.moveTarget).toEqual({ x: 15.5, y: 12.5 });
+    session.update(TICK_MS, { x: 0, y: 1 }, 100);
+    expect(session.state.moveTarget).toBeNull();
+    expect(sender.last("move")?.dir).toEqual({ x: 0, y: 1 });
   });
 
-  it("chat : texte nettoyé, vide ignoré", () => {
+  it("move_to : refusé localement sur un obstacle, borné à la zone", () => {
     const { sender, session } = readySession();
-    expect(session.chat("   ")).toBe(false);
-    session.chat("  bonjour ");
-    expect(sender.sent.at(-1)).toEqual({ t: "chat", text: "bonjour" });
+    expect(session.moveTo({ x: 10.5, y: 10.5 })).toBe(false);
+    expect(session.state.notices.at(-1)?.text).toBe("Destination inaccessible");
+    session.moveTo({ x: 5, y: 99 });
+    expect(sender.last("move_to")).toBeUndefined();
+    expect(session.moveTo({ x: 3.5, y: 3.5 })).toBe(true);
+  });
+});
+
+describe("compétences", () => {
+  it("emplacements 1 à n : compétences du rôle, par niveau de déblocage", () => {
+    const { session } = readySession();
+    expect([1, 2, 3, 4].map((k) => session.slotSkill(k))).toEqual(["strike", "bash", "oak", null]);
+  });
+
+  it("use_skill sur le monstre sélectionné, sinon survolé, sinon le plus proche à portée", () => {
+    const { sender, session } = readySession();
+    expect(session.useSkill("strike")).toBe("sent");
+    expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "strike", target: "m1" });
+    session.hover("m2");
+    session.useSkill("bash");
+    expect(sender.last("use_skill")?.target).toBe("m2");
+    session.select("m1");
+    session.onMessage({ t: "self", self: selfState() }, 0);
+    session.useSkill("strike");
+    expect(sender.last("use_skill")?.target).toBe("m1");
+  });
+
+  it("aucun monstre à portée : rien n'est envoyé ; un monstre attribué à un autre passe après", () => {
+    const sender = new FakeSender();
+    const session = new GameSession(sender);
+    session.onMessage(welcome(), 0);
+    session.onMessage(snapshot(1, [entity("me", 5, 5), monster("far", 12, 12), monster("taken", 5.5, 5, "imp", { taggedBy: "other" })]), 0);
+    expect(session.useSkill("strike")).toBe("sent");
+    expect(sender.last("use_skill")?.target).toBe("taken");
+    session.onMessage(snapshot(2, [entity("me", 5, 5), monster("far", 12, 12), monster("free", 6, 5), monster("taken", 5.5, 5, "imp", { taggedBy: "other" })]), 0);
+    session.useSkill("strike", 5000);
+    expect(sender.last("use_skill")?.target).toBe("free");
+    session.onMessage(snapshot(3, [entity("me", 5, 5), monster("far", 12, 12)]), 0);
+    expect(session.useSkill("strike", 9000)).toBe("no_target");
+    expect(session.state.notices.at(-1)?.text).toBe("Frappe : aucun monstre à portée");
+  });
+
+  it("compétence sur soi : cible nulle ; sur un allié : allié sélectionné sinon soi", () => {
+    const { sender, session } = readySession({ level: 3 });
+    session.useSkill("oak");
+    expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "oak", target: null });
+    session.useSkill("mend");
+    expect(sender.last("use_skill")?.target).toBe("me");
+    session.select("ally");
+    session.useSkill("mend");
+    expect(sender.last("use_skill")?.target).toBe("ally");
+  });
+
+  it("verrouillée ou en recharge : rien n'est envoyé, refus affiché", () => {
+    const { sender, session } = readySession({ cooldownsUntil: { bash: SERVER_TIME + 3000 } });
+    expect(session.useSkill("oak")).toBe("locked");
+    expect(session.useSkill("bash")).toBe("cooldown");
+    expect(sender.count("use_skill")).toBe(0);
+    expect(session.state.notices.map((n) => n.text)).toEqual(["Endurance : niveau 3 requis", "Coup de bouclier : en recharge"]);
+  });
+
+  it("K.O. : rien n'est envoyé", () => {
+    const { sender, session } = readySession();
+    session.onMessage({ t: "event", kind: "death", target: "me" }, 0);
+    expect(session.useSkill("strike")).toBe("dead");
+    expect(sender.count("use_skill")).toBe(0);
+  });
+});
+
+describe("focus de l'auto-combat", () => {
+  it("survol puis clic : un message par changement, survol prioritaire, retour à la sélection", () => {
+    const { sender, session } = readySession();
+    session.hover("m1");
+    expect(sender.last("focus")).toEqual({ t: "focus", target: "m1" });
+    session.hover("m1"); // inchangé
+    expect(sender.count("focus")).toBe(1);
+    session.update(FOCUS_MIN_INTERVAL_MS, { x: 0, y: 0 }, FOCUS_MIN_INTERVAL_MS);
+    session.select("m2");
+    session.hover(null);
+    session.update(1, { x: 0, y: 0 }, FOCUS_MIN_INTERVAL_MS * 2 + 1);
+    expect(sender.last("focus")).toEqual({ t: "focus", target: "m2" });
+  });
+
+  it("survol rapide : débit limité, mais le dernier état finit par partir", () => {
+    const { sender, session } = readySession();
+    session.update(1, { x: 0, y: 0 }, 1000);
+    session.hover("m1");
+    session.hover("m2");
+    session.hover("m1");
+    session.hover(null);
+    expect(sender.count("focus")).toBe(1);
+    session.update(1, { x: 0, y: 0 }, 1000 + FOCUS_MIN_INTERVAL_MS);
+    expect(sender.last("focus")).toEqual({ t: "focus", target: null });
+    expect(sender.count("focus")).toBe(2);
+  });
+
+  it("un joueur ou un monstre mort ne devient pas le focus ; la mort de la cible l'efface", () => {
+    const { sender, session } = readySession();
+    session.hover("ally");
+    expect(sender.count("focus")).toBe(0);
+    session.select("m1");
+    expect(sender.last("focus")?.target).toBe("m1");
+    session.onMessage({ t: "event", kind: "death", target: "m1" }, 0);
+    expect(session.focus.effective).toBeNull();
+  });
+});
+
+describe("auto-combat", () => {
+  it("bascule optimiste, confirmée par self", () => {
+    const { sender, session } = readySession();
+    session.toggleAuto(0);
+    expect(sender.last("auto_toggle")).toEqual({ t: "auto_toggle", enabled: true });
+    expect(session.state.auto.enabled).toBe(true);
+    expect(session.state.auto.hasPending).toBe(true);
+    session.onMessage({ t: "self", self: selfState({ autoCombat: { enabled: true, config: selfState().autoCombat.config } }) }, 10);
+    expect(session.state.auto.hasPending).toBe(false);
+    session.toggleAuto(20);
+    expect(sender.last("auto_toggle")).toEqual({ t: "auto_toggle", enabled: false });
+  });
+
+  it("sélection des monstres en un clic : tous → un type → plusieurs → tous", () => {
+    const { sender, session } = readySession();
+    session.toggleAutoTarget("imp");
+    expect(sender.last("auto_config")?.config.targets).toEqual(["imp"]);
+    session.toggleAutoTarget("wolf");
+    expect(sender.last("auto_config")?.config.targets).toEqual(["imp", "wolf"]);
+    session.toggleAutoTarget("imp");
+    session.toggleAutoTarget("wolf");
+    expect(sender.last("auto_config")?.config.targets).toBe("all");
+    session.toggleAutoTarget("imp");
+    session.targetAllMonsters();
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null });
+  });
+
+  it("configuration : seuil de potion borné à 1–99", () => {
+    const { sender, session } = readySession();
+    session.setAutoConfig({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 150 });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 99 });
+  });
+
+  it("refus du serveur : retour à l'état serveur", () => {
+    const { session } = readySession();
+    session.toggleAutoTarget("imp");
+    expect(session.state.auto.config.targets).toEqual(["imp"]);
+    session.onMessage({ t: "rejected", action: "auto_config", reason: "invalid_target" }, 0);
+    expect(session.state.auto.config.targets).toBe("all");
+  });
+});
+
+describe("objets, attributs et chat", () => {
+  it("equip, unequip, assign_points", () => {
+    const { sender, session } = readySession({ unspentPoints: 2 });
+    session.equip("it1");
+    session.unequip("weapon");
+    expect(session.assignPoints("attack", 3)).toBe(false);
+    expect(session.assignPoints("attack", 2)).toBe(true);
+    expect(sender.sent.slice(-3)).toEqual([
+      { t: "equip", item: "it1" },
+      { t: "unequip", slot: "weapon" },
+      { t: "assign_points", stat: "attack", points: 2 },
+    ]);
+  });
+
+  it("chat : canal, nettoyage, limite de longueur", () => {
+    const { sender, session } = readySession();
+    expect(session.chat("zone", "   ")).toBe("invalid");
+    expect(session.chat("zone", "x".repeat(LIMITS.chatMax + 1))).toBe("invalid");
+    expect(session.chat("global", "  bon\u0007jour ")).toBe("sent");
+    expect(sender.last("chat")).toEqual({ t: "chat", channel: "global", text: "bonjour" });
+  });
+
+  it("chat : débit local (seau à jetons de LIMITS)", () => {
+    const { session } = readySession();
+    const results = Array.from({ length: LIMITS.chatBurst + 1 }, () => session.chat("zone", "a", 0));
+    expect(results.at(-1)).toBe("rate");
+    expect(session.chatWaitMs(0)).toBeGreaterThan(0);
+    expect(session.chat("zone", "a", 1000 / LIMITS.chatPerSecond)).toBe("sent");
+  });
+
+  it("rate_limited : messages facultatifs suspendus pendant retryAfterMs", () => {
+    const { sender, session } = readySession();
+    session.update(1, { x: 0, y: 0 }, 0);
+    session.onMessage({ t: "error", code: "rate_limited", message: "", retryAfterMs: 5000 }, 1000);
+    session.update(1, { x: 0, y: 0 }, 3000);
+    expect(sender.count("ping")).toBe(1);
+    expect(session.chat("zone", "a", 3000)).toBe("rate");
+    session.update(1, { x: 0, y: 0 }, 6100);
+    expect(sender.count("ping")).toBe(2);
+  });
+
+  it("tous les messages envoyés passent la validation stricte du serveur factice", () => {
+    const { sender, session } = readySession({ level: 3, unspentPoints: 1 });
+    session.update(TICK_MS * 2, { x: Math.SQRT1_2, y: -Math.SQRT1_2 }, 0);
+    session.update(TICK_MS, { x: 0, y: 0 }, 100);
+    session.moveTo({ x: 12.5, y: 3.5 });
+    session.hover("m1");
+    session.useSkill("strike");
+    session.useSkill("oak");
+    session.toggleAuto();
+    session.toggleAutoTarget("imp");
+    session.setAutoConfig({ skillOrder: ["strike"], targets: ["imp"], potionBelowPct: 40 });
+    session.equip("it1");
+    session.unequip("head");
+    session.assignPoints("heal");
+    session.chat("global", "salut");
+    for (const m of sender.sent) expect(validateClientMessage(JSON.parse(JSON.stringify(m)))).toBeNull();
+    expect(new Set(sender.sent.map((m) => m.t)).size).toBeGreaterThanOrEqual(11);
   });
 });
 
@@ -81,9 +293,9 @@ class FakeSocket implements SocketLike {
   send(d: string) {
     this.sent.push(d);
   }
-  close() {
+  close(code = 1006) {
     this.readyState = 3;
-    this.onclose?.({});
+    this.onclose?.({ code });
   }
   open() {
     this.readyState = 1;
@@ -91,16 +303,19 @@ class FakeSocket implements SocketLike {
   }
 }
 
-describe("connexion et reconnexion", () => {
+describe("connexion, reconnexion et codes de fermeture", () => {
   function setup() {
     const sockets: FakeSocket[] = [];
     const timers: { fn: () => void; ms: number }[] = [];
     const received: unknown[] = [];
+    const closes: [number, boolean][] = [];
     let token: string | undefined;
     const conn = new Connection({
       url: "ws://test",
-      hello: () => ({ t: "hello", protocol: PROTOCOL_VERSION, name: "Alix", token }),
+      hello: () =>
+        token ? { t: "hello", protocol: PROTOCOL_VERSION, name: "Alix", token } : { t: "hello", protocol: PROTOCOL_VERSION, name: "Alix" },
       onMessage: (m) => received.push(m),
+      onClose: (code, _reason, fatal) => closes.push([code, fatal]),
       createSocket: () => {
         const s = new FakeSocket();
         sockets.push(s);
@@ -109,7 +324,7 @@ describe("connexion et reconnexion", () => {
       setTimer: (fn, ms) => timers.push({ fn, ms }),
       clearTimer: () => {},
     });
-    return { conn, sockets, timers, received, setToken: (t: string) => (token = t) };
+    return { conn, sockets, timers, received, closes, setToken: (t: string) => (token = t) };
   }
 
   it("envoie hello à l'ouverture et décode les messages", () => {
@@ -117,9 +332,9 @@ describe("connexion et reconnexion", () => {
     conn.connect();
     sockets[0]!.open();
     expect(JSON.parse(sockets[0]!.sent[0]!)).toEqual({ t: "hello", protocol: PROTOCOL_VERSION, name: "Alix" });
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ t: "chat", from: "a", text: "b" }) });
+    sockets[0]!.onmessage?.({ data: JSON.stringify({ t: "chat", channel: "zone", from: "a", text: "b" }) });
     sockets[0]!.onmessage?.({ data: "n'importe quoi" });
-    expect(received).toEqual([{ t: "chat", from: "a", text: "b" }]);
+    expect(received).toEqual([{ t: "chat", channel: "zone", from: "a", text: "b" }]);
   });
 
   it("se reconnecte avec délai croissant et renvoie hello avec le jeton", () => {
@@ -131,12 +346,47 @@ describe("connexion et reconnexion", () => {
     expect(conn.status).toBe("reconnecting");
     expect(timers[0]!.ms).toBe(1000);
     timers[0]!.fn();
-    sockets[1]!.close(); // échec de la tentative
+    sockets[1]!.close();
     expect(timers[1]!.ms).toBe(2000);
     timers[1]!.fn();
     sockets[2]!.open();
     expect(conn.status).toBe("open");
     expect(JSON.parse(sockets[2]!.sent[0]!).token).toBe("jeton-1");
+  });
+
+  it.each([CLOSE_CODES.protocolMismatch, CLOSE_CODES.connectedElsewhere])("fermeture %i : pas de reconnexion", (code) => {
+    const { conn, sockets, timers, closes } = setup();
+    conn.connect();
+    sockets[0]!.open();
+    sockets[0]!.close(code);
+    expect(conn.status).toBe("stopped");
+    expect(timers).toHaveLength(0);
+    expect(closes).toEqual([[code, true]]);
+    // Reprise volontaire (bouton « Reprendre ici »).
+    conn.connect();
+    expect(sockets).toHaveLength(2);
+  });
+
+  it.each([CLOSE_CODES.rateExceeded, CLOSE_CODES.helloTimeout, CLOSE_CODES.serverShutdown])("fermeture %i : reconnexion", (code) => {
+    const { conn, sockets, timers, closes } = setup();
+    conn.connect();
+    sockets[0]!.open();
+    sockets[0]!.close(code);
+    expect(conn.status).toBe("reconnecting");
+    expect(timers).toHaveLength(1);
+    expect(closes).toEqual([[code, false]]);
+  });
+
+  it("serveur plein : le délai conseillé (retryAfterMs) l'emporte sur le délai par défaut", () => {
+    const { conn, sockets, timers } = setup();
+    conn.connect();
+    sockets[0]!.open();
+    conn.deferNextAttempt(7000);
+    sockets[0]!.close(CLOSE_CODES.serverFull);
+    expect(timers[0]!.ms).toBe(7000);
+    timers[0]!.fn();
+    sockets[1]!.close();
+    expect(timers[1]!.ms).toBe(2000); // le délai conseillé ne vaut que pour une tentative
   });
 
   it("stop : plus de reconnexion", () => {

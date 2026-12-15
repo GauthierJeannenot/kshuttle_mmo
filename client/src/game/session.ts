@@ -1,10 +1,28 @@
 /**
  * Boucle de jeu sans rendu : relie la connexion, l'état et les intentions du joueur.
- * Le rendu et l'interface lisent `state` ; les tests pilotent `tick()` directement.
+ * Le rendu et l'interface lisent `state` et appellent les actions ; les tests pilotent tout directement.
  */
-import type { ClientMessage, EntityId, ServerMessage, Vec2 } from "../../../shared/protocol";
+import {
+  LIMITS,
+  type AutoCombatConfig,
+  type ChatChannel,
+  type ClientMessage,
+  type EntityId,
+  type EquipSlot,
+  type ItemUid,
+  type ServerMessage,
+  type SkillId,
+  type StatName,
+  type Vec2,
+} from "../../../shared/protocol";
+import { isBlockedTile } from "../../../shared/simulation";
 import { PING_INTERVAL_MS, TICK_MS } from "../config";
-import { GameState } from "./state";
+import { clampPotionPct, cloneConfig, toggleTargetType } from "./autocombat";
+import { FocusController } from "./focus";
+import { REJECT_TEXT } from "./labels";
+import { barSkills, cooldownRemaining } from "./skills";
+import { GameState, type GameStateHooks } from "./state";
+import { cleanChat, TokenBucket } from "./text";
 
 export interface Sender {
   /** Vrai si un message envoyé maintenant partira réellement. */
@@ -12,43 +30,73 @@ export interface Sender {
   send(msg: ClientMessage): boolean;
 }
 
+export type SkillUseResult = "sent" | "unknown" | "locked" | "cooldown" | "dead" | "no_target" | "offline";
+export type ChatResult = "sent" | "invalid" | "rate" | "offline";
+
+/** Délai par défaut quand le serveur demande de ralentir sans préciser `retryAfterMs`. */
+const DEFAULT_THROTTLE_MS = 2000;
+
 export class GameSession {
   readonly state: GameState;
+  readonly focus = new FocusController();
   private tickAccumulator = 0;
   private lastSentMoving = false;
   private lastPing = -Infinity;
+  private readonly chatBucket = new TokenBucket(LIMITS.chatPerSecond, LIMITS.chatBurst);
+  /** Le serveur a demandé de ralentir : on suspend les messages facultatifs jusqu'à cette date. */
+  throttledUntil = -Infinity;
+  private now = 0;
 
   constructor(
     private readonly sender: Sender,
-    hooks: ConstructorParameters<typeof GameState>[0] = {},
+    hooks: GameStateHooks = {},
   ) {
-    this.state = new GameState(hooks);
+    this.state = new GameState({
+      ...hooks,
+      onError: (e) => {
+        if (e.code === "rate_limited") this.throttledUntil = this.now + (e.retryAfterMs ?? DEFAULT_THROTTLE_MS);
+        hooks.onError?.(e);
+      },
+    });
   }
 
   onMessage(msg: ServerMessage, now: number): void {
+    this.now = now;
+    if (msg.t === "welcome") this.focus.reset();
     this.state.handle(msg, now);
+    if (msg.t === "snapshot" || (msg.t === "event" && msg.kind === "death")) {
+      for (const id of [this.focus.hovered, this.focus.selected]) {
+        if (id && (!this.state.latest.has(id) || this.state.isDead(id))) this.focus.forget(id);
+      }
+    }
+  }
+
+  get throttled(): boolean {
+    return this.now < this.throttledUntil;
   }
 
   /**
-   * Avance la boucle client de `dtMs`. `dir` est la direction monde voulue.
+   * Avance la boucle client de `dtMs`. `dir` est la direction monde voulue au clavier.
    * Envoie un `move` par tick serveur tant que le joueur se déplace, puis un `move` nul à l'arrêt.
    */
   update(dtMs: number, dir: Vec2, now: number): void {
+    this.now = now;
     this.tickAccumulator = Math.min(this.tickAccumulator + dtMs, TICK_MS * 5);
     while (this.tickAccumulator >= TICK_MS) {
       this.tickAccumulator -= TICK_MS;
-      this.tick(dir);
+      this.tick(dir, now);
     }
     this.state.predictor.decayOffset(dtMs / 1000);
-    this.state.pruneFloaters(now);
-    if (now - this.lastPing >= PING_INTERVAL_MS) {
+    this.state.prune(now);
+    this.flushFocus(now);
+    if (now - this.lastPing >= PING_INTERVAL_MS && !this.throttled) {
       this.lastPing = now;
-      this.sender.send({ t: "ping", clientTime: now });
+      this.send({ t: "ping", clientTime: now });
     }
   }
 
-  /** Un tick d'intention. */
-  tick(dir: Vec2): void {
+  /** Un tick d'intention de déplacement. */
+  tick(dir: Vec2, now = this.now): void {
     const s = this.state;
     if (!s.canMove() || !s.zone || !this.sender.isOpen) {
       this.lastSentMoving = false;
@@ -56,26 +104,195 @@ export class GameSession {
     }
     const moving = dir.x !== 0 || dir.y !== 0;
     if (!moving && !this.lastSentMoving) return;
-    this.sender.send(s.predictor.applyInput(s.zone, moving ? dir : { x: 0, y: 0 }));
+    const msg = s.predictor.applyInput(s.zone, moving ? dir : { x: 0, y: 0 });
+    this.sender.send(msg);
+    s.onSent(msg, now, s.latency.smoothedRtt ?? 100);
     this.lastSentMoving = moving;
   }
 
-  attack(target: EntityId): boolean {
-    const e = this.state.latest.get(target);
-    if (!e || e.kind !== "monster" || this.state.isDead(target)) return false;
-    this.state.target = target;
-    return this.sender.send({ t: "attack", target });
+  // --- Cible et focus --------------------------------------------------------
+
+  /** Clic sur une entité : sélection (cible des compétences) et focus de l'auto-combat si c'est un monstre. */
+  select(id: EntityId | null): void {
+    const e = id ? this.state.latest.get(id) : undefined;
+    this.state.target = e && !this.state.isDead(e.id) ? e.id : null;
+    this.focus.selected = e && e.kind === "monster" && !this.state.isDead(e.id) ? e.id : null;
+    this.flushFocus(this.now);
   }
 
-  chat(text: string): boolean {
-    const clean = text.trim();
-    if (!clean) return false;
-    return this.sender.send({ t: "chat", text: clean });
+  /** Survol d'un monstre (ou null) : focus temporaire de l'auto-combat. */
+  hover(id: EntityId | null): void {
+    const e = id ? this.state.latest.get(id) : undefined;
+    this.focus.hovered = e && e.kind === "monster" && !this.state.isDead(e.id) ? e.id : null;
+    this.flushFocus(this.now);
+  }
+
+  private flushFocus(now: number): void {
+    if (this.throttled) return;
+    const msg = this.focus.poll(now);
+    if (msg && this.send(msg)) this.focus.markSent(msg, now);
+  }
+
+  // --- Compétences -----------------------------------------------------------
+
+  /** Compétence de l'emplacement `key` (1 à 6) de la barre. */
+  slotSkill(key: number): SkillId | null {
+    const me = this.state.me;
+    if (!me) return null;
+    return barSkills(this.state.skills, me.role)[key - 1]?.id ?? null;
+  }
+
+  /**
+   * Utilise une compétence sur la cible sélectionnée.
+   * - `self` : cible nulle ;
+   * - `enemy` : monstre sélectionné, sinon survolé, sinon le plus proche à portée (le serveur refuse
+   *   une cible nulle, voir NOTES-PROTOCOLE.md) ;
+   * - `ally` : joueur sélectionné, sinon soi-même.
+   * Les refus évidents (verrouillée, en recharge, K.O.) sont signalés localement sans rien envoyer.
+   */
+  useSkill(id: SkillId, now = this.now): SkillUseResult {
+    const s = this.state;
+    const skill = s.skill(id);
+    const me = s.me;
+    if (!skill || !me) return "unknown";
+    if (me.level < skill.unlockLevel) {
+      s.notify("rejected", `${skill.name} : niveau ${skill.unlockLevel} requis`, now);
+      return "locked";
+    }
+    if (s.you && s.isDead(s.you)) {
+      s.notify("rejected", REJECT_TEXT.dead, now);
+      return "dead";
+    }
+    if (cooldownRemaining(me.cooldownsUntil, id, s.wallClock.serverNow(now)) > 0) {
+      s.notify("rejected", `${skill.name} : ${REJECT_TEXT.cooldown.toLowerCase()}`, now);
+      return "cooldown";
+    }
+    const target = this.skillTarget(skill.target, skill.range);
+    if (target === undefined) {
+      s.notify("rejected", `${skill.name} : aucun monstre à portée`, now);
+      return "no_target";
+    }
+    return this.send({ t: "use_skill", skill: id, target }) ? "sent" : "offline";
+  }
+
+  /** Cible d'une compétence ; `undefined` = aucune cible possible (rien n'est envoyé). */
+  private skillTarget(kind: "self" | "enemy" | "ally", range: number): EntityId | null | undefined {
+    const s = this.state;
+    const sel = s.target ? s.latest.get(s.target) : undefined;
+    switch (kind) {
+      case "self":
+        return null;
+      case "enemy":
+        if (sel && sel.kind === "monster") return sel.id;
+        return this.focus.hovered ?? this.nearestMonster(range) ?? undefined;
+      case "ally":
+        if (sel && sel.kind === "player") return sel.id;
+        return s.you;
+    }
+  }
+
+  /** Monstre vivant le plus proche à portée, en préférant ceux qui ne sont pas attribués à un autre joueur. */
+  private nearestMonster(range: number): EntityId | null {
+    const s = this.state;
+    const me = s.predictor.pos ?? s.selfEntity?.pos;
+    if (!me) return null;
+    let best: { id: EntityId; score: number } | null = null;
+    for (const e of s.latest.values()) {
+      if (e.kind !== "monster" || s.isDead(e.id)) continue;
+      const d = Math.hypot(e.pos.x - me.x, e.pos.y - me.y);
+      if (d > range) continue;
+      const score = d + (s.isTaggedByOther(e) ? 1000 : 0);
+      if (!best || score < best.score) best = { id: e.id, score };
+    }
+    return best?.id ?? null;
+  }
+
+  // --- Combat automatique ------------------------------------------------------
+
+  toggleAuto(now = this.now): boolean {
+    const enabled = !this.state.auto.enabled;
+    if (!this.send({ t: "auto_toggle", enabled })) return false;
+    this.state.auto.requestEnabled(enabled, now);
+    return true;
+  }
+
+  setAutoConfig(config: AutoCombatConfig, now = this.now): boolean {
+    const clean = cloneConfig(config);
+    clean.potionBelowPct = clampPotionPct(clean.potionBelowPct);
+    if (!this.send({ t: "auto_config", config: clean })) return false;
+    this.state.auto.requestConfig(clean, now);
+    return true;
+  }
+
+  /** Bascule un type de monstre dans la sélection de l'auto-combat (un clic). */
+  toggleAutoTarget(type: string, now = this.now): boolean {
+    const config = cloneConfig(this.state.auto.config);
+    config.targets = toggleTargetType(config.targets, type);
+    return this.setAutoConfig(config, now);
+  }
+
+  /** Revient à « tous les monstres ». */
+  targetAllMonsters(now = this.now): boolean {
+    const config = cloneConfig(this.state.auto.config);
+    config.targets = "all";
+    return this.setAutoConfig(config, now);
+  }
+
+  // --- Déplacement vers un point ----------------------------------------------
+
+  /** Clic sur la carte : aller jusqu'au point (chemin calculé par le serveur). */
+  moveTo(pos: Vec2): boolean {
+    const zone = this.state.zone;
+    if (!zone || !this.state.canMove()) return false;
+    const clamped = { x: Math.max(0, Math.min(zone.width, pos.x)), y: Math.max(0, Math.min(zone.height, pos.y)) };
+    if (isBlockedTile(zone, Math.floor(clamped.x), Math.floor(clamped.y))) {
+      this.state.notify("rejected", REJECT_TEXT.unreachable, this.now);
+      return false;
+    }
+    if (!this.send({ t: "move_to", pos: clamped })) return false;
+    this.state.moveTarget = clamped;
+    return true;
+  }
+
+  // --- Objets et attributs --------------------------------------------------------
+
+  equip(item: ItemUid): boolean {
+    return this.send({ t: "equip", item });
+  }
+
+  unequip(slot: EquipSlot): boolean {
+    return this.send({ t: "unequip", slot });
+  }
+
+  assignPoints(stat: StatName, points = 1): boolean {
+    const me = this.state.me;
+    if (!me || points < 1 || points > me.unspentPoints) return false;
+    return this.send({ t: "assign_points", stat, points });
+  }
+
+  // --- Chat ---------------------------------------------------------------------------
+
+  chat(channel: ChatChannel, raw: string, now = this.now): ChatResult {
+    const text = cleanChat(raw);
+    if (text === null) return "invalid";
+    if (!this.sender.isOpen) return "offline";
+    if (this.throttled || !this.chatBucket.take(now)) return "rate";
+    return this.send({ t: "chat", channel, text }) ? "sent" : "offline";
+  }
+
+  /** Millisecondes avant de pouvoir reparler. */
+  chatWaitMs(now = this.now): number {
+    return Math.max(this.chatBucket.waitMs(now), this.throttledUntil - now, 0);
   }
 
   onDisconnected(): void {
     this.state.onDisconnected();
+    this.focus.reset();
     this.lastSentMoving = false;
     this.tickAccumulator = 0;
+  }
+
+  private send(msg: ClientMessage): boolean {
+    return this.sender.send(msg);
   }
 }
