@@ -1,5 +1,9 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.
+ * Contrat de protocole client <-> serveur — version 2.1 (`PROTOCOL_VERSION` 3).
+ *
+ * Nouveautés de la 2.1 : changement de rôle (`set_role`), types de monstres de la zone,
+ * cible de l'auto-combat, monstres inattaquables qui rentrent (`evading`), recharge globale,
+ * renforts actifs, description des compétences, détail des attributs, inventaire plein.
  *
  * Ce fichier et `simulation.ts` font foi. Seule la session de pilotage les modifie :
  * un chantier qui a besoin d'un changement le demande au pilotage.
@@ -13,7 +17,10 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
+
+/** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
+export const GLOBAL_COOLDOWN_MS = 500;
 
 /** Fréquence de simulation du serveur (boucle à pas fixe qui rattrape le temps réel). */
 export const SERVER_TICK_HZ = 20;
@@ -24,6 +31,9 @@ export const SNAPSHOT_HZ = 10;
 // Limites publiées
 // ---------------------------------------------------------------------------
 
+/**
+ * Les longueurs de texte se comptent en unités UTF-16 (`String.length`), des deux côtés.
+ */
 export const LIMITS = {
   /** Nom de personnage, après suppression des espaces aux bords, sans caractère de contrôle. */
   nameMin: 2,
@@ -101,6 +111,19 @@ export interface EntityState {
   taggedBy?: EntityId | null;
   /** Joueurs seulement : rôle du préréglage actif. */
   role?: Role;
+  /**
+   * Monstres seulement : vrai pendant qu'il rentre à son point d'apparition.
+   * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
+   */
+  evading?: boolean;
+}
+
+/** Type de monstre présent dans une zone, pour l'onglet de sélection de l'auto-combat. */
+export interface MonsterTypeInfo {
+  id: MonsterTypeId;
+  name: string;
+  minLevel: number;
+  maxLevel: number;
 }
 
 export interface ZoneInfo {
@@ -110,6 +133,8 @@ export interface ZoneInfo {
   height: number;
   /** Grille de tuiles, ligne par ligne : 0 = sol, 1 = obstacle. */
   tiles: number[][];
+  /** Tous les types de monstres de la zone, vivants ou non. */
+  monsterTypes: MonsterTypeInfo[];
 }
 
 export interface SkillInfo {
@@ -121,8 +146,15 @@ export interface SkillInfo {
   /** Portée en tuiles, entre centres. */
   range: number;
   cooldownMs: number;
-  /** `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur. */
+  /**
+   * `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur.
+   * Pour `ally`, `target: null` ou son propre identifiant désignent soi-même.
+   * Pour `enemy`, `target: null` désigne la cible actuelle de l'auto-combat, à défaut le monstre
+   * autorisé le plus proche à portée ; s'il n'y en a aucun : `rejected` `invalid_target`.
+   */
   target: "self" | "enemy" | "ally";
+  /** Texte d'aide affiché au joueur, effets chiffrés compris (ex. « Inflige 140 % de l'attaque »). */
+  description: string;
 }
 
 export type EquipSlot = "weapon" | "head" | "body" | "hands" | "feet" | "accessory";
@@ -162,13 +194,35 @@ export interface SelfState {
   currency: number;
   huntCurrency: number;
   role: Role;
+  /** Statistiques totales : base du niveau + points répartis + équipement + renforts. */
   stats: Record<StatName, number>;
+  /** Points répartis par le joueur, par statistique. */
+  assigned: Record<StatName, number>;
   /** Points d'attributs non répartis. */
   unspentPoints: number;
-  autoCombat: { enabled: boolean; config: AutoCombatConfig };
+  autoCombat: {
+    enabled: boolean;
+    config: AutoCombatConfig;
+    /** Monstre que l'auto-combat attaque ou rejoint en ce moment ; `null` = aucun. */
+    target: EntityId | null;
+  };
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   /** Fin de recharge par compétence (temps serveur). */
   cooldownsUntil: Record<SkillId, number>;
+  /** Fin de la recharge globale (`GLOBAL_COOLDOWN_MS`), temps serveur. */
+  globalCooldownUntil: number;
+  /** Renforts actifs, déjà inclus dans `stats`. */
+  buffs: ActiveBuff[];
+  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_role`). */
+  inCombat: boolean;
+}
+
+export interface ActiveBuff {
+  skill: SkillId;
+  stat: StatName;
+  amount: number;
+  /** Fin du renfort, temps serveur. */
+  until: number;
 }
 
 export type ChatChannel = "zone" | "global";
@@ -201,6 +255,11 @@ export type ClientMessage =
   | { t: "equip"; item: ItemUid }
   | { t: "unequip"; slot: EquipSlot }
   | { t: "assign_points"; stat: StatName; points: number }
+  /**
+   * Changer de rôle (préréglage simple pour ce jalon). Refusé en combat (`in_combat`).
+   * Les vrais préréglages (compétences, équipement, attributs) viendront plus tard.
+   */
+  | { t: "set_role"; role: Role }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -216,7 +275,9 @@ export type RejectReason =
   | "dead"
   | "unreachable"
   | "invalid_item"
-  | "not_enough_points";
+  | "not_enough_points"
+  | "inventory_full"
+  | "in_combat";
 
 export type ServerMessage =
   | {
@@ -229,6 +290,10 @@ export type ServerMessage =
       skills: SkillInfo[];
       self: SelfState;
       inventory: ItemInstance[];
+      /** Valeur d'un point d'attribut par statistique (ex. `maxHp: 8` = +8 PV par point). */
+      pointValues: Record<StatName, number>;
+      /** Taille de l'inventaire, en emplacements. */
+      inventorySize: number;
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
@@ -240,8 +305,8 @@ export type ServerMessage =
   | { t: "self"; self: SelfState }
   /** Inventaire complet, à chaque changement. */
   | { t: "inventory"; items: ItemInstance[] }
-  /** Butin reçu (déjà ajouté à l'inventaire). */
-  | { t: "loot"; items: ItemInstance[]; from: EntityId }
+  /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
+  | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
   /** Une intention a été refusée. */
   | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
   | { t: "chat"; channel: ChatChannel; from: string; text: string }
