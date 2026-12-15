@@ -69,6 +69,16 @@ demandés à la session de pilotage.
 | Rôle | Les nouveaux personnages sont `striker`, puis changent par `set_role` (sauvegardé). |
 | Identifiants | Joueur : `p<id du personnage en base>`, stable. Monstre : `m<n>`, stable jusqu'au redémarrage (le même monstre réapparaît sous le même id). Objet : UUID. |
 
+### Zones et portes
+
+| Sujet | Choix du serveur |
+|---|---|
+| Zones | Une simulation par zone dans le même processus, toutes au même pas (compteurs de ticks égaux). Instantanés, événements et chat `zone` ne concernent que la zone du joueur ; `global` touche tout le monde. |
+| Portes | Tuiles de sol marquées d'un chiffre au bord des cartes. Entrer sur une porte (pas y rester) envoie `zone_change` puis `self`, et place le joueur à côté de la porte d'arrivée. Un joueur K.O. ne passe pas. La file des `move`, `ackSeq` et les recharges suivent le joueur. |
+| Affichage des portes | Faute de champ dédié, chaque porte est une entité `kind: "npc"` immobile (`id` `gate<n>`, nom « Vers *zone* », `hp` = `maxHp` = 1, niveau 0) dans les instantanés. |
+| Connexion | Le personnage revient dans la zone sauvegardée ; zone inconnue : zone de départ. |
+| Mort | Réapparition au point d'apparition de la zone où l'on est mort. |
+
 ## 2. Demandes de changement du contrat
 
 Satisfaites par le contrat 2.1 et intégrées : changement de rôle (`set_role`), types de monstres
@@ -76,6 +86,9 @@ de la zone, monstre qui rentre (`evading`), inventaire plein (`inventory_full`, 
 renforts visibles (`buffs`), description des compétences.
 
 Toujours ouvertes :
+
+0. **Portes** : un champ `ZoneInfo.exits: { id; pos; to: ZoneId; toName: string }[]` (ou
+   `EntityKind` `"gate"`) éviterait de faire passer les portes pour des PNJ.
 
 1. **Potions** : `potionBelowPct` n'a d'effet qu'avec des consommables ; il faudra `use_item`,
    la boutique et des potions dans le contenu.

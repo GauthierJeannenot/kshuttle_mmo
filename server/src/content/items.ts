@@ -53,6 +53,14 @@ export const ITEMS: ItemDef[] = [
   { id: "frosted_hide", name: "Cuir givré", kind: "material", rarity: "common" },
   { id: "iron_fang", name: "Croc de fer", kind: "material", rarity: "common" },
   { id: "dusk_pelt", name: "Fourrure crépusculaire", kind: "material", rarity: "uncommon" },
+  { id: "bog_glimmer", name: "Lueur de tourbière", kind: "material", rarity: "common" },
+  { id: "cairn_stone", name: "Pierre de cairn", kind: "material", rarity: "common" },
+  { id: "barrow_dust", name: "Poussière de tertre", kind: "material", rarity: "uncommon" },
+  { id: "rime_shard", name: "Éclat de givre éternel", kind: "material", rarity: "common" },
+  { id: "black_iron", name: "Fer noir", kind: "material", rarity: "common" },
+  { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common" },
+  { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common" },
+  { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon" },
 
   // --- Équipement -------------------------------------------------------
   { id: "ash_blade", name: "Lame de frêne", kind: "equipment", slot: "weapon", base: { attack: 5 }, bonusPool: ["attack", "power"], tier: 1 },
@@ -64,11 +72,33 @@ export const ITEMS: ItemDef[] = [
   { id: "ash_rune_charm", name: "Charme runique de frêne", kind: "equipment", slot: "accessory", base: { heal: 3, maxHp: 15 }, bonusPool: ["heal", "power", "maxHp"], tier: 1 },
   { id: "ironwood_spear", name: "Lance de bois-de-fer", kind: "equipment", slot: "weapon", base: { attack: 11, defense: 1 }, bonusPool: ["attack", "defense", "maxHp"], tier: 2 },
   { id: "wolfjaw_ring", name: "Anneau mâchoire-de-louve", kind: "equipment", slot: "accessory", base: { attack: 4, power: 4 }, bonusPool: ["attack", "power"], tier: 2 },
+  // Palier 3 : Hrímheiðr
+  { id: "rime_axe", name: "Hache de givre", kind: "equipment", slot: "weapon", base: { attack: 18, defense: 2 }, bonusPool: ["attack", "defense", "maxHp"], tier: 3 },
+  { id: "cairn_staff", name: "Bâton de cairn", kind: "equipment", slot: "weapon", base: { power: 16, heal: 10 }, bonusPool: ["power", "heal"], tier: 3 },
+  { id: "barrow_helm", name: "Heaume du tertre", kind: "equipment", slot: "head", base: { defense: 6, maxHp: 40 }, bonusPool: ["defense", "maxHp", "heal"], tier: 3 },
+  { id: "frostweave_mail", name: "Cotte tissée de givre", kind: "equipment", slot: "body", base: { defense: 10, maxHp: 60 }, bonusPool: ["defense", "maxHp"], tier: 3 },
+  { id: "bog_gloves", name: "Gants des tourbières", kind: "equipment", slot: "hands", base: { attack: 7, power: 5 }, bonusPool: ["attack", "power", "defense"], tier: 3 },
+  { id: "moor_boots", name: "Bottes de la lande", kind: "equipment", slot: "feet", base: { defense: 5, maxHp: 35 }, bonusPool: ["defense", "maxHp", "attack"], tier: 3 },
+  { id: "will_o_charm", name: "Charme du feu-follet", kind: "equipment", slot: "accessory", base: { power: 7, heal: 7 }, bonusPool: ["power", "heal", "maxHp"], tier: 3 },
+  // Palier 4 : Niðafjöll
+  { id: "dvergr_hammer", name: "Marteau de dvergr", kind: "equipment", slot: "weapon", base: { attack: 27, defense: 4 }, bonusPool: ["attack", "defense", "maxHp"], tier: 4 },
+  { id: "ember_rod", name: "Sceptre de braise", kind: "equipment", slot: "weapon", base: { power: 25, heal: 15 }, bonusPool: ["power", "heal"], tier: 4 },
+  { id: "black_iron_helm", name: "Heaume de fer noir", kind: "equipment", slot: "head", base: { defense: 10, maxHp: 70 }, bonusPool: ["defense", "maxHp", "heal"], tier: 4 },
+  { id: "trollhide_coat", name: "Manteau en peau de troll", kind: "equipment", slot: "body", base: { defense: 15, maxHp: 110 }, bonusPool: ["defense", "maxHp"], tier: 4 },
+  { id: "forge_gauntlets", name: "Gantelets de forge", kind: "equipment", slot: "hands", base: { attack: 11, power: 8 }, bonusPool: ["attack", "power", "defense"], tier: 4 },
+  { id: "deepstone_boots", name: "Bottes de pierre-profonde", kind: "equipment", slot: "feet", base: { defense: 8, maxHp: 60 }, bonusPool: ["defense", "maxHp", "attack"], tier: 4 },
+  { id: "wyrmscale_amulet", name: "Amulette d'écaille de wyrm", kind: "equipment", slot: "accessory", base: { attack: 9, power: 9, maxHp: 30 }, bonusPool: ["attack", "power", "maxHp"], tier: 4 },
 
   // --- Âmes de monstres (rares) ------------------------------------------
   { id: "soul_moss_wight", name: "Âme de vættelin des mousses", kind: "soul", rarity: "rare" },
   { id: "soul_rime_boar", name: "Âme de grisgivre", kind: "soul", rarity: "rare" },
   { id: "soul_iron_wolf", name: "Âme de louve de Járnviðr", kind: "soul", rarity: "epic" },
+  { id: "soul_myrljos", name: "Âme de mýrljós", kind: "soul", rarity: "rare" },
+  { id: "soul_cairn_haugbui", name: "Âme de haugbúi", kind: "soul", rarity: "rare" },
+  { id: "soul_hrimkind", name: "Âme de hrímkind", kind: "soul", rarity: "epic" },
+  { id: "soul_fallen_dvergr", name: "Âme de dvergr déchu", kind: "soul", rarity: "rare" },
+  { id: "soul_cave_troll", name: "Âme de troll des cavernes", kind: "soul", rarity: "epic" },
+  { id: "soul_abyss_wyrmling", name: "Âme de wyrmeau des abîmes", kind: "soul", rarity: "epic" },
 ];
 
 export const ITEMS_BY_ID: ReadonlyMap<ItemDefId, ItemDef> = new Map(ITEMS.map((i) => [i.id, i]));
