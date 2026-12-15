@@ -58,10 +58,10 @@ export const ITEMS: ItemDef[] = [
   { id: "ash_blade", name: "Lame de frêne", kind: "equipment", slot: "weapon", base: { attack: 5 }, bonusPool: ["attack", "power"], tier: 1 },
   { id: "seidr_wand", name: "Baguette de seiðr", kind: "equipment", slot: "weapon", base: { power: 5, heal: 3 }, bonusPool: ["power", "heal"], tier: 1 },
   { id: "moss_hood", name: "Capuche de mousse", kind: "equipment", slot: "head", base: { defense: 2, maxHp: 10 }, bonusPool: ["defense", "maxHp", "heal"], tier: 1 },
-  { id: "rime_haori", name: "Haori de givre", kind: "equipment", slot: "body", base: { defense: 4, maxHp: 20 }, bonusPool: ["defense", "maxHp"], tier: 1.5 },
+  { id: "rime_tunic", name: "Tunique de givre", kind: "equipment", slot: "body", base: { defense: 4, maxHp: 20 }, bonusPool: ["defense", "maxHp"], tier: 1.5 },
   { id: "fang_gauntlets", name: "Gantelets à crocs", kind: "equipment", slot: "hands", base: { attack: 3, defense: 1 }, bonusPool: ["attack", "defense"], tier: 1.5 },
   { id: "rime_boots", name: "Bottes de givre", kind: "equipment", slot: "feet", base: { defense: 2, maxHp: 12 }, bonusPool: ["defense", "maxHp", "attack"], tier: 1.5 },
-  { id: "ash_omamori", name: "Omamori de frêne", kind: "equipment", slot: "accessory", base: { heal: 3, maxHp: 15 }, bonusPool: ["heal", "power", "maxHp"], tier: 1 },
+  { id: "ash_rune_charm", name: "Charme runique de frêne", kind: "equipment", slot: "accessory", base: { heal: 3, maxHp: 15 }, bonusPool: ["heal", "power", "maxHp"], tier: 1 },
   { id: "ironwood_spear", name: "Lance de bois-de-fer", kind: "equipment", slot: "weapon", base: { attack: 11, defense: 1 }, bonusPool: ["attack", "defense", "maxHp"], tier: 2 },
   { id: "wolfjaw_ring", name: "Anneau mâchoire-de-louve", kind: "equipment", slot: "accessory", base: { attack: 4, power: 4 }, bonusPool: ["attack", "power"], tier: 2 },
 

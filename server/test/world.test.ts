@@ -337,7 +337,7 @@ describe("attribution, XP et butin", () => {
 
   it("équiper par la simulation : stats, self, inventory, instantané", () => {
     const { world, p } = setup({ monsters: false });
-    const item = createItem("rime_haori", { rarity: "common", rng: () => 0 });
+    const item = createItem("rime_tunic", { rarity: "common", rng: () => 0 });
     p.data.inventory.push(item);
     assert.equal(world.equipItem(p.id, item.uid), "ok");
     assert.ok(p.selfDirty && p.inventoryDirty);
