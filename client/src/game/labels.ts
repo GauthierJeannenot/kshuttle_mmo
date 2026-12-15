@@ -1,0 +1,77 @@
+/**
+ * Libellés français des valeurs du contrat (raisons de refus, statistiques, emplacements…).
+ * Gardés hors de l'interface pour être testables et réutilisés partout.
+ */
+import type { EquipSlot, ItemInstance, Rarity, RejectReason, Role, StatName } from "../../../shared/protocol";
+
+export const REJECT_TEXT: Record<RejectReason, string> = {
+  out_of_range: "Hors de portée",
+  cooldown: "En recharge",
+  invalid_target: "Cible invalide",
+  not_unlocked: "Pas encore débloquée",
+  dead: "Impossible : vous êtes K.O.",
+  unreachable: "Destination inaccessible",
+  invalid_item: "Objet invalide",
+  not_enough_points: "Pas assez de points",
+};
+
+export const STAT_LABELS: Record<StatName, string> = {
+  maxHp: "PV max",
+  attack: "Attaque",
+  defense: "Défense",
+  power: "Puissance",
+  heal: "Soin",
+};
+
+/** Ordre d'affichage des statistiques. */
+export const STAT_ORDER: StatName[] = ["maxHp", "attack", "defense", "power", "heal"];
+
+export const SLOT_LABELS: Record<EquipSlot, string> = {
+  weapon: "Arme",
+  head: "Tête",
+  body: "Torse",
+  hands: "Mains",
+  feet: "Pieds",
+  accessory: "Accessoire",
+};
+
+/** Ordre d'affichage des emplacements d'équipement. */
+export const SLOT_ORDER: EquipSlot[] = ["weapon", "head", "body", "hands", "feet", "accessory"];
+
+export const RARITY_LABELS: Record<Rarity, string> = {
+  common: "Commun",
+  uncommon: "Peu commun",
+  rare: "Rare",
+  epic: "Épique",
+  legendary: "Légendaire",
+};
+
+/** Couleurs provisoires des raretés (texte et bordures). */
+export const RARITY_COLORS: Record<Rarity, string> = {
+  common: "#c9d1e0",
+  uncommon: "#6fd48a",
+  rare: "#5aa9f0",
+  epic: "#c27cf2",
+  legendary: "#f5a742",
+};
+
+export const RARITY_RANK: Record<Rarity, number> = {
+  common: 0,
+  uncommon: 1,
+  rare: 2,
+  epic: 3,
+  legendary: 4,
+};
+
+export const ROLE_LABELS: Record<Role, string> = {
+  guardian: "Gardien",
+  striker: "Frappeur",
+  support: "Soutien",
+};
+
+export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {
+  equipment: "Équipement",
+  material: "Matériau",
+  soul: "Âme",
+  consumable: "Consommable",
+};

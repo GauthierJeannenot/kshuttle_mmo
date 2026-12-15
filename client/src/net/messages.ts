@@ -8,6 +8,10 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "welcome",
   "snapshot",
   "zone_change",
+  "self",
+  "inventory",
+  "loot",
+  "rejected",
   "chat",
   "event",
   "pong",
@@ -28,6 +32,23 @@ function isZone(v: unknown): boolean {
   );
 }
 
+function isSelf(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    typeof v.level === "number" &&
+    typeof v.xp === "number" &&
+    isObject(v.stats) &&
+    isObject(v.autoCombat) &&
+    isObject(v.autoCombat.config) &&
+    isObject(v.equipment) &&
+    isObject(v.cooldownsUntil)
+  );
+}
+
+function isItem(v: unknown): boolean {
+  return isObject(v) && typeof v.uid === "string" && typeof v.name === "string" && typeof v.rarity === "string";
+}
+
 /** Renvoie le message décodé, ou null si la trame n'est pas un message serveur valide. */
 export function parseServerMessage(raw: string): ServerMessage | null {
   let data: unknown;
@@ -41,17 +62,41 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   switch (data.t) {
     case "welcome":
       if (typeof data.you !== "string" || typeof data.token !== "string" || !isZone(data.zone)) return null;
+      if (!Array.isArray(data.skills) || !isSelf(data.self) || !Array.isArray(data.inventory)) return null;
+      if (!data.inventory.every(isItem)) return null;
       break;
     case "snapshot":
-      if (typeof data.tick !== "number" || typeof data.ackSeq !== "number" || !Array.isArray(data.entities)) {
+      if (
+        typeof data.tick !== "number" ||
+        typeof data.serverTime !== "number" ||
+        typeof data.ackSeq !== "number" ||
+        !Array.isArray(data.entities)
+      ) {
         return null;
       }
       break;
     case "zone_change":
       if (!isZone(data.zone)) return null;
       break;
+    case "self":
+      if (!isSelf(data.self)) return null;
+      break;
+    case "inventory":
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "loot":
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "rejected":
+      if (typeof data.action !== "string" || typeof data.reason !== "string") return null;
+      break;
+    case "chat":
+      if (typeof data.channel !== "string" || typeof data.from !== "string" || typeof data.text !== "string") return null;
+      break;
     case "event":
-      if (typeof data.target !== "string" || typeof data.kind !== "string") return null;
+      if (typeof data.kind !== "string") return null;
+      // `skill` n'a pas de `target` obligatoire (peut être null) mais a toujours une source.
+      if (data.kind === "skill" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
       break;
     case "pong":
       if (typeof data.clientTime !== "number") return null;

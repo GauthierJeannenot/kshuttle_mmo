@@ -60,7 +60,7 @@ async function main() {
   await wait(1500);
   const s = session.state;
   const predicted = s.predictor.pos!;
-  const server = s.self!.pos;
+  const server = s.selfEntity!.pos;
   const gap = Math.hypot(predicted.x - server.x, predicted.y - server.y);
   console.log(`Départ (${start.x.toFixed(2)}, ${start.y.toFixed(2)}) → arrivée prédite (${predicted.x.toFixed(2)}, ${predicted.y.toFixed(2)})`);
   console.log(`Écart prédit/serveur à l'arrêt : ${gap.toFixed(4)} tuile`);

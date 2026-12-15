@@ -1,14 +1,14 @@
 /**
  * Prédiction locale du joueur et réconciliation avec le serveur.
  *
- * Hypothèse de contrat (voir NOTES-PROTOCOLE.md) : pendant le déplacement, le client envoie
- * un `move` par tick serveur, et chaque `move` vaut exactement un tick de déplacement.
+ * Contrat v2 : pendant le déplacement, le client envoie un `move` par tick serveur, et chaque
+ * `move` vaut exactement un tick de déplacement, simulé par `shared/simulation.ts` (`stepMovement`),
+ * la même fonction que le serveur.
  * À la réception d'un instantané, on repart de la position serveur et on rejoue les
  * intentions non encore acquittées (`seq > ackSeq`).
  */
 import type { ClientMessage, Vec2 } from "../../../shared/protocol";
-import { TICK_MS } from "../config";
-import { stepMovement, type ZoneGrid } from "./movement";
+import { stepMovement, type ZoneGrid } from "../../../shared/simulation";
 
 export interface PendingInput {
   seq: number;
@@ -27,7 +27,6 @@ export class Predictor {
   visualOffset: Vec2 = { x: 0, y: 0 };
   readonly pending: PendingInput[] = [];
   private nextSeq = 1;
-  private readonly dt = TICK_MS / 1000;
 
   /** Repart de zéro (nouvelle connexion ou changement de zone). Les `seq` continuent de croître. */
   reset(pos: Vec2 | null = null): void {
@@ -46,7 +45,7 @@ export class Predictor {
     const seq = this.nextSeq++;
     const input = { seq, dir: { x: dir.x, y: dir.y } };
     this.pending.push(input);
-    if (this.pos) this.pos = stepMovement(zone, this.pos, input.dir, this.dt);
+    if (this.pos) this.pos = stepMovement(zone, this.pos, input.dir);
     return { t: "move", seq, dir: input.dir };
   }
 
@@ -54,7 +53,7 @@ export class Predictor {
   reconcile(zone: ZoneGrid, serverPos: Vec2, ackSeq: number): void {
     while (this.pending.length > 0 && this.pending[0]!.seq <= ackSeq) this.pending.shift();
     let p: Vec2 = { x: serverPos.x, y: serverPos.y };
-    for (const input of this.pending) p = stepMovement(zone, p, input.dir, this.dt);
+    for (const input of this.pending) p = stepMovement(zone, p, input.dir);
 
     if (this.pos) {
       const ox = this.visualOffset.x + this.pos.x - p.x;

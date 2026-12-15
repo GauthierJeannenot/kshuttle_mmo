@@ -1,9 +1,8 @@
 /**
  * Configuration du client.
  *
- * Les constantes marquées « HYPOTHÈSE » ne figurent pas dans `shared/protocol.ts` :
- * elles sont nécessaires à la prédiction locale et attendent une décision du pilotage
- * (voir `client/NOTES-PROTOCOLE.md`).
+ * Les constantes de simulation (vitesse, rayon, durée d'un tick) viennent de `shared/simulation.ts`,
+ * les limites publiées de `shared/protocol.ts` (`LIMITS`) : le client n'en invente aucune.
  */
 import { SERVER_TICK_HZ, SNAPSHOT_HZ } from "../../shared/protocol";
 
@@ -25,12 +24,6 @@ export function resolveServerUrl(search: string, envUrl: string | undefined): st
 /** Durée d'un tick serveur, en millisecondes. Un `move` est envoyé par tick pendant le déplacement. */
 export const TICK_MS = 1000 / SERVER_TICK_HZ;
 
-/** HYPOTHÈSE : vitesse de déplacement d'un joueur, en tuiles par seconde. */
-export const PLAYER_SPEED = 4;
-
-/** HYPOTHÈSE : rayon de collision d'une entité, en tuiles (collision contre tuiles et bords uniquement). */
-export const ENTITY_RADIUS = 0.3;
-
 /** Retard de rendu des autres entités : deux intervalles d'instantané, pour toujours en avoir deux encadrants. */
 export const INTERPOLATION_DELAY_MS = (2 * 1000) / SNAPSHOT_HZ;
 
@@ -39,3 +32,12 @@ export const PING_INTERVAL_MS = 2000;
 
 /** Nombre maximal de lignes gardées dans le chat. */
 export const CHAT_HISTORY = 100;
+
+/** Intervalle minimal entre deux `focus` envoyés (le survol change vite). */
+export const FOCUS_MIN_INTERVAL_MS = 150;
+
+/** Délai au-delà duquel une modification d'auto-combat non confirmée par le serveur est abandonnée. */
+export const PENDING_CONFIG_TIMEOUT_MS = 3000;
+
+/** Nombre d'emplacements de la barre de compétences. */
+export const SKILL_BAR_SLOTS = 6;

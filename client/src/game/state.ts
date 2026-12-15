@@ -1,20 +1,37 @@
 /**
  * État du jeu côté client et traitement des messages serveur, sans rendu ni DOM.
  */
-import type { EntityId, EntityState, ServerMessage, Vec2, ZoneInfo } from "../../../shared/protocol";
+import type {
+  ChatChannel,
+  ClientMessage,
+  EntityId,
+  EntityState,
+  ItemInstance,
+  MonsterTypeId,
+  RejectReason,
+  SelfState,
+  ServerMessage,
+  SkillInfo,
+  Vec2,
+  ZoneInfo,
+} from "../../../shared/protocol";
 import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
+import { AutoCombatModel } from "./autocombat";
+import { WallClock } from "./clock";
+import { gainedItems } from "./inventory";
+import { REJECT_TEXT } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
 
 export interface ChatLine {
+  /** Canal ; `system` = message du client lui-même (connexion, erreurs…), affiché dans tous les onglets. */
+  channel: ChatChannel | "system";
   from: string;
   text: string;
-  /** Ligne système (connexion, erreurs…) plutôt que message d'un joueur. */
-  system?: boolean;
 }
 
-export type FloaterKind = "damage" | "death" | "respawn";
+export type FloaterKind = "damage" | "damage_taken" | "heal" | "death" | "respawn" | "level_up" | "skill";
 
 /** Texte flottant au-dessus d'une entité (dégâts, mort…). */
 export interface Floater {
@@ -27,13 +44,49 @@ export interface Floater {
 
 export const FLOATER_LIFETIME_MS = 1200;
 
-export type ServerErrorCode = Extract<ServerMessage, { t: "error" }>["code"];
+export type NoticeKind = "loot" | "level_up" | "rejected" | "info";
+
+/** Notification affichée quelques secondes (butin, montée de niveau, refus…). */
+export interface Notice {
+  id: number;
+  kind: NoticeKind;
+  text: string;
+  /** Butin : objets reçus (pour la couleur de rareté). */
+  items?: ItemInstance[];
+  born: number;
+}
+
+export const NOTICE_LIFETIME_MS: Record<NoticeKind, number> = {
+  loot: 5000,
+  level_up: 5000,
+  rejected: 1800,
+  info: 3000,
+};
+
+/** Notifications gardées au plus (les plus anciennes partent). */
+const MAX_NOTICES = 6;
+
+/** Distance à laquelle on considère la destination d'un `move_to` atteinte. */
+const ARRIVAL_DISTANCE = 0.6;
+/** Vitesse de résorption de l'écart visuel du joueur lors d'un changement de mode d'affichage. */
+const SELF_SMOOTHING_RATE = 10;
+
+export type ServerError = Extract<ServerMessage, { t: "error" }>;
+export type ServerErrorCode = ServerError["code"];
 
 export interface GameStateHooks {
   /** Nouveau jeton reçu dans `welcome` : à mémoriser. */
   onToken?: (token: string) => void;
   /** Erreur serveur reçue. */
-  onError?: (code: ServerErrorCode, message: string) => void;
+  onError?: (error: ServerError) => void;
+}
+
+export interface MonsterTypeInfo {
+  id: MonsterTypeId;
+  /** Nom affiché (celui de la première entité vue de ce type). */
+  name: string;
+  minLevel: number;
+  maxLevel: number;
 }
 
 export class GameState {
@@ -43,16 +96,38 @@ export class GameState {
   latest = new Map<EntityId, EntityState>();
   readonly buffer = new SnapshotBuffer();
   readonly clock = new ServerClock();
+  readonly wallClock = new WallClock();
   readonly predictor = new Predictor();
   readonly latency = new LatencyTracker();
   readonly chat: ChatLine[] = [];
   floaters: Floater[] = [];
+  notices: Notice[] = [];
   /** Entités signalées mortes par un `event` et pas encore réapparues. */
   readonly dead = new Set<EntityId>();
-  /** Cible sélectionnée par le joueur. */
+  /** Cible sélectionnée par le joueur (clic). */
   target: EntityId | null = null;
   lastTick = -1;
+
+  /** Compétences connues (toutes, tous rôles confondus). */
+  skills: SkillInfo[] = [];
+  /** État propre au joueur (`welcome` puis `self`). */
+  me: SelfState | null = null;
+  inventory: ItemInstance[] = [];
+  /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
+  readonly newItems = new Set<string>();
+  readonly auto = new AutoCombatModel();
+  /** Types de monstres vus dans la zone courante. */
+  readonly monsterTypes = new Map<MonsterTypeId, MonsterTypeInfo>();
+  /** Destination d'un `move_to` en cours (marqueur sur la carte). */
+  moveTarget: Vec2 | null = null;
+  /** Jusqu'à quand le joueur est affiché à sa position prédite après un déplacement manuel. */
+  manualUntil = -Infinity;
+
   private floaterSeq = 0;
+  private noticeSeq = 0;
+  private selfMode: "predicted" | "server" = "predicted";
+  private selfOffset: Vec2 = { x: 0, y: 0 };
+  private lastSelfRender: { pos: Vec2; at: number } | null = null;
 
   constructor(private readonly hooks: GameStateHooks = {}) {}
 
@@ -60,27 +135,48 @@ export class GameState {
     switch (msg.t) {
       case "welcome":
         this.you = msg.you;
+        this.skills = msg.skills;
+        this.applySelf(msg.self);
+        this.inventory = msg.inventory;
+        this.newItems.clear();
+        this.auto.clearPending();
         this.enterZone(msg.zone);
         this.hooks.onToken?.(msg.token);
         break;
       case "zone_change":
         this.enterZone(msg.zone);
+        this.pushChat({ channel: "system", from: "Jeu", text: `Vous entrez dans ${msg.zone.name}.` });
         break;
       case "snapshot":
-        this.onSnapshot(msg.tick, msg.ackSeq, msg.entities, now);
+        this.onSnapshot(msg, now);
+        break;
+      case "self":
+        this.applySelf(msg.self);
+        break;
+      case "inventory":
+        for (const uid of gainedItems(this.inventory, msg.items).keys()) this.newItems.add(uid);
+        this.inventory = msg.items;
+        for (const uid of this.newItems) if (!msg.items.some((i) => i.uid === uid)) this.newItems.delete(uid);
+        break;
+      case "loot":
+        this.onLoot(msg.items, now);
+        break;
+      case "rejected":
+        this.onRejected(msg.action, msg.reason, now);
         break;
       case "chat":
-        this.pushChat({ from: msg.from, text: msg.text });
+        this.pushChat({ channel: msg.channel, from: msg.from, text: msg.text });
         break;
       case "event":
         this.onEvent(msg, now);
         break;
       case "pong":
         this.latency.onPong(msg.clientTime, now);
+        this.wallClock.onPong(msg.clientTime, msg.serverTime, now);
         break;
       case "error":
-        this.pushChat({ from: "Serveur", text: `Erreur (${msg.code}) : ${msg.message}`, system: true });
-        this.hooks.onError?.(msg.code, msg.message);
+        this.pushChat({ channel: "system", from: "Serveur", text: errorText(msg) });
+        this.hooks.onError?.(msg);
         break;
     }
   }
@@ -90,14 +186,30 @@ export class GameState {
     if (this.chat.length > CHAT_HISTORY) this.chat.splice(0, this.chat.length - CHAT_HISTORY);
   }
 
+  notify(kind: NoticeKind, text: string, now: number, items?: ItemInstance[]): Notice {
+    const n: Notice = { id: ++this.noticeSeq, kind, text, born: now, ...(items ? { items } : {}) };
+    this.notices.push(n);
+    if (this.notices.length > MAX_NOTICES) this.notices.splice(0, this.notices.length - MAX_NOTICES);
+    return n;
+  }
+
   /** Mon entité telle que le serveur la connaît (dernier instantané). */
-  get self(): EntityState | undefined {
+  get selfEntity(): EntityState | undefined {
     return this.you ? this.latest.get(this.you) : undefined;
+  }
+
+  skill(id: string): SkillInfo | undefined {
+    return this.skills.find((s) => s.id === id);
   }
 
   isDead(id: EntityId): boolean {
     const e = this.latest.get(id);
     return this.dead.has(id) || (e !== undefined && e.hp <= 0);
+  }
+
+  /** Monstre attribué à un autre joueur (XP et butin pour lui seul). */
+  isTaggedByOther(e: EntityState): boolean {
+    return e.kind === "monster" && e.taggedBy !== undefined && e.taggedBy !== null && e.taggedBy !== this.you;
   }
 
   /** Le joueur peut-il se déplacer (zone connue, position connue, vivant) ? */
@@ -106,33 +218,59 @@ export class GameState {
   }
 
   /**
-   * Entités à afficher à l'instant local `localNow` : les autres sont interpolées dans le passé,
-   * le joueur est à sa position prédite.
+   * Entités à afficher à l'instant local `localNow` : les autres sont interpolées dans le passé.
+   * Le joueur est à sa position prédite pendant et juste après un déplacement manuel ; sinon
+   * (combat automatique, `move_to`, immobile), c'est le serveur qui le déplace et on l'interpole
+   * comme les autres. Le passage d'un mode à l'autre est lissé.
    */
   renderEntities(localNow: number): EntityState[] {
     const serverNow = this.clock.serverNow(localNow);
     const sampled =
       serverNow === null ? new Map(this.latest) : this.buffer.sample(serverNow - INTERPOLATION_DELAY_MS);
-    if (this.you) {
-      const me = this.latest.get(this.you);
-      const pos = this.predictor.renderPos;
-      if (me && pos) sampled.set(this.you, { ...me, pos });
+    const me = this.selfEntity;
+    if (this.you && me) {
+      const pos = this.selfRenderPos(localNow, sampled.get(this.you)?.pos);
+      if (pos) sampled.set(this.you, { ...me, pos });
     }
     return [...sampled.values()];
   }
 
-  /** Retire les textes flottants expirés. */
-  pruneFloaters(now: number): void {
+  /** Mode d'affichage du joueur (exposé pour les tests). */
+  get selfDisplayMode(): "predicted" | "server" {
+    return this.selfMode;
+  }
+
+  /** Retire les textes flottants et notifications expirés. */
+  prune(now: number): void {
     this.floaters = this.floaters.filter((f) => now - f.born < FLOATER_LIFETIME_MS);
+    this.notices = this.notices.filter((n) => now - n.born < NOTICE_LIFETIME_MS[n.kind]);
+    this.auto.expire(now);
+  }
+
+  /** Une intention va partir : effets locaux immédiats. */
+  onSent(msg: ClientMessage, now: number, rttMs: number): void {
+    if (msg.t === "move" && (msg.dir.x !== 0 || msg.dir.y !== 0)) {
+      // Le déplacement manuel annule le `move_to` côté serveur.
+      this.moveTarget = null;
+      this.manualUntil = now + INTERPOLATION_DELAY_MS + rttMs + TICK_MS * 2;
+    }
   }
 
   /** Perte de connexion : on garde le monde affiché mais on oublie la prédiction en cours. */
   onDisconnected(): void {
     this.predictor.reset(null);
     this.clock.reset();
+    this.wallClock.reset();
     this.buffer.clear();
     this.latency.reset();
+    this.auto.clearPending();
+    this.moveTarget = null;
     this.lastTick = -1;
+  }
+
+  private applySelf(self: SelfState): void {
+    this.me = self;
+    this.auto.onServer(self.autoCombat);
   }
 
   private enterZone(zone: ZoneInfo): void {
@@ -143,58 +281,148 @@ export class GameState {
     this.dead.clear();
     this.floaters = [];
     this.target = null;
+    this.moveTarget = null;
+    this.monsterTypes.clear();
     this.predictor.reset(null);
+    this.lastSelfRender = null;
+    this.selfOffset = { x: 0, y: 0 };
     this.lastTick = -1;
   }
 
-  private onSnapshot(tick: number, ackSeq: number, entities: EntityState[], now: number): void {
-    if (tick <= this.lastTick) return; // instantané en retard ou en double
-    this.lastTick = tick;
-    this.latest = new Map(entities.map((e) => [e.id, e]));
-    this.buffer.push(tick, entities);
-    this.clock.observe(tick * TICK_MS, now);
+  private onSnapshot(msg: Extract<ServerMessage, { t: "snapshot" }>, now: number): void {
+    if (msg.tick <= this.lastTick) return; // instantané en retard ou en double
+    this.lastTick = msg.tick;
+    this.latest = new Map(msg.entities.map((e) => [e.id, e]));
+    this.buffer.push(msg.tick, msg.entities);
+    this.clock.observe(msg.tick * TICK_MS, now);
+    this.wallClock.onSnapshot(msg.serverTime, now);
 
+    for (const e of msg.entities) {
+      if (e.kind === "monster" && e.monsterType) this.recordMonsterType(e.monsterType, e);
+    }
     for (const id of this.dead) {
       const e = this.latest.get(id);
       if (e && e.hp > 0) this.dead.delete(id);
     }
     if (this.target && (!this.latest.has(this.target) || this.isDead(this.target))) this.target = null;
 
-    const me = this.self;
+    const me = this.selfEntity;
     if (!me || !this.zone) return;
-    if (this.predictor.pos === null) {
-      this.predictor.reset(me.pos);
-      this.predictor.reconcile(this.zone, me.pos, ackSeq);
-    } else {
-      this.predictor.reconcile(this.zone, me.pos, ackSeq);
+    if (this.predictor.pos === null) this.predictor.reset(me.pos);
+    this.predictor.reconcile(this.zone, me.pos, msg.ackSeq);
+    if (this.moveTarget && Math.hypot(me.pos.x - this.moveTarget.x, me.pos.y - this.moveTarget.y) < ARRIVAL_DISTANCE) {
+      this.moveTarget = null;
     }
+  }
+
+  private recordMonsterType(type: MonsterTypeId, e: EntityState): void {
+    const known = this.monsterTypes.get(type);
+    if (!known) {
+      this.monsterTypes.set(type, { id: type, name: e.name, minLevel: e.level, maxLevel: e.level });
+    } else {
+      known.minLevel = Math.min(known.minLevel, e.level);
+      known.maxLevel = Math.max(known.maxLevel, e.level);
+    }
+  }
+
+  private onLoot(items: ItemInstance[], now: number): void {
+    if (items.length === 0) return;
+    const text = items.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ");
+    this.notify("loot", `Butin : ${text}`, now, items);
+  }
+
+  private onRejected(action: ClientMessage["t"], reason: RejectReason, now: number): void {
+    if (action === "auto_toggle" || action === "auto_config") this.auto.onRejected(action);
+    if (action === "move_to") this.moveTarget = null;
+    this.notify("rejected", REJECT_TEXT[reason] ?? "Action refusée", now);
   }
 
   private onEvent(msg: Extract<ServerMessage, { t: "event" }>, now: number): void {
-    const target = this.latest.get(msg.target);
-    const pos = target ? { ...target.pos } : null;
     switch (msg.kind) {
-      case "damage":
-        if (pos) this.addFloater("damage", msg.amount !== undefined ? `-${msg.amount}` : "touché", pos, now);
+      case "damage": {
+        const kind: FloaterKind = msg.target === this.you ? "damage_taken" : "damage";
+        this.addFloaterAt(msg.target, kind, `-${msg.amount}`, now);
         break;
+      }
+      case "heal":
+        this.addFloaterAt(msg.target, "heal", `+${msg.amount}`, now);
+        break;
+      case "skill": {
+        // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).
+        const skill = this.skill(msg.skill);
+        if (skill && skill.cooldownMs >= 2000) this.addFloaterAt(msg.source, "skill", skill.name, now);
+        break;
+      }
       case "death":
         this.dead.add(msg.target);
         if (this.target === msg.target) this.target = null;
-        if (pos) this.addFloater("death", "K.O.", pos, now);
-        if (msg.target === this.you) this.pushChat({ from: "Jeu", text: "Vous êtes K.O.", system: true });
+        this.addFloaterAt(msg.target, "death", "K.O.", now);
+        if (msg.target === this.you) this.pushChat({ channel: "system", from: "Jeu", text: "Vous êtes K.O." });
         break;
       case "respawn":
         this.dead.delete(msg.target);
-        if (pos) this.addFloater("respawn", "réapparition", pos, now);
+        this.addFloaterAt(msg.target, "respawn", "réapparition", now);
         if (msg.target === this.you) {
           // Le serveur nous replace : on repartira de sa position au prochain instantané.
           this.predictor.reset(null);
+          this.moveTarget = null;
+          this.lastSelfRender = null;
         }
         break;
+      case "level_up": {
+        this.addFloaterAt(msg.target, "level_up", `Niveau ${msg.level} !`, now);
+        if (msg.target === this.you) {
+          this.notify("level_up", `Niveau ${msg.level} atteint !`, now);
+          this.pushChat({ channel: "system", from: "Jeu", text: `Vous passez au niveau ${msg.level}.` });
+        }
+        break;
+      }
     }
   }
 
-  private addFloater(kind: FloaterKind, text: string, pos: Vec2, now: number): void {
-    this.floaters.push({ id: ++this.floaterSeq, kind, text, pos, born: now });
+  private addFloaterAt(id: EntityId, kind: FloaterKind, text: string, now: number): void {
+    const e = this.latest.get(id);
+    if (!e) return;
+    const pos = id === this.you && this.lastSelfRender ? this.lastSelfRender.pos : e.pos;
+    this.floaters.push({ id: ++this.floaterSeq, kind, text, pos: { ...pos }, born: now });
+  }
+
+  private selfRenderPos(localNow: number, interpolated: Vec2 | undefined): Vec2 | null {
+    const predicted = this.predictor.renderPos;
+    const manual = this.predictor.pending.length > 0 || localNow < this.manualUntil;
+    const mode: "predicted" | "server" = manual || !interpolated ? "predicted" : "server";
+    const goal = mode === "predicted" ? predicted : interpolated!;
+    if (!goal) return null;
+
+    const last = this.lastSelfRender;
+    if (last) {
+      const dt = Math.max(0, localNow - last.at) / 1000;
+      const k = Math.exp(-SELF_SMOOTHING_RATE * dt);
+      this.selfOffset = { x: this.selfOffset.x * k, y: this.selfOffset.y * k };
+      if (mode !== this.selfMode) {
+        // On repart de la position affichée pour éviter un saut visible.
+        const ox = last.pos.x - goal.x;
+        const oy = last.pos.y - goal.y;
+        this.selfOffset = Math.hypot(ox, oy) < 3 ? { x: ox, y: oy } : { x: 0, y: 0 };
+      }
+    }
+    this.selfMode = mode;
+    const pos = { x: goal.x + this.selfOffset.x, y: goal.y + this.selfOffset.y };
+    this.lastSelfRender = { pos, at: localNow };
+    return pos;
+  }
+}
+
+export function errorText(e: ServerError): string {
+  const wait = e.retryAfterMs ? ` (réessayer dans ${Math.ceil(e.retryAfterMs / 1000)} s)` : "";
+  switch (e.code) {
+    case "protocol_mismatch":
+      return `Version incompatible : ${e.message}`;
+    case "rate_limited":
+      return `Trop de messages envoyés${wait}.`;
+    case "server_full":
+      return `Serveur plein${wait}.`;
+    case "bad_message":
+      return `Message refusé par le serveur : ${e.message}`;
   }
 }
