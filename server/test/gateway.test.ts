@@ -51,8 +51,23 @@ describe("passerelle WebSocket", () => {
     assert.equal(welcome.self.level, 1);
     assert.equal(welcome.self.role, "striker");
     assert.ok(welcome.self.xpToNext > 0);
-    assert.deepEqual(welcome.self.autoCombat, { enabled: false, config: { skillOrder: [], targets: "all", potionBelowPct: null } });
+    assert.deepEqual(welcome.self.autoCombat, {
+      enabled: false,
+      config: { skillOrder: [], targets: "all", potionBelowPct: null },
+      target: null,
+    });
     assert.deepEqual(welcome.inventory, []);
+    // Contrat 2.1 : types de monstres, valeur des points, taille d'inventaire, descriptions.
+    assert.ok(welcome.zone.monsterTypes.length >= 3);
+    for (const t of welcome.zone.monsterTypes) assert.ok(t.name && t.minLevel <= t.maxLevel);
+    assert.equal(welcome.pointValues.maxHp, 8);
+    assert.equal(welcome.pointValues.attack, 1);
+    assert.equal(welcome.inventorySize, 100);
+    assert.ok(welcome.skills.every((s) => s.description.length > 0));
+    assert.deepEqual(welcome.self.assigned, { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 });
+    assert.deepEqual(welcome.self.buffs, []);
+    assert.equal(welcome.self.inCombat, false);
+    assert.equal(welcome.self.globalCooldownUntil, 0);
   });
 
   it("refuse une mauvaise version de protocole et ferme (4001)", async () => {
@@ -122,6 +137,16 @@ describe("passerelle WebSocket", () => {
     c.send({ t: "focus", target: "m999" });
     const r4 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "focus");
     assert.equal(r4.reason, "invalid_target");
+  });
+
+  it("set_role : change le rôle et renvoie self ; rôle inconnu = bad_message", async () => {
+    const { c } = await join("Sigrun");
+    c.send({ t: "set_role", role: "support" });
+    const self = await c.waitFor((m): m is Extract<ServerMessage, { t: "self" }> => m.t === "self" && m.self.role === "support");
+    assert.equal(self.self.role, "support");
+    const before = c.received.length;
+    c.sendRaw(JSON.stringify({ t: "set_role", role: "pirate" }));
+    assert.equal((await c.waitFor(is("error"), { fromIndex: before })).code, "bad_message");
   });
 
   it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {

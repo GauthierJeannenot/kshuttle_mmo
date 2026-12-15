@@ -146,11 +146,12 @@ export function createItem(
 
 /**
  * Ajoute des objets à l'inventaire. Les composants et âmes s'empilent sur une pile
- * existante de la même définition. Renvoie, pour chaque objet ajouté, l'instance reçue
- * (pile : son uid, avec la quantité reçue). Objet ignoré si l'inventaire est plein.
+ * existante de la même définition. `received` : pour chaque objet ajouté, l'instance reçue
+ * (pile : son uid, avec la quantité reçue). `lost` : objets qui n'ont pas tenu (inventaire plein).
  */
-export function addItems(c: CharacterData, items: ItemInstance[]): ItemInstance[] {
+export function addItems(c: CharacterData, items: ItemInstance[]): { received: ItemInstance[]; lost: ItemInstance[] } {
   const received: ItemInstance[] = [];
+  const lost: ItemInstance[] = [];
   for (const item of items) {
     if (isStackable(item.kind)) {
       const stack = c.inventory.find((i) => i.def === item.def && i.rarity === item.rarity);
@@ -160,14 +161,17 @@ export function addItems(c: CharacterData, items: ItemInstance[]): ItemInstance[
         continue;
       }
     }
-    if (c.inventory.length >= config.player.inventorySlots) continue;
+    if (c.inventory.length >= config.player.inventorySlots) {
+      lost.push(structuredClone(item));
+      continue;
+    }
     c.inventory.push(structuredClone(item));
     received.push(structuredClone(item));
   }
-  return received;
+  return { received, lost };
 }
 
-export type EquipResult = "ok" | "invalid_item";
+export type EquipResult = "ok" | "invalid_item" | "inventory_full";
 
 /** Équipe un objet de l'inventaire ; l'objet déjà porté à cet emplacement y retourne. */
 export function equip(c: CharacterData, uid: string): EquipResult {
@@ -181,10 +185,11 @@ export function equip(c: CharacterData, uid: string): EquipResult {
   return "ok";
 }
 
-/** Range l'objet d'un emplacement dans l'inventaire (refusé si l'emplacement est vide ou l'inventaire plein). */
+/** Range l'objet d'un emplacement dans l'inventaire : `invalid_item` si l'emplacement est vide, `inventory_full`. */
 export function unequip(c: CharacterData, slot: EquipSlot): EquipResult {
   const item = c.equipment[slot];
-  if (!item || c.inventory.length >= config.player.inventorySlots) return "invalid_item";
+  if (!item) return "invalid_item";
+  if (c.inventory.length >= config.player.inventorySlots) return "inventory_full";
   delete c.equipment[slot];
   c.inventory.push(item);
   return "ok";

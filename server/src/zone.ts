@@ -6,7 +6,7 @@
  * Les collisions et le déplacement viennent de `shared/simulation.ts`.
  */
 
-import type { MonsterTypeId, Vec2, ZoneInfo } from "../../shared/protocol.ts";
+import type { MonsterTypeId, MonsterTypeInfo, Vec2, ZoneInfo } from "../../shared/protocol.ts";
 import { MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 import { DEFAULT_ZONE_ID, ZONES, type ZoneDef } from "./content/zones.ts";
 
@@ -54,7 +54,19 @@ export function zoneFromMap(
     tiles.push(tileRow);
   }
   if (!playerSpawn) throw new Error(`zone ${id} : aucun point d'apparition joueur (P)`);
-  return { info: { id, name, width, height, tiles }, playerSpawn, monsterSpawns };
+  return { info: { id, name, width, height, tiles, monsterTypes: monsterTypesOf(monsterSpawns) }, playerSpawn, monsterSpawns };
+}
+
+/** Types de monstres présents dans la zone, dans l'ordre de leur premier point d'apparition. */
+function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
+  const out = new Map<MonsterTypeId, MonsterTypeInfo>();
+  for (const { type } of spawns) {
+    if (out.has(type)) continue;
+    const def = MONSTER_TYPES_BY_ID.get(type)!;
+    // Un type n'a qu'un niveau pour l'instant : minLevel = maxLevel.
+    out.set(type, { id: def.id, name: def.name, minLevel: def.level, maxLevel: def.level });
+  }
+  return [...out.values()];
 }
 
 export function zoneFromDef(def: ZoneDef): Zone {

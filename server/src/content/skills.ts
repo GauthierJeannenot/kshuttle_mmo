@@ -19,7 +19,10 @@ export interface SkillDef extends SkillInfo {
   effect: SkillEffect;
 }
 
-export const SKILLS: SkillDef[] = [
+/** Définition sans description : la description est générée depuis l'effet. */
+type SkillSource = Omit<SkillDef, "description">;
+
+const SKILL_SOURCES: SkillSource[] = [
   // --- Gardien : mêlée résistante -----------------------------------------
   {
     id: "shield_bash",
@@ -146,6 +149,67 @@ export const SKILLS: SkillDef[] = [
     effect: { kind: "damage", base: 16, attackRatio: 0, powerRatio: 2.2 },
   },
 ];
+
+/** Statistique précédée de son article, et forme « de la statistique ». */
+const STAT_THE: Record<StatName, string> = {
+  maxHp: "les PV max",
+  attack: "l'attaque",
+  defense: "la défense",
+  power: "la puissance",
+  heal: "le soin",
+};
+const STAT_YOUR: Record<StatName, string> = {
+  maxHp: "vos PV max",
+  attack: "votre attaque",
+  defense: "votre défense",
+  power: "votre puissance",
+  heal: "votre soin",
+};
+const STAT_YOURS: Record<StatName, string> = {
+  maxHp: "les vôtres",
+  attack: "la vôtre",
+  defense: "la vôtre",
+  power: "la vôtre",
+  heal: "le vôtre",
+};
+const STAT_OF: Record<StatName, string> = {
+  maxHp: "des PV max",
+  attack: "de l'attaque",
+  defense: "de la défense",
+  power: "de la puissance",
+  heal: "du soin",
+};
+
+/** Pourcentage lisible : 1.25 → « 125 % ». */
+function pct(ratio: number): string {
+  return `${Math.round(ratio * 100)} %`;
+}
+
+/** « base + x % de l'attaque + y % de la puissance », en omettant les termes nuls. */
+function formula(base: number, terms: Array<[number, StatName]>): string {
+  const parts = [String(base), ...terms.filter(([r]) => r > 0).map(([r, stat]) => `${pct(r)} ${STAT_OF[stat]}`)];
+  return parts.join(" + ");
+}
+
+/** Texte d'aide d'une compétence, effets chiffrés compris (contrat 2.1, `SkillInfo.description`). */
+export function describeSkill(s: SkillSource): string {
+  const e = s.effect;
+  switch (e.kind) {
+    case "damage":
+      return `Inflige ${formula(e.base, [[e.attackRatio, "attack"], [e.powerRatio, "power"]])} en dégâts, réduits par la défense de la cible.`;
+    case "heal": {
+      const amount = formula(e.base, [[e.healRatio, "heal"]]);
+      return s.target === "self" ? `Vous rend ${amount} en PV.` : `Rend ${amount} en PV à un allié ou à vous-même.`;
+    }
+    case "buff": {
+      const amount = formula(e.base, [[e.healRatio, "heal"]]);
+      const who = s.target === "self" ? STAT_YOUR[e.stat] : `${STAT_THE[e.stat]} d'un allié ou ${STAT_YOURS[e.stat]}`;
+      return `Augmente ${who} de ${amount} pendant ${e.durationMs / 1000} s.`;
+    }
+  }
+}
+
+export const SKILLS: SkillDef[] = SKILL_SOURCES.map((s) => ({ ...s, description: describeSkill(s) }));
 
 export const SKILLS_BY_ID: ReadonlyMap<SkillId, SkillDef> = new Map(SKILLS.map((s) => [s.id, s]));
 

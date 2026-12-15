@@ -160,9 +160,10 @@ describe("compétences", () => {
     assert.equal(world.useSkill(p.id, "mist_piercer", wight.id), "not_unlocked", "niveau insuffisant");
     assert.equal(world.useSkill(p.id, "inconnue", wight.id), "not_unlocked");
     assert.equal(world.useSkill(p.id, "ash_arrow", "m999"), "invalid_target");
-    assert.equal(world.useSkill(p.id, "ash_arrow", null), "invalid_target");
     assert.equal(world.useSkill(p.id, "ash_arrow", p.id), "invalid_target", "pas de PvP");
     assert.equal(world.useSkill(p.id, "ash_arrow", boar.id), "out_of_range");
+    // `enemy` sans cible : le monstre autorisé le plus proche à portée (contrat 2.1).
+    assert.equal(world.useSkill(p.id, "ash_arrow", null), "ok");
     p.respawnAt = world.time + 5;
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "dead");
   });
@@ -361,5 +362,99 @@ describe("attribution, XP et butin", () => {
     const me = snap.find((e) => e.id === p.id)!;
     assert.equal(me.role, "striker");
     assert.equal(me.level, 1);
+  });
+});
+
+describe("contrat 2.1", () => {
+  it("set_role : refusé en combat, accepté 5 s après la dernière frappe ; stats et renforts recalculés", () => {
+    const { world, p, wight } = setup();
+    assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
+    assert.equal(world.selfState(p, 0).inCombat, true);
+    assert.equal(world.setRole(p.id, "guardian"), "in_combat");
+    // Le monstre est loin d'être mort : on l'écarte pour qu'il ne riposte plus.
+    world.removePlayer(p.id);
+    const q = world.addPlayer({ characterId: 1, name: "J1", data: p.data });
+    q.lastAttackAt = world.time;
+    ticks(world, 5 * 20 - 2);
+    assert.equal(world.setRole(q.id, "guardian"), "in_combat");
+    ticks(world, 3);
+    assert.equal(world.setRole(q.id, "guardian"), "ok");
+    assert.equal(q.data.role, "guardian");
+    assert.equal(world.selfState(q, 0).role, "guardian");
+    assert.ok(q.stats.maxHp > 0);
+  });
+
+  it("inCombat qui change renvoie self", () => {
+    const { world, p, wight } = setup();
+    world.selfState(p, 0);
+    p.selfDirty = false;
+    world.useSkill(p.id, "ash_arrow", wight.id);
+    p.selfDirty = false;
+    world.selfState(p, 0);
+    world.step();
+    assert.equal(p.selfDirty, false, "toujours en combat : rien de neuf");
+    p.lastAttackAt = -Infinity;
+    p.lastDamagedAt = -Infinity;
+    world.step();
+    assert.equal(p.selfDirty, true, "sortie de combat : self à renvoyer");
+  });
+
+  it("self : cible de l'auto-combat, recharge globale, renforts en temps serveur, attributs répartis", () => {
+    const { world, p, wight } = setup();
+    world.setAutoEnabled(p.id, true);
+    world.step();
+    const s = world.selfState(p, 1_000_000);
+    assert.equal(s.autoCombat.target, wight.id);
+    assert.ok(s.globalCooldownUntil > 1_000_000 && s.globalCooldownUntil <= 1_000_500);
+    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4));
+    assert.equal(world.assignPoints(p.id, "attack", 2), "ok");
+    world.setAutoEnabled(p.id, false);
+    ticks(world, 30);
+    assert.equal(world.useSkill(p.id, "raven_eye", null), "ok");
+    const s2 = world.selfState(p, 2_000_000);
+    assert.equal(s2.assigned.attack, 2);
+    assert.equal(s2.buffs.length, 1);
+    assert.equal(s2.buffs[0]!.stat, "attack");
+    assert.equal(s2.buffs[0]!.until, 2_000_000 + 10_000);
+  });
+
+  it("use_skill enemy sans cible : cible de l'auto, sinon le plus proche à portée, sinon invalid_target", () => {
+    const { world, p, wight } = setup();
+    p.pos = { x: 1.5, y: 4.5 };
+    wight.pos = { x: 10.5, y: 1.5 };
+    assert.equal(world.useSkill(p.id, "ash_arrow", null), "invalid_target", "aucun monstre à portée");
+    wight.pos = { x: 4.5, y: 4.5 };
+    assert.equal(world.useSkill(p.id, "ash_arrow", null), "ok");
+    assert.equal(wight.taggedBy, p.id);
+  });
+
+  it("monstre qui rentre : evading dans l'instantané, inattaquable", () => {
+    const { world, p, wight } = setup();
+    world.useSkill(p.id, "ash_arrow", wight.id);
+    world.removePlayer(p.id);
+    const snap = world.snapshot().find((e) => e.id === wight.id)!;
+    assert.equal(snap.evading, true);
+    const q = addPlayer(world, 2);
+    assert.equal(world.useSkill(q.id, "ash_arrow", wight.id), "invalid_target");
+    ticks(world, 200);
+    assert.equal(world.snapshot().find((e) => e.id === wight.id)!.evading, undefined, "rentré : de nouveau attaquable");
+  });
+
+  it("zone : types de monstres présents", () => {
+    assert.deepEqual(
+      zone.info.monsterTypes.map((t) => t.id),
+      ["moss_wight", "rime_boar"],
+    );
+    const boar = MONSTER_TYPES_BY_ID.get("rime_boar")!;
+    assert.deepEqual(zone.info.monsterTypes[1], { id: "rime_boar", name: boar.name, minLevel: boar.level, maxLevel: boar.level });
+  });
+
+  it("inventaire plein : loot.lost annonce le butin perdu", () => {
+    const { world, p, wight } = setup({ rng: () => 0 });
+    for (let i = 0; i < 100; i++) p.data.inventory.push(createItem("moss_hood"));
+    wight.hp = 1;
+    assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
+    const loot = world.drainOutbox().find((o) => o.to === p.id)!.msg;
+    assert.ok(loot.lost && loot.lost.length > 0);
   });
 });

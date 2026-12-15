@@ -15,6 +15,7 @@
  */
 
 import {
+  GLOBAL_COOLDOWN_MS,
   LIMITS,
   type AutoCombatConfig,
   type EntityId,
@@ -23,6 +24,7 @@ import {
   type ItemInstance,
   type MonsterTypeId,
   type RejectReason,
+  type Role,
   type SelfState,
   type ServerMessage,
   type SkillId,
@@ -51,6 +53,7 @@ import { distance, type Zone } from "./zone.ts";
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
 export type PrivateMessage = Extract<ServerMessage, { t: "loot" }>;
 
+/** Renfort actif ; `until` en temps de simulation (s), converti en temps serveur dans `self`. */
 interface Buff {
   skill: SkillId;
   stat: StatName;
@@ -74,6 +77,11 @@ export interface Player {
   buffs: Buff[];
   respawnAt: number | null;
   lastDamagedAt: number;
+  /** Dernière frappe donnée à un monstre (temps de simulation). */
+  lastAttackAt: number;
+  /** Dernières valeurs envoyées dans `self`, pour renvoyer `self` quand elles changent. */
+  sentInCombat: boolean;
+  sentAutoTarget: EntityId | null;
 
   /** File des `move` en attente (au plus `LIMITS.moveQueueMax`). */
   moveQueue: Array<{ seq: number; dir: Vec2 }>;
@@ -201,6 +209,9 @@ export class World {
       buffs: [],
       respawnAt: null,
       lastDamagedAt: -Infinity,
+      lastAttackAt: -Infinity,
+      sentInCombat: false,
+      sentAutoTarget: null,
       moveQueue: [],
       receivedSeq: -1,
       ackSeq: 0,
@@ -295,13 +306,24 @@ export class World {
     return out;
   }
 
+  /** Vrai si le joueur a frappé ou été frappé il y a moins de `combatWindow` secondes. */
+  isInCombat(p: Player): boolean {
+    const last = Math.max(p.lastDamagedAt, p.lastAttackAt);
+    return this.time - last < config.player.combatWindow;
+  }
+
   /** État propre du joueur. `nowMs` = horloge serveur (`Date.now()`) pour les fins de recharge. */
   selfState(p: Player, nowMs: number): SelfState {
     const d = p.data;
+    // Temps de simulation (s) → temps serveur (ms).
+    const toServerTime = (t: number) => Math.round(nowMs + (t - this.time) * 1000);
     const cooldownsUntil: Record<SkillId, number> = {};
     for (const [skill, until] of p.cooldowns) {
-      if (until > this.time) cooldownsUntil[skill] = Math.round(nowMs + (until - this.time) * 1000);
+      if (until > this.time) cooldownsUntil[skill] = toServerTime(until);
     }
+    const inCombat = this.isInCombat(p);
+    p.sentInCombat = inCombat;
+    p.sentAutoTarget = p.autoTarget;
     return {
       level: d.level,
       xp: d.xp,
@@ -310,10 +332,14 @@ export class World {
       huntCurrency: d.huntCurrency,
       role: d.role,
       stats: this.effectiveStats(p),
+      assigned: { ...d.allocated },
       unspentPoints: d.unspentPoints,
-      autoCombat: structuredClone(d.autoCombat),
+      autoCombat: { ...structuredClone(d.autoCombat), target: p.autoTarget },
       equipment: structuredClone(d.equipment),
       cooldownsUntil,
+      globalCooldownUntil: p.globalCooldownUntil > this.time ? toServerTime(p.globalCooldownUntil) : 0,
+      buffs: p.buffs.map((b) => ({ skill: b.skill, stat: b.stat, amount: b.amount, until: toServerTime(b.until) })),
+      inCombat,
     };
   }
 
@@ -392,9 +418,51 @@ export class World {
     if (!p) return "invalid_target";
     const skill = SKILLS_BY_ID.get(skillId);
     if (!skill) return "not_unlocked";
-    const target = targetId === null ? null : (this.monsters.get(targetId) ?? this.players.get(targetId) ?? null);
-    if (targetId !== null && !target) return "invalid_target";
+    // Rôle et niveau d'abord, pour que le refus reste `not_unlocked` quelle que soit la cible.
+    if (skill.role !== p.data.role || skill.unlockLevel > p.data.level) return "not_unlocked";
+    let target: Player | Monster | null;
+    if (targetId === null) {
+      // `enemy` sans cible : la cible de l'auto-combat, à défaut le monstre autorisé le plus proche à portée.
+      target = skill.target === "enemy" ? this.defaultEnemyTarget(p, skill) : null;
+      if (skill.target === "enemy" && !target) return "invalid_target";
+    } else {
+      target = this.monsters.get(targetId) ?? this.players.get(targetId) ?? null;
+      if (!target) return "invalid_target";
+    }
     return this.castSkill(p, skill, target);
+  }
+
+  /** Cible par défaut d'une compétence `enemy` lancée avec `target: null`. */
+  private defaultEnemyTarget(p: Player, skill: SkillDef): Monster | null {
+    const auto = p.autoTarget ? this.monsters.get(p.autoTarget) : undefined;
+    if (this.isAlive(auto)) return auto;
+    let best: Monster | null = null;
+    let bestDist = Infinity;
+    for (const m of this.monsters.values()) {
+      if (!this.isAlive(m) || !this.allowedByConfig(p, m)) continue;
+      if (m.taggedBy !== null && m.taggedBy !== p.id) continue;
+      const d = distance(p.pos, m.pos);
+      if (d <= skill.range && d < bestDist) {
+        best = m;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  /** Change le rôle du préréglage actif. Refusé en combat. */
+  setRole(playerId: EntityId, role: Role): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (this.isInCombat(p)) return "in_combat";
+    if (p.data.role === role) return "ok";
+    p.data.role = role;
+    // Les renforts et la cible venaient de l'ancien rôle.
+    p.buffs = [];
+    p.autoTarget = null;
+    p.autoPath = null;
+    this.refreshStats(p);
+    return "ok";
   }
 
   equipItem(playerId: EntityId, uid: string): SkillResult {
@@ -409,7 +477,8 @@ export class World {
   unequipItem(playerId: EntityId, slot: EquipSlot): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_item";
-    if (unequip(p.data, slot) !== "ok") return "invalid_item";
+    const result = unequip(p.data, slot);
+    if (result !== "ok") return result;
     this.refreshStats(p);
     p.inventoryDirty = true;
     return "ok";
@@ -441,6 +510,10 @@ export class World {
       }
       this.updateMonster(m, dt);
     }
+    // `self` porte `inCombat` et la cible de l'auto-combat : le renvoyer quand ils changent.
+    for (const p of this.players.values()) {
+      if (p.autoTarget !== p.sentAutoTarget || this.isInCombat(p) !== p.sentInCombat) p.selfDirty = true;
+    }
   }
 
   snapshot(): EntityState[] {
@@ -470,6 +543,7 @@ export class World {
         level: m.type.level,
         monsterType: m.type.id,
         taggedBy: m.taggedBy,
+        ...(m.returning ? { evading: true } : {}),
       });
     }
     return out;
@@ -610,7 +684,7 @@ export class World {
     if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
 
     p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
-    p.globalCooldownUntil = this.time + config.player.globalCooldown;
+    p.globalCooldownUntil = this.time + GLOBAL_COOLDOWN_MS / 1000;
     p.selfDirty = true;
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     this.events.push({ t: "event", kind: "skill", source: p.id, target: resolved.id, skill: skill.id });
@@ -646,6 +720,7 @@ export class World {
     if (m.taggedBy === null) m.taggedBy = attacker.id;
     m.aggroTarget = attacker.id;
     m.returning = false;
+    attacker.lastAttackAt = this.time;
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
     this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill });
@@ -672,10 +747,12 @@ export class World {
     this.grantXp(owner, Math.round(m.type.xp * xpFactor(owner.data.level, m.type.level)));
     const items = this.rollLoot(m.type.id);
     if (items.length > 0) {
-      const received = addItems(owner.data, items);
-      if (received.length > 0) {
-        owner.inventoryDirty = true;
-        this.outbox.push({ to: owner.id, msg: { t: "loot", items: received, from: m.id } });
+      const { received, lost } = addItems(owner.data, items);
+      if (received.length > 0) owner.inventoryDirty = true;
+      if (received.length > 0 || lost.length > 0) {
+        const msg: PrivateMessage = { t: "loot", items: received, from: m.id };
+        if (lost.length > 0) msg.lost = lost;
+        this.outbox.push({ to: owner.id, msg });
       }
     }
   }
