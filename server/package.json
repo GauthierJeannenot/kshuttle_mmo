@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsx --test \"test/**/*.test.ts\"",
+    "balance": "tsx scripts/balance.ts",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down"
   },

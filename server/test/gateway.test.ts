@@ -4,10 +4,13 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { PROTOCOL_VERSION } from "../../shared/protocol.ts";
-import { config } from "../src/config.ts";
-import { CloseCode, GameServer, silentLogger } from "../src/gateway.ts";
+import { CLOSE_CODES, LIMITS, PROTOCOL_VERSION, type ServerMessage } from "../../shared/protocol.ts";
+import { GameServer, silentLogger } from "../src/gateway.ts";
+import { zoneFromMap } from "../src/zone.ts";
 import { is, MemoryCharacterStore, TestClient } from "./helpers.ts";
+
+type Snapshot = Extract<ServerMessage, { t: "snapshot" }>;
+type Self = Extract<ServerMessage, { t: "self" }>;
 
 describe("passerelle WebSocket", () => {
   let server: GameServer;
@@ -34,21 +37,31 @@ describe("passerelle WebSocket", () => {
     await server.stop();
   });
 
-  it("poignée de main : welcome avec id, jeton et zone", async () => {
+  it("welcome : id, jeton, zone, compétences, état propre et inventaire", async () => {
     const { welcome } = await join("Alice");
     assert.equal(welcome.protocol, PROTOCOL_VERSION);
     assert.match(welcome.you, /^p\d+$/);
     assert.ok(welcome.token.length >= 32);
+    assert.equal(welcome.zone.id, "jarnvidr");
     assert.equal(welcome.zone.tiles.length, welcome.zone.height);
+    assert.equal(welcome.skills.length, 12);
+    for (const role of ["guardian", "striker", "support"]) {
+      assert.equal(welcome.skills.filter((s) => s.role === role).length, 4);
+    }
+    assert.equal(welcome.self.level, 1);
+    assert.equal(welcome.self.role, "striker");
+    assert.ok(welcome.self.xpToNext > 0);
+    assert.deepEqual(welcome.self.autoCombat, { enabled: false, config: { skillOrder: [], targets: "all", potionBelowPct: null } });
+    assert.deepEqual(welcome.inventory, []);
   });
 
-  it("refuse une mauvaise version de protocole et ferme", async () => {
+  it("refuse une mauvaise version de protocole et ferme (4001)", async () => {
     const c = await TestClient.connect(port);
     clients.push(c);
     c.send({ t: "hello", protocol: PROTOCOL_VERSION + 1, name: "Zed" });
     const err = await c.waitFor(is("error"));
     assert.equal(err.code, "protocol_mismatch");
-    assert.equal(await c.waitClose(), CloseCode.protocolMismatch);
+    assert.equal(await c.waitClose(), CLOSE_CODES.protocolMismatch);
   });
 
   it("répond bad_message à un message invalide ou envoyé avant hello", async () => {
@@ -68,72 +81,87 @@ describe("passerelle WebSocket", () => {
     assert.ok(pong.serverTime > 0);
   });
 
-  it("deux clients se voient bouger, avec ackSeq", async () => {
+  it("instantanés avec serverTime, déplacements et ackSeq", async () => {
     const a = await join("Ana");
     const b = await join("Ben");
     const idA = a.welcome.you;
-    const idB = b.welcome.you;
 
-    // Chacun voit l'autre dans les instantanés.
-    const seen = await b.c.waitFor(
-      (m): m is Extract<typeof m, { t: "snapshot" }> => m.t === "snapshot" && m.entities.some((e) => e.id === idA),
-    );
+    const seen = await b.c.waitFor((m): m is Snapshot => m.t === "snapshot" && m.entities.some((e) => e.id === idA));
+    assert.ok(Math.abs(seen.serverTime - Date.now()) < 5000);
     const startA = seen.entities.find((e) => e.id === idA)!.pos;
-    await a.c.waitFor((m): m is Extract<typeof m, { t: "snapshot" }> => m.t === "snapshot" && m.entities.some((e) => e.id === idB));
-
-    // A se déplace vers le bas (le point d'apparition a du sol en dessous).
-    a.c.send({ t: "move", seq: 5, dir: { x: 0, y: 1 } });
-    const moved = await b.c.waitFor(
-      (m): m is Extract<typeof m, { t: "snapshot" }> =>
-        m.t === "snapshot" && (m.entities.find((e) => e.id === idA)?.pos.y ?? 0) > startA.y + 0.3,
-    );
-    assert.ok(moved.entities.find((e) => e.id === idA)!.pos.y > startA.y);
-
-    // A reçoit l'acquittement de son seq.
-    const acked = await a.c.waitFor((m): m is Extract<typeof m, { t: "snapshot" }> => m.t === "snapshot" && m.ackSeq === 5);
-    assert.equal(acked.ackSeq, 5);
-    a.c.send({ t: "move", seq: 6, dir: { x: 0, y: 0 } });
+    // Un move par tick, comme le client : 8 ticks vers la droite (le sol est libre à droite du point d'apparition).
+    for (let s = 1; s <= 8; s++) a.c.send({ t: "move", seq: s, dir: { x: 1, y: 0 } });
+    a.c.send({ t: "move", seq: 9, dir: { x: 0, y: 0 } });
+    const acked = await a.c.waitFor((m): m is Snapshot => m.t === "snapshot" && m.ackSeq === 9);
+    const endA = acked.entities.find((e) => e.id === idA)!.pos;
+    assert.ok(Math.abs(endA.x - (startA.x + 8 * 0.2)) < 1e-3, `x = ${endA.x}`);
+    await b.c.waitFor((m): m is Snapshot => m.t === "snapshot" && (m.entities.find((e) => e.id === idA)?.pos.x ?? 0) > startA.x + 1);
   });
 
-  it("chat de zone diffusé à tous", async () => {
+  it("chat de zone et chat global, avec leur canal", async () => {
     const a = await join("Cleo");
     const b = await join("Dan");
-    a.c.send({ t: "chat", text: "bonjour" });
-    const msg = await b.c.waitFor((m): m is Extract<typeof m, { t: "chat" }> => m.t === "chat" && m.text === "bonjour");
-    assert.equal(msg.from, "Cleo");
+    a.c.send({ t: "chat", channel: "zone", text: "bonjour" });
+    const z = await b.c.waitFor((m): m is Extract<ServerMessage, { t: "chat" }> => m.t === "chat" && m.text === "bonjour");
+    assert.deepEqual(z, { t: "chat", channel: "zone", from: "Cleo", text: "bonjour" });
+    a.c.send({ t: "chat", channel: "global", text: "à tous" });
+    const g = await b.c.waitFor((m): m is Extract<ServerMessage, { t: "chat" }> => m.t === "chat" && m.text === "à tous");
+    assert.equal(g.channel, "global");
+  });
+
+  it("rejected avec raison pour une intention refusée", async () => {
+    const { c } = await join("Rex");
+    c.send({ t: "use_skill", skill: "mist_piercer", target: null });
+    assert.deepEqual(await c.waitFor(is("rejected")), { t: "rejected", action: "use_skill", reason: "not_unlocked" });
+    c.send({ t: "assign_points", stat: "attack", points: 1 });
+    const r2 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "assign_points");
+    assert.equal(r2.reason, "not_enough_points");
+    c.send({ t: "move_to", pos: { x: 0.5, y: 0.5 } });
+    const r3 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "move_to");
+    assert.equal(r3.reason, "unreachable");
+    c.send({ t: "focus", target: "m999" });
+    const r4 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "focus");
+    assert.equal(r4.reason, "invalid_target");
+  });
+
+  it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {
+    const first = await join("Ivy");
+    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30 } });
+    first.c.send({ t: "auto_toggle", enabled: true });
+    const self = await first.c.waitFor((m): m is Self => m.t === "self" && m.self.autoCombat.enabled);
+    assert.deepEqual(self.self.autoCombat.config, { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30 });
+    first.c.close();
+    await first.c.waitClose();
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await join("Ivy", first.welcome.token);
+    assert.equal(second.welcome.self.autoCombat.enabled, true);
+    assert.deepEqual(second.welcome.self.autoCombat.config.targets, ["rime_boar"]);
   });
 
   it("reconnexion avec le jeton : même personnage, position conservée", async () => {
     const first = await join("Eve");
     const id = first.welcome.you;
-    const token = first.welcome.token;
-    first.c.send({ t: "move", seq: 1, dir: { x: 1, y: 0 } });
-    await first.c.waitFor(
-      (m): m is Extract<typeof m, { t: "snapshot" }> =>
-        m.t === "snapshot" && (m.entities.find((e) => e.id === id)?.pos.x ?? 0) > 4.5,
-    );
-    first.c.send({ t: "move", seq: 2, dir: { x: 0, y: 0 } });
-    await first.c.waitFor((m): m is Extract<typeof m, { t: "snapshot" }> => m.t === "snapshot" && m.ackSeq === 2);
+    for (let s = 1; s <= 10; s++) first.c.send({ t: "move", seq: s, dir: { x: 1, y: 0 } });
+    first.c.send({ t: "move", seq: 11, dir: { x: 0, y: 0 } });
+    const acked = await first.c.waitFor((m): m is Snapshot => m.t === "snapshot" && m.ackSeq === 11);
+    const x = acked.entities.find((e) => e.id === id)!.pos.x;
     first.c.close();
     await first.c.waitClose();
-    // Laisser la sauvegarde asynchrone se faire.
     await new Promise((r) => setTimeout(r, 50));
 
-    const second = await join("NomIgnoré", token);
+    const second = await join("NomIgnoré", first.welcome.token);
     assert.equal(second.welcome.you, id);
-    const snap = await second.c.waitFor(
-      (m): m is Extract<typeof m, { t: "snapshot" }> => m.t === "snapshot" && m.entities.some((e) => e.id === id),
-    );
+    const snap = await second.c.waitFor((m): m is Snapshot => m.t === "snapshot" && m.entities.some((e) => e.id === id));
     const me = snap.entities.find((e) => e.id === id)!;
     assert.equal(me.name, "Eve", "le nom enregistré est conservé");
-    assert.ok(me.pos.x > 4.5, `position restaurée, x = ${me.pos.x}`);
+    assert.ok(Math.abs(me.pos.x - x) < 1e-3, `position restaurée, x = ${me.pos.x}`);
   });
 
-  it("une seconde connexion avec le même jeton éjecte la première", async () => {
+  it("une seconde connexion avec le même jeton éjecte la première (4003)", async () => {
     const first = await join("Fay");
     const second = await join("Fay", first.welcome.token);
     assert.equal(second.welcome.you, first.welcome.you);
-    assert.equal(await first.c.waitClose(), CloseCode.replaced);
+    assert.equal(await first.c.waitClose(), CLOSE_CODES.connectedElsewhere);
   });
 
   it("jeton inconnu : nouveau personnage avec un nouveau jeton", async () => {
@@ -141,10 +169,73 @@ describe("passerelle WebSocket", () => {
     assert.notEqual(welcome.token, "jeton-inexistant");
   });
 
-  it("limitation de débit : rate_limited au-delà de la rafale", async () => {
+  it("limitation de débit : rate_limited avec retryAfterMs", async () => {
     const { c } = await join("Spam");
-    for (let i = 0; i < config.rateLimit.burst + 10; i++) c.send({ t: "ping", clientTime: i });
+    for (let i = 0; i < LIMITS.messagesBurst + 10; i++) c.send({ t: "ping", clientTime: i });
     const err = await c.waitFor(is("error"));
     assert.equal(err.code, "rate_limited");
+    assert.ok(err.retryAfterMs !== undefined && err.retryAfterMs > 0 && err.retryAfterMs <= 1000);
+  });
+
+  it("chat trop rapide : rate_limited avec retryAfterMs", async () => {
+    const { c } = await join("Bavard");
+    for (let i = 0; i < LIMITS.chatBurst + 1; i++) c.send({ t: "chat", channel: "zone", text: `m${i}` });
+    const err = await c.waitFor(is("error"));
+    assert.equal(err.code, "rate_limited");
+    assert.ok(err.retryAfterMs! > 0);
+  });
+});
+
+describe("boucle de ticks", () => {
+  it("rattrape le temps réel : environ 20 ticks par seconde", async () => {
+    const server = new GameServer({ port: 0, store: new MemoryCharacterStore(), logger: silentLogger, spawnMonsters: false });
+    await server.start();
+    const t0 = performance.now();
+    const tick0 = server.world.tick;
+    await new Promise((r) => setTimeout(r, 1000));
+    const elapsed = (performance.now() - t0) / 1000;
+    const ticks = server.world.tick - tick0;
+    await server.stop();
+    const expected = elapsed * 20;
+    assert.ok(Math.abs(ticks - expected) <= 2, `${ticks} ticks en ${elapsed.toFixed(3)} s (attendu ${expected.toFixed(1)})`);
+  });
+});
+
+describe("intégration : auto-combat", () => {
+  it("un joueur active l'auto et gagne XP et butin sans rien envoyer d'autre", async () => {
+    // Petite zone : un vættelin à quelques tuiles du point d'apparition.
+    const zone = zoneFromMap("arena", "Arène", ["##########", "#P.....w.#", "#........#", "##########"], { w: "moss_wight" });
+    const store = new MemoryCharacterStore();
+    // Aléa bas : le monstre ne bouge pas et lâche son butin.
+    const server = new GameServer({ port: 0, store, logger: silentLogger, zone, rng: () => 0.01, manualTicks: true });
+    const p = await server.start();
+    const c = await TestClient.connect(p);
+    try {
+      c.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Idle" });
+      const welcome = await c.waitFor(is("welcome"));
+      c.send({ t: "auto_toggle", enabled: true });
+      // Laisser le serveur traiter le message, puis faire tourner 30 s de jeu.
+      await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 20 * 30; i++) server.runTick();
+
+      const self = await c.waitFor((m): m is Self => m.t === "self" && m.self.xp > 0);
+      assert.ok(self.self.xp > 0);
+      const loot = await c.waitFor(is("loot"));
+      assert.ok(loot.items.length > 0);
+      const inv = await c.waitFor(is("inventory"));
+      assert.ok(inv.items.length > 0);
+      const kinds = c.received.filter((m): m is Extract<ServerMessage, { t: "event" }> => m.t === "event").map((e) => e.kind);
+      assert.ok(kinds.includes("skill") && kinds.includes("damage") && kinds.includes("death"));
+      // La progression est sauvegardée à la déconnexion.
+      c.close();
+      await c.waitClose();
+      await new Promise((r) => setTimeout(r, 50));
+      const saved = store.byId(Number(welcome.you.slice(1)))!;
+      assert.ok(saved.data.xp > 0);
+      assert.ok(saved.data.inventory.length > 0);
+    } finally {
+      c.close();
+      await server.stop();
+    }
   });
 });

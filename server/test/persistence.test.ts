@@ -1,27 +1,76 @@
 /**
- * Test du stockage PostgreSQL. Exige une base : il est sauté si TEST_DATABASE_URL n'est pas défini.
- * Exemple : TEST_DATABASE_URL=postgres://mmo:mmo@localhost:5432/mmo npm test
+ * Persistance. La conversion objets <-> lignes est testée sans base ; le test PostgreSQL
+ * exige une base et est sauté si TEST_DATABASE_URL n'est pas défini.
+ * Exemple : $env:TEST_DATABASE_URL = "postgres://mmo:mmo@localhost:5432/mmo"; npm test
  */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PgCharacterStore } from "../src/persistence.ts";
+import { addItems, addXp, assignPoints, createItem, equip, newCharacterData } from "../src/character.ts";
+import { MIGRATIONS } from "../src/migrations.ts";
+import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
+
+function richCharacter() {
+  const c = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian");
+  addXp(c, 500);
+  assignPoints(c, "defense", 2);
+  const blade = createItem("ash_blade", { rarity: "uncommon", rng: () => 0.5 });
+  addItems(c, [createItem("glowmoss_tuft", { quantity: 4 }), blade, createItem("moss_hood"), createItem("soul_moss_wight")]);
+  equip(c, blade.uid);
+  c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25 } };
+  return c;
+}
+
+describe("persistance : conversion des objets", () => {
+  it("inventaire et équipement font l'aller-retour", () => {
+    const c = richCharacter();
+    const rows = itemsToRows(c);
+    assert.equal(rows.length, 4);
+    assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 1);
+    const back = rowsToItems(JSON.parse(JSON.stringify(rows)));
+    assert.deepEqual(back.inventory, c.inventory);
+    assert.deepEqual(back.equipment, c.equipment);
+  });
+
+  it("un objet dont la définition a disparu est ignoré", () => {
+    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0 }]);
+    assert.deepEqual(back, { inventory: [], equipment: {} });
+  });
+
+  it("migrations numérotées sans trou ni doublon", () => {
+    MIGRATIONS.forEach((m, i) => assert.equal(m.version, i + 1));
+  });
+});
 
 const url = process.env.TEST_DATABASE_URL;
 
 describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non défini" }, () => {
-  it("crée, retrouve par jeton et sauvegarde un personnage", async () => {
+  it("crée, retrouve par jeton et sauvegarde un personnage complet", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {
-      const { record, token } = await store.create("Testeur", { zone: "test", pos: { x: 3.5, y: 2.5 }, hp: 100 });
+      const initial = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "striker");
+      const { record, token } = await store.create("Testeur", initial);
+      assert.deepEqual(await store.findByToken(token), record);
+
+      const c = richCharacter();
+      await store.save(record.id, c);
       const found = await store.findByToken(token);
-      assert.deepEqual(found, record);
-      await store.save(record.id, { zone: "test", pos: { x: 7.25, y: 4.5 }, hp: 42 });
-      const updated = await store.findByToken(token);
-      assert.deepEqual(updated, { ...record, pos: { x: 7.25, y: 4.5 }, hp: 42 });
+      assert.deepEqual(found, { id: record.id, name: "Testeur", data: c });
+
+      // Seconde sauvegarde : objets remplacés, pas dupliqués.
+      c.inventory.pop();
+      await store.save(record.id, c);
+      assert.deepEqual((await store.findByToken(token))!.data.inventory, c.inventory);
       assert.equal(await store.findByToken("jeton-inconnu"), null);
     } finally {
       await store.close();
     }
+  });
+
+  it("les migrations sont idempotentes (seconde connexion)", async () => {
+    const a = await PgCharacterStore.connect(url!);
+    await a.close();
+    const b = await PgCharacterStore.connect(url!);
+    await b.close();
   });
 });

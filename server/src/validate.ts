@@ -3,27 +3,52 @@
  *
  * Tout message qui ne correspond pas exactement à une variante de `ClientMessage`
  * (type inconnu, champ manquant, champ en trop, mauvais type, valeur hors bornes)
- * est rejeté. Le serveur répond alors `error` / `bad_message`.
+ * est rejeté. Le serveur répond alors `error` / `bad_message`, sans fermer la connexion.
+ *
+ * Ce module ne vérifie que la forme. Le sens (compétence débloquée, cible à portée,
+ * objet possédé...) est vérifié par la simulation, qui répond `rejected`.
  */
 
-import type { ClientMessage } from "../../shared/protocol.ts";
-import { config } from "./config.ts";
+import { LIMITS, type AutoCombatConfig, type ClientMessage, type EquipSlot, type StatName, type Vec2 } from "../../shared/protocol.ts";
+import { EQUIP_SLOTS } from "./character.ts";
+import { STAT_NAMES } from "./content/progression.ts";
 
 export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; reason: string };
+
+type Fail = { ok: false; reason: string };
 
 /** Champs autorisés pour chaque type de message (obligatoires puis optionnels). */
 const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[] }> = {
   hello: { required: ["t", "protocol", "name"], optional: ["token"] },
   move: { required: ["t", "seq", "dir"], optional: [] },
-  attack: { required: ["t", "target"], optional: [] },
-  chat: { required: ["t", "text"], optional: [] },
+  move_to: { required: ["t", "pos"], optional: [] },
+  use_skill: { required: ["t", "skill", "target"], optional: [] },
+  focus: { required: ["t", "target"], optional: [] },
+  auto_toggle: { required: ["t", "enabled"], optional: [] },
+  auto_config: { required: ["t", "config"], optional: [] },
+  equip: { required: ["t", "item"], optional: [] },
+  unequip: { required: ["t", "slot"], optional: [] },
+  assign_points: { required: ["t", "stat", "points"], optional: [] },
+  chat: { required: ["t", "channel", "text"], optional: [] },
   ping: { required: ["t", "clientTime"], optional: [] },
 };
 
+/** Longueur maximale d'un identifiant (entité, compétence, objet, type de monstre). */
 const MAX_ID_LENGTH = 64;
 const MAX_TOKEN_LENGTH = 128;
-/** Tolérance sur la norme de `move.dir` (le client envoie un vecteur normalisé ou nul). */
+/** Tolérance sur la norme de `move.dir` (le contrat refuse au-delà de 1,001). */
 const DIR_NORM_TOLERANCE = 1e-3;
+/** Bornes des listes de la configuration d'auto-combat. */
+const MAX_SKILL_ORDER = 16;
+const MAX_TARGET_TYPES = 32;
+const MAX_POINTS = 1000;
+
+/** Caractères de contrôle (C0, DEL, C1) : refusés dans les noms et le chat. */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+function fail(reason: string): Fail {
+  return { ok: false, reason };
+}
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -33,27 +58,69 @@ function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
-/** Caractères de contrôle (C0, DEL, C1) : refusés dans les noms et le chat. */
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+function isId(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
+}
 
-function checkKeys(obj: Record<string, unknown>, t: ClientMessage["t"]): string | null {
-  const shape = SHAPES[t];
-  for (const key of shape.required) {
+function checkKeys(obj: Record<string, unknown>, required: string[], optional: string[] = []): string | null {
+  for (const key of required) {
     if (!(key in obj)) return `champ manquant : ${key}`;
   }
   for (const key of Object.keys(obj)) {
-    if (!shape.required.includes(key) && !shape.optional.includes(key)) return `champ inconnu : ${key}`;
+    if (!required.includes(key) && !optional.includes(key)) return `champ inconnu : ${key}`;
   }
   return null;
 }
 
+function parseVec2(v: unknown, field: string): Vec2 | Fail {
+  if (!isPlainObject(v)) return fail(`${field} doit être un objet {x, y}`);
+  const keyError = checkKeys(v, ["x", "y"]);
+  if (keyError) return fail(`${field} : ${keyError}`);
+  if (!isFiniteNumber(v.x) || !isFiniteNumber(v.y)) return fail(`${field}.x et ${field}.y doivent être des nombres finis`);
+  return { x: v.x, y: v.y };
+}
+
+/** Normalise un texte libre (nom, chat), ou renvoie null s'il est invalide. */
+function normalizeText(raw: string, min: number, max: number): string | null {
+  const text = raw.trim().normalize("NFC");
+  const length = [...text].length;
+  if (length < min || length > max) return null;
+  if (CONTROL_CHARS.test(text)) return null;
+  return text;
+}
+
 /** Normalise un nom de personnage, ou renvoie null s'il est invalide. */
 export function normalizeName(raw: string): string | null {
-  const name = raw.trim().normalize("NFC");
-  const length = [...name].length;
-  if (length < config.name.minLength || length > config.name.maxLength) return null;
-  if (CONTROL_CHARS.test(name)) return null;
-  return name;
+  return normalizeText(raw, LIMITS.nameMin, LIMITS.nameMax);
+}
+
+function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
+  if (!isPlainObject(v)) return fail("config doit être un objet");
+  const keyError = checkKeys(v, ["skillOrder", "targets", "potionBelowPct"]);
+  if (keyError) return fail(`config : ${keyError}`);
+
+  const order = v.skillOrder;
+  if (!Array.isArray(order) || order.length > MAX_SKILL_ORDER || !order.every(isId)) {
+    return fail(`config.skillOrder : liste d'au plus ${MAX_SKILL_ORDER} identifiants`);
+  }
+  if (new Set(order).size !== order.length) return fail("config.skillOrder : doublon");
+
+  const targets = v.targets;
+  if (targets !== "all") {
+    if (!Array.isArray(targets) || targets.length > MAX_TARGET_TYPES || !targets.every(isId)) {
+      return fail(`config.targets : "all" ou liste d'au plus ${MAX_TARGET_TYPES} types de monstres`);
+    }
+  }
+
+  const pct = v.potionBelowPct;
+  if (pct !== null && (!Number.isInteger(pct) || (pct as number) < 1 || (pct as number) > 99)) {
+    return fail("config.potionBelowPct : entier de 1 à 99, ou null");
+  }
+  return {
+    skillOrder: [...(order as string[])],
+    targets: targets === "all" ? "all" : [...(targets as string[])],
+    potionBelowPct: pct as number | null,
+  };
 }
 
 /** Analyse une trame texte reçue du client. */
@@ -62,28 +129,28 @@ export function parseClientMessage(raw: string): ParseResult {
   try {
     data = JSON.parse(raw);
   } catch {
-    return { ok: false, reason: "JSON invalide" };
+    return fail("JSON invalide");
   }
-  if (!isPlainObject(data)) return { ok: false, reason: "un objet JSON est attendu" };
+  if (!isPlainObject(data)) return fail("un objet JSON est attendu");
 
   const t = data.t;
-  if (typeof t !== "string" || !Object.hasOwn(SHAPES, t)) return { ok: false, reason: "type de message inconnu" };
+  if (typeof t !== "string" || !Object.hasOwn(SHAPES, t)) return fail("type de message inconnu");
   const type = t as ClientMessage["t"];
 
-  const keyError = checkKeys(data, type);
-  if (keyError) return { ok: false, reason: keyError };
+  const keyError = checkKeys(data, SHAPES[type].required, SHAPES[type].optional);
+  if (keyError) return fail(keyError);
 
   switch (type) {
     case "hello": {
-      if (!Number.isInteger(data.protocol)) return { ok: false, reason: "protocol doit être un entier" };
-      if (typeof data.name !== "string") return { ok: false, reason: "name doit être une chaîne" };
+      if (!Number.isInteger(data.protocol)) return fail("protocol doit être un entier");
+      if (typeof data.name !== "string") return fail("name doit être une chaîne");
       const name = normalizeName(data.name);
       if (name === null) {
-        return { ok: false, reason: `name : ${config.name.minLength} à ${config.name.maxLength} caractères, sans caractère de contrôle` };
+        return fail(`name : ${LIMITS.nameMin} à ${LIMITS.nameMax} caractères, sans caractère de contrôle`);
       }
       if ("token" in data) {
         if (typeof data.token !== "string" || data.token.length === 0 || data.token.length > MAX_TOKEN_LENGTH) {
-          return { ok: false, reason: "token invalide" };
+          return fail("token invalide");
         }
         return { ok: true, msg: { t: "hello", protocol: data.protocol as number, name, token: data.token } };
       }
@@ -91,38 +158,73 @@ export function parseClientMessage(raw: string): ParseResult {
     }
 
     case "move": {
-      if (!Number.isSafeInteger(data.seq) || (data.seq as number) < 0) {
-        return { ok: false, reason: "seq doit être un entier positif" };
-      }
-      const dir = data.dir;
-      if (!isPlainObject(dir)) return { ok: false, reason: "dir doit être un objet {x, y}" };
-      const dirKeys = Object.keys(dir);
-      if (dirKeys.length !== 2 || !("x" in dir) || !("y" in dir)) return { ok: false, reason: "dir doit contenir exactement x et y" };
-      if (!isFiniteNumber(dir.x) || !isFiniteNumber(dir.y)) return { ok: false, reason: "dir.x et dir.y doivent être des nombres finis" };
-      const norm = Math.hypot(dir.x, dir.y);
-      if (norm > 1 + DIR_NORM_TOLERANCE) return { ok: false, reason: "dir doit être normalisé ou nul" };
-      return { ok: true, msg: { t: "move", seq: data.seq as number, dir: { x: dir.x, y: dir.y } } };
+      if (!Number.isSafeInteger(data.seq) || (data.seq as number) < 0) return fail("seq doit être un entier positif");
+      const dir = parseVec2(data.dir, "dir");
+      if ("ok" in dir) return dir;
+      if (Math.hypot(dir.x, dir.y) > 1 + DIR_NORM_TOLERANCE) return fail("dir doit être normalisé ou nul");
+      return { ok: true, msg: { t: "move", seq: data.seq as number, dir } };
     }
 
-    case "attack": {
-      if (typeof data.target !== "string" || data.target.length === 0 || data.target.length > MAX_ID_LENGTH) {
-        return { ok: false, reason: "target invalide" };
+    case "move_to": {
+      const pos = parseVec2(data.pos, "pos");
+      if ("ok" in pos) return pos;
+      return { ok: true, msg: { t: "move_to", pos } };
+    }
+
+    case "use_skill": {
+      if (!isId(data.skill)) return fail("skill invalide");
+      if (data.target !== null && !isId(data.target)) return fail("target : identifiant ou null");
+      return { ok: true, msg: { t: "use_skill", skill: data.skill, target: data.target as string | null } };
+    }
+
+    case "focus": {
+      if (data.target !== null && !isId(data.target)) return fail("target : identifiant ou null");
+      return { ok: true, msg: { t: "focus", target: data.target as string | null } };
+    }
+
+    case "auto_toggle": {
+      if (typeof data.enabled !== "boolean") return fail("enabled doit être un booléen");
+      return { ok: true, msg: { t: "auto_toggle", enabled: data.enabled } };
+    }
+
+    case "auto_config": {
+      const cfg = parseAutoConfig(data.config);
+      if ("ok" in cfg) return cfg;
+      return { ok: true, msg: { t: "auto_config", config: cfg } };
+    }
+
+    case "equip": {
+      if (!isId(data.item)) return fail("item invalide");
+      return { ok: true, msg: { t: "equip", item: data.item } };
+    }
+
+    case "unequip": {
+      if (typeof data.slot !== "string" || !EQUIP_SLOTS.includes(data.slot as EquipSlot)) {
+        return fail(`slot : ${EQUIP_SLOTS.join(", ")}`);
       }
-      return { ok: true, msg: { t: "attack", target: data.target } };
+      return { ok: true, msg: { t: "unequip", slot: data.slot as EquipSlot } };
+    }
+
+    case "assign_points": {
+      if (typeof data.stat !== "string" || !STAT_NAMES.includes(data.stat as StatName)) {
+        return fail(`stat : ${STAT_NAMES.join(", ")}`);
+      }
+      if (!Number.isInteger(data.points) || (data.points as number) < 1 || (data.points as number) > MAX_POINTS) {
+        return fail(`points : entier de 1 à ${MAX_POINTS}`);
+      }
+      return { ok: true, msg: { t: "assign_points", stat: data.stat as StatName, points: data.points as number } };
     }
 
     case "chat": {
-      if (typeof data.text !== "string") return { ok: false, reason: "text doit être une chaîne" };
-      const text = data.text.trim();
-      if (text.length === 0 || [...text].length > config.chat.maxLength) {
-        return { ok: false, reason: `text : 1 à ${config.chat.maxLength} caractères` };
-      }
-      if (CONTROL_CHARS.test(text)) return { ok: false, reason: "text contient des caractères de contrôle" };
-      return { ok: true, msg: { t: "chat", text } };
+      if (data.channel !== "zone" && data.channel !== "global") return fail('channel : "zone" ou "global"');
+      if (typeof data.text !== "string") return fail("text doit être une chaîne");
+      const text = normalizeText(data.text, 1, LIMITS.chatMax);
+      if (text === null) return fail(`text : 1 à ${LIMITS.chatMax} caractères, sans caractère de contrôle`);
+      return { ok: true, msg: { t: "chat", channel: data.channel, text } };
     }
 
     case "ping": {
-      if (!isFiniteNumber(data.clientTime)) return { ok: false, reason: "clientTime doit être un nombre fini" };
+      if (!isFiniteNumber(data.clientTime)) return fail("clientTime doit être un nombre fini");
       return { ok: true, msg: { t: "ping", clientTime: data.clientTime } };
     }
   }

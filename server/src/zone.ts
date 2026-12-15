@@ -1,63 +1,55 @@
 /**
- * Zone de test et collisions contre les tuiles.
+ * Zone d'exécution, construite à partir d'un plan textuel (`content/zones.ts`).
  *
  * Convention du contrat : 1 tuile = 1 unité, origine en haut à gauche,
  * `tiles[y][x]`, 0 = sol, 1 = obstacle. Le centre de la tuile (x, y) est (x + 0.5, y + 0.5).
+ * Les collisions et le déplacement viennent de `shared/simulation.ts`.
  */
 
-import type { Vec2, ZoneInfo } from "../../shared/protocol.ts";
+import type { MonsterTypeId, Vec2, ZoneInfo } from "../../shared/protocol.ts";
+import { MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
+import { DEFAULT_ZONE_ID, ZONES, type ZoneDef } from "./content/zones.ts";
+
+export interface MonsterSpawn {
+  type: MonsterTypeId;
+  pos: Vec2;
+}
 
 export interface Zone {
   info: ZoneInfo;
   /** Point d'apparition des joueurs (centre d'une tuile de sol). */
   playerSpawn: Vec2;
-  /** Points d'apparition des monstres. */
-  monsterSpawns: Vec2[];
+  monsterSpawns: MonsterSpawn[];
 }
 
-/**
- * Plan de la zone de test, lisible à l'œil :
- * `#` obstacle, `.` sol, `P` apparition joueur, `M` apparition monstre.
- */
-const TEST_ZONE_MAP = [
-  "##############################",
-  "#............................#",
-  "#..P.........................#",
-  "#..........#####.............#",
-  "#..........#...........M.....#",
-  "#..........#.................#",
-  "#....M.....#......###........#",
-  "#.................###........#",
-  "#............................#",
-  "#######.......M..........#####",
-  "#............................#",
-  "#..........M.......#.........#",
-  "#..................#.....M...#",
-  "#....####..........#.........#",
-  "#....#.............#.........#",
-  "#....#.......M...............#",
-  "#............................#",
-  "#........#########...........#",
-  "#...............M............#",
-  "##############################",
-];
+/** Caractères de plan considérés comme obstacles. */
+const OBSTACLES = new Set(["#", "T", "~"]);
 
 /** Construit une zone à partir d'un plan textuel (utilisé aussi par les tests). */
-export function zoneFromMap(id: string, name: string, map: string[]): Zone {
+export function zoneFromMap(
+  id: string,
+  name: string,
+  map: string[],
+  spawns: Record<string, MonsterTypeId> = {},
+): Zone {
   const height = map.length;
   const width = map[0]?.length ?? 0;
   const tiles: number[][] = [];
   let playerSpawn: Vec2 | null = null;
-  const monsterSpawns: Vec2[] = [];
+  const monsterSpawns: MonsterSpawn[] = [];
   for (let y = 0; y < height; y++) {
     const row = map[y]!;
     if (row.length !== width) throw new Error(`zone ${id} : ligne ${y} de longueur ${row.length}, ${width} attendu`);
     const tileRow: number[] = [];
     for (let x = 0; x < width; x++) {
-      const c = row[x];
-      tileRow.push(c === "#" ? 1 : 0);
+      const c = row[x]!;
+      tileRow.push(OBSTACLES.has(c) ? 1 : 0);
       if (c === "P") playerSpawn = { x: x + 0.5, y: y + 0.5 };
-      if (c === "M") monsterSpawns.push({ x: x + 0.5, y: y + 0.5 });
+      const type = spawns[c];
+      if (type) {
+        if (!MONSTER_TYPES_BY_ID.has(type)) throw new Error(`zone ${id} : type de monstre inconnu ${type}`);
+        monsterSpawns.push({ type, pos: { x: x + 0.5, y: y + 0.5 } });
+      }
     }
     tiles.push(tileRow);
   }
@@ -65,65 +57,13 @@ export function zoneFromMap(id: string, name: string, map: string[]): Zone {
   return { info: { id, name, width, height, tiles }, playerSpawn, monsterSpawns };
 }
 
-export function createTestZone(): Zone {
-  return zoneFromMap("test", "Zone d'essai", TEST_ZONE_MAP);
+export function zoneFromDef(def: ZoneDef): Zone {
+  return zoneFromMap(def.id, def.name, def.map, def.spawns);
 }
 
-/** Une tuile est bloquante si c'est un obstacle ou si elle est hors de la grille. */
-export function isBlockedTile(zone: ZoneInfo, tx: number, ty: number): boolean {
-  if (tx < 0 || ty < 0 || tx >= zone.width || ty >= zone.height) return true;
-  return zone.tiles[ty]![tx] !== 0;
-}
-
-/** Vrai si la boîte carrée de demi-largeur `r` centrée en `pos` touche une tuile bloquante. */
-export function boxCollides(zone: ZoneInfo, pos: Vec2, r: number): boolean {
-  // Petite marge pour qu'une boîte collée à un mur ne soit pas considérée « dedans ».
-  const eps = 1e-6;
-  const x0 = Math.floor(pos.x - r + eps);
-  const x1 = Math.floor(pos.x + r - eps);
-  const y0 = Math.floor(pos.y - r + eps);
-  const y1 = Math.floor(pos.y + r - eps);
-  for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) {
-      if (isBlockedTile(zone, tx, ty)) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Déplace une boîte de `delta`, axe par axe, en s'arrêtant contre les tuiles bloquantes.
- * Le glissement le long d'un mur est donc naturel (un axe bloqué n'empêche pas l'autre).
- * Suppose |delta| < 1 tuile par appel (garanti par vitesse × pas de simulation).
- */
-export function moveWithCollisions(zone: ZoneInfo, pos: Vec2, delta: Vec2, r: number): Vec2 {
-  let x = pos.x;
-  let y = pos.y;
-
-  if (delta.x !== 0) {
-    const nx = x + delta.x;
-    if (!boxCollides(zone, { x: nx, y }, r)) {
-      x = nx;
-    } else if (delta.x > 0) {
-      // Se coller au bord gauche de la tuile bloquante.
-      x = Math.max(x, Math.floor(nx + r) - r);
-    } else {
-      x = Math.min(x, Math.floor(nx - r) + 1 + r);
-    }
-  }
-
-  if (delta.y !== 0) {
-    const ny = y + delta.y;
-    if (!boxCollides(zone, { x, y: ny }, r)) {
-      y = ny;
-    } else if (delta.y > 0) {
-      y = Math.max(y, Math.floor(ny + r) - r);
-    } else {
-      y = Math.min(y, Math.floor(ny - r) + 1 + r);
-    }
-  }
-
-  return { x, y };
+/** Zone de départ du jeu. */
+export function createDefaultZone(): Zone {
+  return zoneFromDef(ZONES.find((z) => z.id === DEFAULT_ZONE_ID)!);
 }
 
 export function distance(a: Vec2, b: Vec2): number {

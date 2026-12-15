@@ -4,39 +4,36 @@
 
 import { WebSocket } from "ws";
 import type { ClientMessage, ServerMessage } from "../../shared/protocol.ts";
-import {
-  generateToken,
-  hashToken,
-  type CharacterRecord,
-  type CharacterState,
-  type CharacterStore,
-} from "../src/persistence.ts";
+import type { CharacterData } from "../src/character.ts";
+import { generateToken, hashToken, type CharacterRecord, type CharacterStore } from "../src/persistence.ts";
 
 /** Stockage en mémoire, réservé aux tests (le serveur réel exige PostgreSQL). */
 export class MemoryCharacterStore implements CharacterStore {
   private nextId = 1;
   readonly rows = new Map<string, CharacterRecord>();
+  saves = 0;
 
   async findByToken(token: string): Promise<CharacterRecord | null> {
     const r = this.rows.get(hashToken(token));
     return r ? structuredClone(r) : null;
   }
 
-  async create(name: string, state: CharacterState): Promise<{ record: CharacterRecord; token: string }> {
+  async create(name: string, data: CharacterData): Promise<{ record: CharacterRecord; token: string }> {
     const token = generateToken();
-    const record: CharacterRecord = { id: this.nextId++, name, zone: state.zone, pos: { ...state.pos }, hp: state.hp };
+    const record: CharacterRecord = { id: this.nextId++, name, data: structuredClone(data) };
     this.rows.set(hashToken(token), record);
     return { record: structuredClone(record), token };
   }
 
-  async save(id: number, state: CharacterState): Promise<void> {
+  async save(id: number, data: CharacterData): Promise<void> {
+    this.saves++;
     for (const r of this.rows.values()) {
-      if (r.id === id) {
-        r.zone = state.zone;
-        r.pos = { ...state.pos };
-        r.hp = state.hp;
-      }
+      if (r.id === id) r.data = structuredClone(data);
     }
+  }
+
+  byId(id: number): CharacterRecord | undefined {
+    return [...this.rows.values()].find((r) => r.id === id);
   }
 
   async close(): Promise<void> {}

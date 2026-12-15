@@ -1,65 +1,138 @@
 /**
  * Simulation qui fait autorité pour une zone.
  *
- * Indépendante du réseau : la passerelle lui transmet les intentions des joueurs
- * (`setMove`, `attack`), appelle `step(dt)` à chaque tick, puis lit `snapshot()`
- * et vide la file d'événements (`drainEvents`). Cela la rend testable sans WebSocket.
+ * Indépendante du réseau : la passerelle lui transmet les intentions des joueurs, appelle
+ * `step()` à chaque tick, puis lit `snapshot()`, vide les événements de zone
+ * (`drainEvents`) et les messages privés (`drainOutbox`), et envoie `self` / `inventory`
+ * aux joueurs marqués comme modifiés. Cela la rend testable sans WebSocket.
+ *
+ * Ordre d'un tick, pour chaque joueur vivant :
+ * 1. consommer UN `move` de sa file (acquitté même mort ou nul) ;
+ * 2. si aucun `move` non nul ne vient d'être appliqué : suivre le chemin de `move_to`,
+ *    sinon jouer l'auto-combat s'il est actif et que le joueur n'est pas en déplacement
+ *    manuel (un `move` nul le relance aussitôt, une file vide après `autoResumeTicks`).
+ * Puis les monstres agissent.
  */
 
-import type { EntityId, EntityKind, EntityState, ServerMessage, Vec2 } from "../../shared/protocol.ts";
+import {
+  LIMITS,
+  type AutoCombatConfig,
+  type EntityId,
+  type EntityState,
+  type EquipSlot,
+  type ItemInstance,
+  type MonsterTypeId,
+  type RejectReason,
+  type SelfState,
+  type ServerMessage,
+  type SkillId,
+  type StatName,
+  type Vec2,
+} from "../../shared/protocol.ts";
+import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
+import {
+  addItems,
+  addXp,
+  assignPoints,
+  computeStats,
+  createItem,
+  equip,
+  unequip,
+  type CharacterData,
+} from "./character.ts";
 import { config } from "./config.ts";
-import { boxCollides, distance, moveWithCollisions, type Zone } from "./zone.ts";
+import { LOOT_TABLES } from "./content/loot.ts";
+import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
+import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
+import { defaultSkillOrder, SKILLS_BY_ID, type SkillDef } from "./content/skills.ts";
+import { findPath } from "./pathfinding.ts";
+import { distance, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
+export type PrivateMessage = Extract<ServerMessage, { t: "loot" }>;
 
-interface Combatant {
+interface Buff {
+  skill: SkillId;
+  stat: StatName;
+  amount: number;
+  until: number;
+}
+
+export interface Player {
   id: EntityId;
-  kind: EntityKind;
+  kind: "player";
+  characterId: number;
   name: string;
+  /** Données persistantes (niveau, XP, inventaire...). `pos` et `hp` y sont recopiés à la sauvegarde. */
+  data: CharacterData;
+  pos: Vec2;
+  facing: number;
+  /** PV, éventuellement fractionnaires (régénération) ; arrondis à l'envoi. */
+  hp: number;
+  /** Statistiques dérivées hors renforts temporaires. */
+  stats: Record<StatName, number>;
+  buffs: Buff[];
+  respawnAt: number | null;
+  lastDamagedAt: number;
+
+  /** File des `move` en attente (au plus `LIMITS.moveQueueMax`). */
+  moveQueue: Array<{ seq: number; dir: Vec2 }>;
+  /** Dernier `seq` reçu (les `seq` inférieurs ou égaux sont ignorés). */
+  receivedSeq: number;
+  /** `seq` du dernier `move` appliqué par un tick (renvoyé dans `snapshot.ackSeq`). */
+  ackSeq: number;
+  /** L'auto-combat est suspendu jusqu'à ce tick (déplacement manuel). */
+  manualUntilTick: number;
+  /** Chemin de `move_to` en cours, ou null. */
+  moveToPath: Vec2[] | null;
+
+  focus: EntityId | null;
+  autoTarget: EntityId | null;
+  autoPath: Vec2[] | null;
+  nextRepathAt: number;
+  /** L'auto-combat se repose (PV bas) : pas de nouvelle cible avant `restUntil`. */
+  resting: boolean;
+  /** Monstres jugés inaccessibles, ignorés jusqu'à l'instant donné. */
+  unreachable: Map<EntityId, number>;
+
+  /** Fin de recharge par compétence (temps de simulation, s). */
+  cooldowns: Map<SkillId, number>;
+  globalCooldownUntil: number;
+
+  /** À renvoyer au joueur : `self` et `inventory`. */
+  selfDirty: boolean;
+  inventoryDirty: boolean;
+}
+
+export interface Monster {
+  id: EntityId;
+  kind: "monster";
+  type: MonsterType;
   pos: Vec2;
   facing: number;
   hp: number;
   maxHp: number;
-  radius: number;
-  speed: number;
-  attackDamage: number;
-  attackRange: number;
-  attackCooldown: number;
-  respawnDelay: number;
-  /** Instant (temps de simulation, s) à partir duquel une nouvelle attaque est permise. */
-  nextAttackAt: number;
-  /** Instant de réapparition si l'entité est morte, sinon null. */
-  respawnAt: number | null;
-}
-
-export interface Player extends Combatant {
-  kind: "player";
-  /** Identifiant du personnage en base. */
-  characterId: number;
-  /** Direction voulue, appliquée à chaque tick jusqu'au prochain `move`. */
-  moveDir: Vec2;
-  /** Dernier `move.seq` reçu. */
-  receivedSeq: number;
-  /** Dernier `move.seq` appliqué par la simulation (renvoyé dans `snapshot.ackSeq`). */
-  ackSeq: number;
-}
-
-export interface Monster extends Combatant {
-  kind: "monster";
   spawn: Vec2;
-  wanderDir: Vec2;
-  wanderUntil: number;
+  respawnAt: number | null;
+  nextAttackAt: number;
   /** Cible de riposte : le dernier joueur qui l'a frappé. */
   aggroTarget: EntityId | null;
+  /** Premier joueur qui l'a frappé : lui seul gagne XP et butin. */
+  taggedBy: EntityId | null;
+  /** Le monstre rentre à son point d'apparition (après avoir abandonné une poursuite). */
+  returning: boolean;
+  path: Vec2[] | null;
+  nextRepathAt: number;
+  wanderDir: Vec2;
+  wanderUntil: number;
 }
 
-export type AttackResult = "ok" | "attacker_dead" | "no_target" | "invalid_target" | "target_dead" | "out_of_range" | "cooldown";
+export type SkillResult = "ok" | RejectReason;
 
 export interface PlayerSpawnInput {
   characterId: number;
   name: string;
-  pos?: Vec2;
-  hp?: number;
+  data: CharacterData;
 }
 
 export interface WorldOptions {
@@ -67,6 +140,11 @@ export interface WorldOptions {
   rng?: () => number;
   /** Faire apparaître les monstres de la zone (désactivable dans les tests). */
   spawnMonsters?: boolean;
+}
+
+/** Réduction des dégâts par la défense : `dégâts × 50 / (50 + défense)`, au moins 1. */
+export function mitigate(raw: number, defense: number): number {
+  return Math.max(1, Math.round((raw * 50) / (50 + Math.max(0, defense))));
 }
 
 export class World {
@@ -78,6 +156,7 @@ export class World {
   private readonly players = new Map<EntityId, Player>();
   private readonly monsters = new Map<EntityId, Monster>();
   private events: GameEvent[] = [];
+  private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
   private readonly rng: () => number;
   private nextMonsterId = 1;
 
@@ -85,7 +164,7 @@ export class World {
     this.zone = zone;
     this.rng = options.rng ?? Math.random;
     if (options.spawnMonsters ?? true) {
-      for (const spawn of zone.monsterSpawns) this.addMonster(spawn);
+      for (const spawn of zone.monsterSpawns) this.addMonster(spawn.type, spawn.pos);
     }
   }
 
@@ -98,14 +177,15 @@ export class World {
   }
 
   addPlayer(input: PlayerSpawnInput): Player {
-    const c = config.player;
-    let pos = input.pos ? { ...input.pos } : { ...this.zone.playerSpawn };
+    const data = input.data;
+    const stats = computeStats(data);
+    let pos = data.zone === this.zone.info.id ? { ...data.pos } : { ...this.zone.playerSpawn };
     // Position enregistrée devenue invalide (zone modifiée depuis) : retour au point d'apparition.
-    if (!this.isValidPosition(pos, c.radius)) pos = { ...this.zone.playerSpawn };
-    let hp = input.hp ?? c.maxHp;
+    if (!this.isValidPosition(pos)) pos = { ...this.zone.playerSpawn };
+    let hp = data.hp;
     if (!(hp > 0)) {
       // Personnage sauvegardé mort : il réapparaît directement.
-      hp = c.maxHp;
+      hp = stats.maxHp;
       pos = { ...this.zone.playerSpawn };
     }
     const player: Player = {
@@ -113,55 +193,68 @@ export class World {
       kind: "player",
       characterId: input.characterId,
       name: input.name,
+      data,
       pos,
       facing: 0,
-      hp: Math.min(hp, c.maxHp),
-      maxHp: c.maxHp,
-      radius: c.radius,
-      speed: c.speed,
-      attackDamage: c.attackDamage,
-      attackRange: c.attackRange,
-      attackCooldown: c.attackCooldown,
-      respawnDelay: c.respawnDelay,
-      nextAttackAt: 0,
+      hp: Math.min(hp, stats.maxHp),
+      stats,
+      buffs: [],
       respawnAt: null,
-      moveDir: { x: 0, y: 0 },
+      lastDamagedAt: -Infinity,
+      moveQueue: [],
       receivedSeq: -1,
       ackSeq: 0,
+      manualUntilTick: 0,
+      moveToPath: null,
+      focus: null,
+      autoTarget: null,
+      autoPath: null,
+      nextRepathAt: 0,
+      resting: false,
+      unreachable: new Map(),
+      cooldowns: new Map(),
+      globalCooldownUntil: 0,
+      selfDirty: false,
+      inventoryDirty: false,
     };
     this.players.set(player.id, player);
     return player;
   }
 
-  removePlayer(id: EntityId): void {
+  /** Retire un joueur ; les monstres qu'il avait attribués ou provoqués sont libérés. */
+  removePlayer(id: EntityId): Player | undefined {
+    const p = this.players.get(id);
+    if (!p) return undefined;
+    this.syncData(p);
     this.players.delete(id);
     for (const m of this.monsters.values()) {
-      if (m.aggroTarget === id) m.aggroTarget = null;
+      if (m.taggedBy === id) m.taggedBy = null;
+      if (m.aggroTarget === id) this.resetMonster(m);
     }
+    return p;
   }
 
-  addMonster(spawn: Vec2): Monster {
-    const c = config.monster;
+  addMonster(typeId: MonsterTypeId, spawn: Vec2): Monster {
+    const type = MONSTER_TYPES_BY_ID.get(typeId);
+    if (!type) throw new Error(`type de monstre inconnu : ${typeId}`);
     const monster: Monster = {
       id: `m${this.nextMonsterId++}`,
       kind: "monster",
-      name: c.name,
+      type,
       pos: { ...spawn },
       facing: 0,
-      hp: c.maxHp,
-      maxHp: c.maxHp,
-      radius: c.radius,
-      speed: c.speed,
-      attackDamage: c.attackDamage,
-      attackRange: c.attackRange,
-      attackCooldown: c.attackCooldown,
-      respawnDelay: c.respawnDelay,
-      nextAttackAt: 0,
-      respawnAt: null,
+      hp: type.maxHp,
+      maxHp: type.maxHp,
       spawn: { ...spawn },
+      respawnAt: null,
+      nextAttackAt: 0,
+      aggroTarget: null,
+      taggedBy: null,
+      returning: false,
+      path: null,
+      nextRepathAt: 0,
       wanderDir: { x: 0, y: 0 },
       wanderUntil: 0,
-      aggroTarget: null,
     };
     this.monsters.set(monster.id, monster);
     return monster;
@@ -175,12 +268,53 @@ export class World {
     return this.monsters.get(id);
   }
 
+  allPlayers(): Player[] {
+    return [...this.players.values()];
+  }
+
   allMonsters(): Monster[] {
     return [...this.monsters.values()];
   }
 
-  isValidPosition(pos: Vec2, radius: number): boolean {
-    return Number.isFinite(pos.x) && Number.isFinite(pos.y) && !boxCollides(this.zone.info, pos, radius);
+  isValidPosition(pos: Vec2): boolean {
+    return Number.isFinite(pos.x) && Number.isFinite(pos.y) && !collides(this.zone.info, pos);
+  }
+
+  /** Recopie position et PV dans les données persistantes (avant sauvegarde). */
+  syncData(p: Player): CharacterData {
+    p.data.zone = this.zone.info.id;
+    p.data.pos = { x: p.pos.x, y: p.pos.y };
+    p.data.hp = p.respawnAt !== null ? 0 : Math.ceil(p.hp);
+    return p.data;
+  }
+
+  /** Statistiques effectives : dérivées plus renforts en cours. */
+  effectiveStats(p: Player): Record<StatName, number> {
+    const out = { ...p.stats };
+    for (const b of p.buffs) out[b.stat] += b.amount;
+    return out;
+  }
+
+  /** État propre du joueur. `nowMs` = horloge serveur (`Date.now()`) pour les fins de recharge. */
+  selfState(p: Player, nowMs: number): SelfState {
+    const d = p.data;
+    const cooldownsUntil: Record<SkillId, number> = {};
+    for (const [skill, until] of p.cooldowns) {
+      if (until > this.time) cooldownsUntil[skill] = Math.round(nowMs + (until - this.time) * 1000);
+    }
+    return {
+      level: d.level,
+      xp: d.xp,
+      xpToNext: xpToNext(d.level),
+      currency: d.currency,
+      huntCurrency: d.huntCurrency,
+      role: d.role,
+      stats: this.effectiveStats(p),
+      unspentPoints: d.unspentPoints,
+      autoCombat: structuredClone(d.autoCombat),
+      equipment: structuredClone(d.equipment),
+      cooldownsUntil,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -188,31 +322,104 @@ export class World {
   // -------------------------------------------------------------------------
 
   /**
-   * Enregistre une intention de déplacement. Les `seq` périmés (inférieurs ou égaux
-   * au dernier reçu, par ex. réordonnés) sont ignorés.
+   * Met un `move` en file. Un `seq` inférieur ou égal au dernier reçu est ignoré ;
+   * au-delà de `LIMITS.moveQueueMax` en attente, les plus anciens sont jetés.
    */
-  setMove(playerId: EntityId, seq: number, dir: Vec2): void {
+  queueMove(playerId: EntityId, seq: number, dir: Vec2): void {
     const p = this.players.get(playerId);
     if (!p || seq <= p.receivedSeq) return;
     p.receivedSeq = seq;
-    const norm = Math.hypot(dir.x, dir.y);
-    // Le contrat demande un vecteur normalisé ou nul ; on renormalise par prudence.
-    p.moveDir = norm > 1e-6 ? { x: dir.x / norm, y: dir.y / norm } : { x: 0, y: 0 };
+    p.moveQueue.push({ seq, dir: { x: dir.x, y: dir.y } });
+    while (p.moveQueue.length > LIMITS.moveQueueMax) p.moveQueue.shift();
   }
 
-  /** Attaque d'un joueur sur une cible. Le socle n'autorise que les monstres (pas de PvP). */
-  attack(attackerId: EntityId, targetId: EntityId): AttackResult {
-    const attacker = this.players.get(attackerId);
-    if (!attacker || attacker.respawnAt !== null) return "attacker_dead";
-    const target = this.monsters.get(targetId);
-    if (!target) return this.players.has(targetId) ? "invalid_target" : "no_target";
-    if (target.respawnAt !== null) return "target_dead";
-    if (distance(attacker.pos, target.pos) > attacker.attackRange) return "out_of_range";
-    if (this.time < attacker.nextAttackAt) return "cooldown";
+  /** Aller jusqu'à un point par le chemin le plus court. Annulé par un `move` non nul. */
+  moveTo(playerId: EntityId, pos: Vec2): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    if (isBlockedTile(this.zone.info, Math.floor(pos.x), Math.floor(pos.y))) return "unreachable";
+    const path = findPath(this.zone.info, p.pos, pos);
+    if (!path) return "unreachable";
+    p.moveToPath = path;
+    p.autoTarget = null;
+    p.autoPath = null;
+    return "ok";
+  }
 
-    this.strike(attacker, target);
-    // Riposte : le monstre prend pour cible le dernier joueur qui l'a frappé.
-    if (target.respawnAt === null) target.aggroTarget = attacker.id;
+  /** Cible prioritaire de l'auto-combat (`null` pour l'effacer). */
+  setFocus(playerId: EntityId, target: EntityId | null): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (target === null) {
+      p.focus = null;
+      return "ok";
+    }
+    const m = this.monsters.get(target);
+    if (!m || m.respawnAt !== null) return "invalid_target";
+    p.focus = target;
+    if (p.autoTarget !== target) {
+      p.autoTarget = null;
+      p.autoPath = null;
+    }
+    return "ok";
+  }
+
+  setAutoEnabled(playerId: EntityId, enabled: boolean): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    p.data.autoCombat.enabled = enabled;
+    if (!enabled) {
+      p.autoTarget = null;
+      p.autoPath = null;
+    }
+    p.selfDirty = true;
+  }
+
+  setAutoConfig(playerId: EntityId, cfg: AutoCombatConfig): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    p.data.autoCombat.config = structuredClone(cfg);
+    // Les cibles autorisées ont pu changer : on rechoisit.
+    p.autoTarget = null;
+    p.autoPath = null;
+    p.selfDirty = true;
+  }
+
+  /** Compétence lancée à la main : passe avant l'auto-combat pour cette action. */
+  useSkill(playerId: EntityId, skillId: SkillId, targetId: EntityId | null): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    const skill = SKILLS_BY_ID.get(skillId);
+    if (!skill) return "not_unlocked";
+    const target = targetId === null ? null : (this.monsters.get(targetId) ?? this.players.get(targetId) ?? null);
+    if (targetId !== null && !target) return "invalid_target";
+    return this.castSkill(p, skill, target);
+  }
+
+  equipItem(playerId: EntityId, uid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (equip(p.data, uid) !== "ok") return "invalid_item";
+    this.refreshStats(p);
+    p.inventoryDirty = true;
+    return "ok";
+  }
+
+  unequipItem(playerId: EntityId, slot: EquipSlot): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (unequip(p.data, slot) !== "ok") return "invalid_item";
+    this.refreshStats(p);
+    p.inventoryDirty = true;
+    return "ok";
+  }
+
+  assignPoints(playerId: EntityId, stat: StatName, points: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "not_enough_points";
+    if (assignPoints(p.data, stat, points) !== "ok") return "not_enough_points";
+    this.refreshStats(p);
     return "ok";
   }
 
@@ -220,25 +427,16 @@ export class World {
   // Simulation
   // -------------------------------------------------------------------------
 
-  step(dt: number): void {
+  /** Un tick de simulation (pas fixe de `TICK_SECONDS`). */
+  step(): void {
+    const dt = TICK_SECONDS;
     this.time += dt;
     this.tick++;
 
-    for (const p of this.players.values()) {
-      p.ackSeq = Math.max(p.ackSeq, p.receivedSeq);
-      if (p.respawnAt !== null) {
-        if (this.time >= p.respawnAt) this.respawn(p, this.zone.playerSpawn);
-        continue;
-      }
-      if (p.moveDir.x !== 0 || p.moveDir.y !== 0) {
-        p.facing = Math.atan2(p.moveDir.y, p.moveDir.x);
-        p.pos = moveWithCollisions(this.zone.info, p.pos, { x: p.moveDir.x * p.speed * dt, y: p.moveDir.y * p.speed * dt }, p.radius);
-      }
-    }
-
+    for (const p of this.players.values()) this.updatePlayer(p, dt);
     for (const m of this.monsters.values()) {
       if (m.respawnAt !== null) {
-        if (this.time >= m.respawnAt) this.respawn(m, m.spawn);
+        if (this.time >= m.respawnAt) this.respawnMonster(m);
         continue;
       }
       this.updateMonster(m, dt);
@@ -247,15 +445,31 @@ export class World {
 
   snapshot(): EntityState[] {
     const out: EntityState[] = [];
-    for (const e of [...this.players.values(), ...this.monsters.values()]) {
+    for (const p of this.players.values()) {
       out.push({
-        id: e.id,
-        kind: e.kind,
-        name: e.name,
-        pos: { x: round3(e.pos.x), y: round3(e.pos.y) },
-        facing: round3(e.facing),
-        hp: e.hp,
-        maxHp: e.maxHp,
+        id: p.id,
+        kind: "player",
+        name: p.name,
+        pos: { x: round3(p.pos.x), y: round3(p.pos.y) },
+        facing: round3(p.facing),
+        hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
+        maxHp: this.effectiveStats(p).maxHp,
+        level: p.data.level,
+        role: p.data.role,
+      });
+    }
+    for (const m of this.monsters.values()) {
+      out.push({
+        id: m.id,
+        kind: "monster",
+        name: m.type.name,
+        pos: { x: round3(m.pos.x), y: round3(m.pos.y) },
+        facing: round3(m.facing),
+        hp: m.hp,
+        maxHp: m.maxHp,
+        level: m.type.level,
+        monsterType: m.type.id,
+        taggedBy: m.taggedBy,
       });
     }
     return out;
@@ -267,82 +481,483 @@ export class World {
     return out;
   }
 
-  // -------------------------------------------------------------------------
-  // Interne
-  // -------------------------------------------------------------------------
-
-  private strike(attacker: Combatant, target: Combatant): void {
-    attacker.nextAttackAt = this.time + attacker.attackCooldown;
-    attacker.facing = Math.atan2(target.pos.y - attacker.pos.y, target.pos.x - attacker.pos.x);
-    const amount = Math.min(attacker.attackDamage, target.hp);
-    target.hp -= amount;
-    this.events.push({ t: "event", kind: "damage", target: target.id, amount, source: attacker.id });
-    if (target.hp <= 0) this.kill(target, attacker.id);
+  drainOutbox(): Array<{ to: EntityId; msg: PrivateMessage }> {
+    const out = this.outbox;
+    this.outbox = [];
+    return out;
   }
 
-  private kill(e: Combatant, source: EntityId): void {
-    e.hp = 0;
-    e.respawnAt = this.time + e.respawnDelay;
-    this.events.push({ t: "event", kind: "death", target: e.id, source });
-    if (e.kind === "monster") {
-      (e as Monster).aggroTarget = null;
+  // -------------------------------------------------------------------------
+  // Joueurs
+  // -------------------------------------------------------------------------
+
+  private updatePlayer(p: Player, dt: number): void {
+    // 1. Un `move` par tick, acquitté même s'il est sans effet (mort).
+    const move = p.moveQueue.shift();
+    let manualMoved = false;
+    if (move) {
+      p.ackSeq = move.seq;
+      const moving = move.dir.x !== 0 || move.dir.y !== 0;
+      if (moving && p.respawnAt === null) {
+        p.pos = stepMovement(this.zone.info, p.pos, move.dir);
+        p.facing = Math.atan2(move.dir.y, move.dir.x);
+        manualMoved = true;
+      }
+      if (moving) {
+        p.manualUntilTick = this.tick + config.player.autoResumeTicks;
+        p.moveToPath = null;
+        p.autoPath = null;
+      } else {
+        // Arrêt explicite : l'auto-combat reprend aussitôt.
+        p.manualUntilTick = this.tick;
+      }
+    }
+
+    if (p.respawnAt !== null) {
+      if (this.time >= p.respawnAt) this.respawnPlayer(p);
+      return;
+    }
+
+    // Renforts expirés.
+    const before = p.buffs.length;
+    p.buffs = p.buffs.filter((b) => b.until > this.time);
+    if (p.buffs.length !== before) p.selfDirty = true;
+
+    // Régénération hors combat.
+    const maxHp = this.effectiveStats(p).maxHp;
+    if (p.hp < maxHp && this.time - p.lastDamagedAt >= config.player.regenDelay) {
+      p.hp = Math.min(maxHp, p.hp + maxHp * config.player.regenPerSecond * dt);
+    }
+    if (p.hp > maxHp) p.hp = maxHp;
+
+    if (manualMoved) return;
+    if (p.moveToPath) {
+      this.followPath(p, p.moveToPath, PLAYER_SPEED, dt);
+      if (p.moveToPath.length === 0) p.moveToPath = null;
+      return;
+    }
+    if (p.data.autoCombat.enabled && this.tick >= p.manualUntilTick) this.autoAct(p, dt);
+  }
+
+  private respawnPlayer(p: Player): void {
+    p.respawnAt = null;
+    p.hp = this.effectiveStats(p).maxHp;
+    p.pos = { ...this.zone.playerSpawn };
+    p.moveToPath = null;
+    p.autoTarget = null;
+    p.autoPath = null;
+    this.events.push({ t: "event", kind: "respawn", target: p.id });
+  }
+
+  private killPlayer(p: Player, source: EntityId): void {
+    p.hp = 0;
+    p.respawnAt = this.time + config.player.respawnDelay;
+    p.buffs = [];
+    p.moveToPath = null;
+    p.autoPath = null;
+    p.autoTarget = null;
+    p.selfDirty = true;
+    this.events.push({ t: "event", kind: "death", target: p.id, source });
+    for (const m of this.monsters.values()) {
+      if (m.aggroTarget === p.id) this.resetMonster(m);
+    }
+  }
+
+  private refreshStats(p: Player): void {
+    p.stats = computeStats(p.data);
+    const maxHp = this.effectiveStats(p).maxHp;
+    if (p.hp > maxHp) p.hp = maxHp;
+    p.selfDirty = true;
+  }
+
+  /** Compétences utilisables par l'auto-combat, dans l'ordre configuré. */
+  autoSkillOrder(p: Player): SkillDef[] {
+    const usable = (ids: SkillId[]) =>
+      ids
+        .map((id) => SKILLS_BY_ID.get(id))
+        .filter((s): s is SkillDef => !!s && s.role === p.data.role && s.unlockLevel <= p.data.level);
+    const configured = usable(p.data.autoCombat.config.skillOrder);
+    // Ordre vide ou sans compétence du rôle actif : ordre par défaut du rôle.
+    return configured.length > 0 ? configured : usable(defaultSkillOrder(p.data.role));
+  }
+
+  // -------------------------------------------------------------------------
+  // Compétences
+  // -------------------------------------------------------------------------
+
+  private skillReady(p: Player, skill: SkillDef): boolean {
+    return this.time >= p.globalCooldownUntil && this.time >= (p.cooldowns.get(skill.id) ?? 0);
+  }
+
+  /** Lance une compétence après toutes les vérifications. Commun au manuel et à l'automatique. */
+  private castSkill(p: Player, skill: SkillDef, target: Player | Monster | null): SkillResult {
+    if (p.respawnAt !== null) return "dead";
+    if (skill.role !== p.data.role || skill.unlockLevel > p.data.level) return "not_unlocked";
+    if (!this.skillReady(p, skill)) return "cooldown";
+
+    let resolved: Player | Monster;
+    if (skill.target === "self") {
+      resolved = p;
+    } else if (skill.target === "ally") {
+      const ally = target ?? p;
+      if (ally.kind !== "player" || ally.respawnAt !== null) return "invalid_target";
+      resolved = ally;
     } else {
-      (e as Player).moveDir = { x: 0, y: 0 };
-      for (const m of this.monsters.values()) {
-        if (m.aggroTarget === e.id) m.aggroTarget = null;
+      // Un monstre qui rentre chez lui (poursuite abandonnée) ne peut pas être frappé.
+      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.returning) return "invalid_target";
+      resolved = target;
+    }
+    if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
+
+    p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
+    p.globalCooldownUntil = this.time + config.player.globalCooldown;
+    p.selfDirty = true;
+    if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
+    this.events.push({ t: "event", kind: "skill", source: p.id, target: resolved.id, skill: skill.id });
+
+    const stats = this.effectiveStats(p);
+    const effect = skill.effect;
+    if (effect.kind === "damage") {
+      const m = resolved as Monster;
+      const raw = effect.base + stats.attack * effect.attackRatio + stats.power * effect.powerRatio;
+      this.damageMonster(m, p, mitigate(raw, m.type.defense), skill.id);
+    } else if (effect.kind === "heal") {
+      const ally = resolved as Player;
+      const allyMax = this.effectiveStats(ally).maxHp;
+      const amount = Math.min(Math.round(effect.base + stats.heal * effect.healRatio), Math.max(0, Math.floor(allyMax - ally.hp)));
+      ally.hp = Math.min(allyMax, ally.hp + amount);
+      this.events.push({ t: "event", kind: "heal", target: ally.id, source: p.id, amount, skill: skill.id });
+    } else {
+      const ally = resolved as Player;
+      ally.buffs = ally.buffs.filter((b) => b.skill !== skill.id);
+      ally.buffs.push({
+        skill: skill.id,
+        stat: effect.stat,
+        amount: Math.round(effect.base + stats.heal * effect.healRatio),
+        until: this.time + effect.durationMs / 1000,
+      });
+      ally.selfDirty = true;
+    }
+    return "ok";
+  }
+
+  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId): void {
+    // Attribution au premier qui frappe ; les autres peuvent frapper sans rien gagner.
+    if (m.taggedBy === null) m.taggedBy = attacker.id;
+    m.aggroTarget = attacker.id;
+    m.returning = false;
+    const dealt = Math.min(amount, m.hp);
+    m.hp -= dealt;
+    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill });
+    if (m.hp <= 0) this.killMonster(m, attacker.id);
+  }
+
+  private killMonster(m: Monster, source: EntityId): void {
+    m.hp = 0;
+    m.respawnAt = this.time + m.type.respawnDelay;
+    m.aggroTarget = null;
+    m.path = null;
+    this.events.push({ t: "event", kind: "death", target: m.id, source });
+
+    const owner = m.taggedBy ? this.players.get(m.taggedBy) : undefined;
+    m.taggedBy = null;
+    for (const p of this.players.values()) {
+      if (p.focus === m.id) p.focus = null;
+      if (p.autoTarget === m.id) {
+        p.autoTarget = null;
+        p.autoPath = null;
+      }
+    }
+    if (!owner) return;
+    this.grantXp(owner, Math.round(m.type.xp * xpFactor(owner.data.level, m.type.level)));
+    const items = this.rollLoot(m.type.id);
+    if (items.length > 0) {
+      const received = addItems(owner.data, items);
+      if (received.length > 0) {
+        owner.inventoryDirty = true;
+        this.outbox.push({ to: owner.id, msg: { t: "loot", items: received, from: m.id } });
       }
     }
   }
 
-  private respawn(e: Combatant, at: Vec2): void {
-    e.hp = e.maxHp;
-    e.pos = { ...at };
-    e.respawnAt = null;
-    e.nextAttackAt = this.time;
-    if (e.kind === "player") (e as Player).moveDir = { x: 0, y: 0 };
-    this.events.push({ t: "event", kind: "respawn", target: e.id });
+  /** XP au joueur ; chaque niveau gagné rend tous les PV et est annoncé à la zone. */
+  grantXp(p: Player, amount: number): void {
+    const levels = addXp(p.data, amount);
+    p.selfDirty = true;
+    if (levels.length === 0) return;
+    this.refreshStats(p);
+    p.hp = this.effectiveStats(p).maxHp;
+    for (const level of levels) this.events.push({ t: "event", kind: "level_up", target: p.id, level });
+  }
+
+  /** Tire le butin d'un type de monstre. */
+  rollLoot(type: MonsterTypeId): ItemInstance[] {
+    const out: ItemInstance[] = [];
+    for (const entry of LOOT_TABLES[type] ?? []) {
+      if (this.rng() >= entry.chance) continue;
+      const min = entry.min ?? 1;
+      const max = entry.max ?? min;
+      const quantity = min + Math.floor(this.rng() * (max - min + 1));
+      const rarity = entry.uncommonChance !== undefined && this.rng() < entry.uncommonChance ? "uncommon" : "common";
+      out.push(createItem(entry.item, { quantity, rarity, rng: this.rng }));
+    }
+    return out;
+  }
+
+  // -------------------------------------------------------------------------
+  // Combat automatique
+  // -------------------------------------------------------------------------
+
+  /** Monstre autorisé par la configuration (filtre de types). */
+  private allowedByConfig(p: Player, m: Monster): boolean {
+    const targets = p.data.autoCombat.config.targets;
+    return targets === "all" || targets.includes(m.type.id);
+  }
+
+  /** Vivant et attaquable (pas en train de rentrer à son point d'apparition). */
+  private isAlive(m: Monster | undefined): m is Monster {
+    return !!m && m.respawnAt === null && !m.returning;
+  }
+
+  /**
+   * Choix de la cible : le focus d'abord ; sinon la cible en cours si elle reste valable ;
+   * sinon un monstre qui attaque le joueur ; sinon le monstre autorisé le plus proche
+   * qui n'est pas attribué à un autre joueur et n'est pas jugé inaccessible.
+   */
+  chooseTarget(p: Player): Monster | null {
+    const focus = p.focus ? this.monsters.get(p.focus) : undefined;
+    if (this.isAlive(focus)) return focus;
+
+    const free = (m: Monster) => m.taggedBy === null || m.taggedBy === p.id;
+    const reachable = (m: Monster) => (p.unreachable.get(m.id) ?? 0) <= this.time;
+
+    const current = p.autoTarget ? this.monsters.get(p.autoTarget) : undefined;
+    if (this.isAlive(current) && free(current) && reachable(current) && (this.allowedByConfig(p, current) || current.aggroTarget === p.id)) {
+      return current;
+    }
+
+    let best: Monster | null = null;
+    let bestDist = Infinity;
+    for (const m of this.monsters.values()) {
+      if (!this.isAlive(m) || m.aggroTarget !== p.id) continue;
+      const d = distance(p.pos, m.pos);
+      if (d < bestDist) {
+        best = m;
+        bestDist = d;
+      }
+    }
+    if (best) return best;
+
+    const candidates = [...this.monsters.values()]
+      .filter((m) => this.isAlive(m) && free(m) && reachable(m) && this.allowedByConfig(p, m))
+      .map((m) => ({ m, d: distance(p.pos, m.pos) }))
+      .sort((a, b) => a.d - b.d);
+    // Vérifie l'accès au plus proche ; un monstre inaccessible est écarté quelques secondes.
+    for (const { m } of candidates.slice(0, 3)) {
+      if (findPath(this.zone.info, p.pos, m.pos)) return m;
+      p.unreachable.set(m.id, this.time + config.auto.unreachableCooldown);
+    }
+    return null;
+  }
+
+  /** Allié (soi compris) le plus blessé à portée, sous le seuil de soin automatique. */
+  private woundedAlly(p: Player, range: number): Player | null {
+    let best: Player | null = null;
+    let bestRatio: number = config.auto.healBelow;
+    for (const ally of this.players.values()) {
+      if (ally.respawnAt !== null) continue;
+      if (ally !== p && distance(p.pos, ally.pos) > range) continue;
+      const ratio = ally.hp / this.effectiveStats(ally).maxHp;
+      if (ratio < bestRatio) {
+        best = ally;
+        bestRatio = ratio;
+      }
+    }
+    return best;
+  }
+
+  private autoAct(p: Player, dt: number): void {
+    const order = this.autoSkillOrder(p);
+    if (order.length === 0) return;
+
+    // Repos : PV bas et aucun combat en cours, on attend la régénération.
+    const hpRatio = p.hp / this.effectiveStats(p).maxHp;
+    if (hpRatio < config.auto.restBelow) p.resting = true;
+    else if (hpRatio >= config.auto.restUntil) p.resting = false;
+    const engaged = p.focus !== null || [...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id);
+
+    const target = p.resting && !engaged ? null : this.chooseTarget(p);
+    if (target?.id !== p.autoTarget) {
+      p.autoTarget = target?.id ?? null;
+      p.autoPath = null;
+    }
+    const inCombat = !!target && (target.aggroTarget === p.id || target.taggedBy === p.id);
+
+    // Première compétence disponible de l'ordre, dans les conditions où elle a un sens.
+    for (const skill of order) {
+      if (!this.skillReady(p, skill)) continue;
+      const effect = skill.effect;
+      if (skill.target === "enemy") {
+        if (target && distance(p.pos, target.pos) <= skill.range) {
+          this.castSkill(p, skill, target);
+          return;
+        }
+      } else if (effect.kind === "heal") {
+        const ally = skill.target === "self" ? (p.hp / this.effectiveStats(p).maxHp < config.auto.healBelow ? p : null) : this.woundedAlly(p, skill.range);
+        if (ally) {
+          this.castSkill(p, skill, ally);
+          return;
+        }
+      } else if (effect.kind === "buff" && inCombat && !p.buffs.some((b) => b.skill === skill.id)) {
+        this.castSkill(p, skill, p);
+        return;
+      }
+    }
+
+    // Aucune compétence lancée : s'approcher de la cible jusqu'à la portée de la
+    // première compétence offensive de l'ordre.
+    if (!target) return;
+    const main = order.find((s) => s.target === "enemy");
+    if (!main) return;
+    const engage = Math.max(0.5, main.range - config.auto.rangeMargin);
+    if (distance(p.pos, target.pos) <= engage) {
+      p.autoPath = null;
+      return;
+    }
+    if (!p.autoPath || p.autoPath.length === 0 || this.time >= p.nextRepathAt) {
+      p.autoPath = findPath(this.zone.info, p.pos, target.pos);
+      p.nextRepathAt = this.time + config.auto.repathInterval;
+      if (!p.autoPath) {
+        p.unreachable.set(target.id, this.time + config.auto.unreachableCooldown);
+        p.autoTarget = null;
+        return;
+      }
+    }
+    // Avance, mais s'arrête dès qu'on est à portée.
+    this.followPath(p, p.autoPath, PLAYER_SPEED, dt, () => distance(p.pos, target.pos) <= engage);
+  }
+
+  /**
+   * Fait avancer une entité le long d'un chemin, à `speed` tuiles/s pendant `dt`.
+   * Les points atteints sont retirés du chemin. `stop` interrompt l'avance.
+   */
+  private followPath(
+    e: { pos: Vec2; facing: number },
+    path: Vec2[],
+    speed: number,
+    dt: number,
+    stop?: () => boolean,
+    radius?: number,
+  ): void {
+    let budget = speed * dt;
+    while (path.length > 0 && budget > 1e-9) {
+      if (stop?.()) return;
+      const wp = path[0]!;
+      const d = distance(e.pos, wp);
+      if (d <= budget) {
+        if (!collides(this.zone.info, wp, radius)) e.pos = { x: wp.x, y: wp.y };
+        budget -= d;
+        path.shift();
+        continue;
+      }
+      const dir = { x: (wp.x - e.pos.x) / d, y: (wp.y - e.pos.y) / d };
+      e.facing = Math.atan2(dir.y, dir.x);
+      const next = stepMovement(this.zone.info, e.pos, dir, budget / speed, speed, radius);
+      if (next.x === e.pos.x && next.y === e.pos.y) {
+        // Bloqué contre un coin : on abandonne ce chemin, il sera recalculé.
+        path.length = 0;
+        return;
+      }
+      e.pos = next;
+      budget = 0;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Monstres
+  // -------------------------------------------------------------------------
+
+  /** Le monstre abandonne : PV rendus, attribution levée, retour au point d'apparition. */
+  private resetMonster(m: Monster): void {
+    m.aggroTarget = null;
+    m.taggedBy = null;
+    m.hp = m.maxHp;
+    m.returning = true;
+    m.path = null;
+  }
+
+  private respawnMonster(m: Monster): void {
+    m.hp = m.maxHp;
+    m.pos = { ...m.spawn };
+    m.respawnAt = null;
+    m.aggroTarget = null;
+    m.taggedBy = null;
+    m.returning = false;
+    m.path = null;
+    m.nextAttackAt = this.time;
+    this.events.push({ t: "event", kind: "respawn", target: m.id });
   }
 
   private updateMonster(m: Monster, dt: number): void {
-    const c = config.monster;
+    const radius = config.monster.radius;
 
-    // Riposte : poursuivre et frapper la cible, tant qu'elle est vivante et pas trop loin du point d'apparition.
+    // Riposte : poursuivre et frapper le dernier agresseur, sans trop s'éloigner.
     if (m.aggroTarget !== null) {
       const target = this.players.get(m.aggroTarget);
-      if (!target || target.respawnAt !== null || distance(m.pos, m.spawn) > c.leashDistance) {
-        m.aggroTarget = null;
+      if (!target || target.respawnAt !== null || distance(m.pos, m.spawn) > config.monster.leashDistance) {
+        this.resetMonster(m);
       } else {
         const d = distance(m.pos, target.pos);
-        if (d <= m.attackRange) {
-          if (this.time >= m.nextAttackAt) this.strike(m, target);
+        if (d <= m.type.attackRange) {
+          m.path = null;
+          m.facing = Math.atan2(target.pos.y - m.pos.y, target.pos.x - m.pos.x);
+          if (this.time >= m.nextAttackAt) this.strikePlayer(m, target);
         } else {
-          const dir = { x: (target.pos.x - m.pos.x) / d, y: (target.pos.y - m.pos.y) / d };
-          this.moveMonster(m, dir, dt);
+          if (!m.path || m.path.length === 0 || this.time >= m.nextRepathAt) {
+            m.path = findPath(this.zone.info, m.pos, target.pos, radius);
+            m.nextRepathAt = this.time + config.auto.repathInterval;
+          }
+          if (m.path) this.followPath(m, m.path, m.type.speed, dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
         }
         return;
       }
     }
 
-    // Errance : alterner marche dans une direction au hasard et pause, sans trop s'éloigner.
+    // Retour au point d'apparition après une poursuite abandonnée.
+    if (m.returning) {
+      if (!m.path || m.path.length === 0) m.path = findPath(this.zone.info, m.pos, m.spawn, radius) ?? [];
+      this.followPath(m, m.path, m.type.speed * 1.5, dt, undefined, radius);
+      if (m.path.length === 0) m.returning = false;
+      return;
+    }
+
+    // Errance : alterner marche au hasard et pause, sans trop s'éloigner.
     if (this.time >= m.wanderUntil) {
-      const [minPhase, maxPhase] = c.wanderPhase;
+      const [minPhase, maxPhase] = config.monster.wanderPhase;
       m.wanderUntil = this.time + minPhase + this.rng() * (maxPhase - minPhase);
       const fromSpawn = distance(m.pos, m.spawn);
-      if (fromSpawn > c.wanderRadius) {
+      if (fromSpawn > config.monster.wanderRadius) {
         m.wanderDir = { x: (m.spawn.x - m.pos.x) / fromSpawn, y: (m.spawn.y - m.pos.y) / fromSpawn };
-      } else if (this.rng() < 0.4) {
+      } else if (this.rng() < 0.5) {
         m.wanderDir = { x: 0, y: 0 };
       } else {
         const angle = this.rng() * Math.PI * 2;
         m.wanderDir = { x: Math.cos(angle), y: Math.sin(angle) };
       }
     }
-    if (m.wanderDir.x !== 0 || m.wanderDir.y !== 0) this.moveMonster(m, m.wanderDir, dt);
+    if (m.wanderDir.x !== 0 || m.wanderDir.y !== 0) {
+      m.facing = Math.atan2(m.wanderDir.y, m.wanderDir.x);
+      m.pos = stepMovement(this.zone.info, m.pos, m.wanderDir, dt, m.type.speed * 0.5, radius);
+    }
   }
 
-  private moveMonster(m: Monster, dir: Vec2, dt: number): void {
-    m.facing = Math.atan2(dir.y, dir.x);
-    m.pos = moveWithCollisions(this.zone.info, m.pos, { x: dir.x * m.speed * dt, y: dir.y * m.speed * dt }, m.radius);
+  private strikePlayer(m: Monster, p: Player): void {
+    m.nextAttackAt = this.time + m.type.attackCooldown;
+    const amount = Math.min(mitigate(m.type.attack, this.effectiveStats(p).defense), Math.ceil(p.hp));
+    p.hp -= amount;
+    p.lastDamagedAt = this.time;
+    this.events.push({ t: "event", kind: "damage", target: p.id, source: m.id, amount });
+    if (p.hp <= 0) this.killPlayer(p, m.id);
   }
 }
 
