@@ -2,6 +2,7 @@
   "name": "projet-mmo",
   "private": true,
   "version": "0.0.0",
+  "type": "module",
   "workspaces": [
     "server",
     "client"

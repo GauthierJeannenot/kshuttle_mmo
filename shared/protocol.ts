@@ -1,24 +1,75 @@
 /**
- * Contrat de protocole client <-> serveur.
+ * Contrat de protocole client <-> serveur — version 2.
  *
- * Ce fichier fait foi. Seule la session de pilotage le modifie :
+ * Ce fichier et `simulation.ts` font foi. Seule la session de pilotage les modifie :
  * un chantier qui a besoin d'un changement le demande au pilotage.
  *
  * Principes :
- * - Transport : WebSocket, messages JSON (un objet par trame).
- * - Le serveur fait autorité : le client n'envoie que des intentions.
- * - Toute position est en unités de monde (1 tuile = 1 unité), origine en haut à gauche.
+ * - Transport : WebSocket, messages JSON (un objet par trame texte, 4 Kio au plus).
+ * - Le serveur fait autorité : le client n'envoie que des intentions, jamais un résultat.
+ * - Positions en unités de monde (1 tuile = 1 unité), origine en haut à gauche (voir `simulation.ts`).
+ * - Temps : millisecondes Unix (`Date.now()`) sauf mention contraire.
+ * - Validation stricte : un champ absent, en trop ou de mauvais type donne `error` `bad_message`,
+ *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
-/** Fréquence de simulation du serveur. */
+/** Fréquence de simulation du serveur (boucle à pas fixe qui rattrape le temps réel). */
 export const SERVER_TICK_HZ = 20;
 /** Fréquence d'envoi des instantanés de zone aux clients. */
 export const SNAPSHOT_HZ = 10;
 
+// ---------------------------------------------------------------------------
+// Limites publiées
+// ---------------------------------------------------------------------------
+
+export const LIMITS = {
+  /** Nom de personnage, après suppression des espaces aux bords, sans caractère de contrôle. */
+  nameMin: 2,
+  nameMax: 16,
+  /** Message de chat, après suppression des espaces aux bords, sans caractère de contrôle. */
+  chatMax: 200,
+  /** Débit global par connexion : seau à jetons. */
+  messagesPerSecond: 30,
+  messagesBurst: 60,
+  /** Débit du chat. */
+  chatPerSecond: 1,
+  chatBurst: 5,
+  /** Nombre maximal de `move` en attente côté serveur ; au-delà, les plus anciens sont jetés. */
+  moveQueueMax: 10,
+  /** Délai pour envoyer `hello` après l'ouverture. */
+  helloTimeoutMs: 10_000,
+} as const;
+
+/** Codes de fermeture WebSocket (plage applicative). */
+export const CLOSE_CODES = {
+  /** Version de protocole incompatible : ne pas se reconnecter, proposer de recharger. */
+  protocolMismatch: 4001,
+  /** Serveur plein : réessayer plus tard. */
+  serverFull: 4002,
+  /** Le même personnage s'est connecté ailleurs : ne pas se reconnecter automatiquement. */
+  connectedElsewhere: 4003,
+  /** Débit excessif persistant. */
+  rateExceeded: 4004,
+  /** `hello` non reçu à temps. */
+  helloTimeout: 4005,
+  /** Arrêt ou redémarrage du serveur : se reconnecter. */
+  serverShutdown: 4006,
+} as const;
+
+// ---------------------------------------------------------------------------
+// Types de base
+// ---------------------------------------------------------------------------
+
 export type EntityId = string;
 export type ZoneId = string;
+/** Identifiant de type de monstre (stable, défini par le contenu du serveur). */
+export type MonsterTypeId = string;
+export type SkillId = string;
+export type ItemDefId = string;
+/** Identifiant unique d'une instance d'objet. */
+export type ItemUid = string;
 
 export interface Vec2 {
   x: number;
@@ -27,32 +78,30 @@ export interface Vec2 {
 
 export type EntityKind = "player" | "monster" | "npc";
 
+/** Rôle du personnage, porté par son préréglage actif. */
+export type Role = "guardian" | "striker" | "support";
+
 export interface EntityState {
   id: EntityId;
   kind: EntityKind;
   name: string;
   pos: Vec2;
-  /** Direction de regard, en radians. */
+  /** Direction de regard, en radians (voir `simulation.ts`). */
   facing: number;
+  /** Une entité morte reste dans les instantanés avec `hp = 0` jusqu'à l'événement `respawn`. */
   hp: number;
   maxHp: number;
+  level: number;
+  /** Monstres seulement : type du monstre. */
+  monsterType?: MonsterTypeId;
+  /**
+   * Monstres seulement : joueur qui l'a frappé en premier (ou dont le groupe l'a fait).
+   * Lui seul gagne XP et butin ; les autres peuvent quand même frapper. `null` = libre.
+   */
+  taggedBy?: EntityId | null;
+  /** Joueurs seulement : rôle du préréglage actif. */
+  role?: Role;
 }
-
-// ---------------------------------------------------------------------------
-// Client -> serveur
-// ---------------------------------------------------------------------------
-
-export type ClientMessage =
-  | { t: "hello"; protocol: number; name: string; token?: string }
-  /** Direction de déplacement voulue (vecteur normalisé ou nul). `seq` croît à chaque envoi. */
-  | { t: "move"; seq: number; dir: Vec2 }
-  | { t: "attack"; target: EntityId }
-  | { t: "chat"; text: string }
-  | { t: "ping"; clientTime: number };
-
-// ---------------------------------------------------------------------------
-// Serveur -> client
-// ---------------------------------------------------------------------------
 
 export interface ZoneInfo {
   id: ZoneId;
@@ -63,19 +112,150 @@ export interface ZoneInfo {
   tiles: number[][];
 }
 
+export interface SkillInfo {
+  id: SkillId;
+  name: string;
+  role: Role;
+  /** Niveau du personnage requis. */
+  unlockLevel: number;
+  /** Portée en tuiles, entre centres. */
+  range: number;
+  cooldownMs: number;
+  /** `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur. */
+  target: "self" | "enemy" | "ally";
+}
+
+export type EquipSlot = "weapon" | "head" | "body" | "hands" | "feet" | "accessory";
+export type Rarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
+
+export interface ItemInstance {
+  uid: ItemUid;
+  def: ItemDefId;
+  name: string;
+  kind: "equipment" | "material" | "soul" | "consumable";
+  rarity: Rarity;
+  quantity: number;
+  /** Équipement seulement. */
+  slot?: EquipSlot;
+  /** Équipement seulement : statistiques de base fixes puis bonus aléatoire, déjà additionnés par stat. */
+  stats?: Partial<Record<StatName, number>>;
+}
+
+export type StatName = "maxHp" | "attack" | "defense" | "power" | "heal";
+
+/** Configuration du combat automatique. Exécuté par le serveur. */
+export interface AutoCombatConfig {
+  /** Compétences dans l'ordre de priorité ; la première disponible est utilisée. */
+  skillOrder: SkillId[];
+  /** Monstres autorisés : tous ceux de la zone, ou une sélection de types. */
+  targets: "all" | MonsterTypeId[];
+  /** Potion automatique sous ce pourcentage de PV (1 à 99) ; `null` = jamais. */
+  potionBelowPct: number | null;
+}
+
+/** État propre au joueur, envoyé à lui seul quand il change. */
+export interface SelfState {
+  level: number;
+  xp: number;
+  /** XP nécessaire pour passer au niveau suivant (0 au niveau maximum). */
+  xpToNext: number;
+  currency: number;
+  huntCurrency: number;
+  role: Role;
+  stats: Record<StatName, number>;
+  /** Points d'attributs non répartis. */
+  unspentPoints: number;
+  autoCombat: { enabled: boolean; config: AutoCombatConfig };
+  equipment: Partial<Record<EquipSlot, ItemInstance>>;
+  /** Fin de recharge par compétence (temps serveur). */
+  cooldownsUntil: Record<SkillId, number>;
+}
+
+export type ChatChannel = "zone" | "global";
+
+// ---------------------------------------------------------------------------
+// Client -> serveur
+// ---------------------------------------------------------------------------
+
+export type ClientMessage =
+  | { t: "hello"; protocol: number; name: string; token?: string }
+  /**
+   * Déplacement manuel. Un `move` = exactement UN tick de déplacement dans `dir`
+   * (normalisé par le serveur ; norme > 1,001 refusée). Pendant le déplacement, le client
+   * envoie un `move` par tick ; à l'arrêt, un `move` de direction nulle puis plus rien.
+   * Le serveur consomme un `move` par tick et par joueur, dans l'ordre des `seq`
+   * (file de `LIMITS.moveQueueMax`), et ignore un `seq` inférieur ou égal au dernier reçu.
+   * File vide = le joueur ne bouge pas de lui-même. Un `move` reçu pendant la mort est
+   * acquitté (`ackSeq`) sans effet. Tant que des `move` non nuls arrivent, le déplacement
+   * manuel prend le dessus sur le combat automatique, qui reprend dès l'arrêt.
+   */
+  | { t: "move"; seq: number; dir: Vec2 }
+  /** Aller jusqu'à un point (clic sur la carte) : chemin calculé par le serveur. Annulé par un `move` non nul. */
+  | { t: "move_to"; pos: Vec2 }
+  /** Utiliser une compétence. Action manuelle : prend le dessus sur l'automatique pour cette action. */
+  | { t: "use_skill"; skill: SkillId; target: EntityId | null }
+  /** Cible prioritaire du combat automatique (monstre survolé ou cliqué) ; `null` = aucune. */
+  | { t: "focus"; target: EntityId | null }
+  | { t: "auto_toggle"; enabled: boolean }
+  | { t: "auto_config"; config: AutoCombatConfig }
+  | { t: "equip"; item: ItemUid }
+  | { t: "unequip"; slot: EquipSlot }
+  | { t: "assign_points"; stat: StatName; points: number }
+  | { t: "chat"; channel: ChatChannel; text: string }
+  | { t: "ping"; clientTime: number };
+
+// ---------------------------------------------------------------------------
+// Serveur -> client
+// ---------------------------------------------------------------------------
+
+export type RejectReason =
+  | "out_of_range"
+  | "cooldown"
+  | "invalid_target"
+  | "not_unlocked"
+  | "dead"
+  | "unreachable"
+  | "invalid_item"
+  | "not_enough_points";
+
 export type ServerMessage =
   | {
       t: "welcome";
       protocol: number;
       you: EntityId;
-      /** Jeton à renvoyer dans `hello` pour retrouver son personnage. */
+      /** Jeton à renvoyer dans `hello` pour retrouver son personnage. Un jeton inconnu crée un nouveau personnage. */
       token: string;
       zone: ZoneInfo;
+      skills: SkillInfo[];
+      self: SelfState;
+      inventory: ItemInstance[];
     }
-  /** Instantané de la zone. `ackSeq` = dernier `move.seq` traité pour ce client. */
-  | { t: "snapshot"; tick: number; ackSeq: number; entities: EntityState[] }
+  /**
+   * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
+   * avant cet instantané (0 tant qu'aucun). Positions arrondies à 0,001.
+   */
+  | { t: "snapshot"; tick: number; serverTime: number; ackSeq: number; entities: EntityState[] }
   | { t: "zone_change"; zone: ZoneInfo }
-  | { t: "chat"; from: string; text: string }
-  | { t: "event"; kind: "damage" | "death" | "respawn"; target: EntityId; amount?: number; source?: EntityId }
+  /** État propre au joueur, complet, à chaque changement. */
+  | { t: "self"; self: SelfState }
+  /** Inventaire complet, à chaque changement. */
+  | { t: "inventory"; items: ItemInstance[] }
+  /** Butin reçu (déjà ajouté à l'inventaire). */
+  | { t: "loot"; items: ItemInstance[]; from: EntityId }
+  /** Une intention a été refusée. */
+  | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
+  | { t: "chat"; channel: ChatChannel; from: string; text: string }
+  /** Diffusés à toute la zone, au tick où ils se produisent. */
+  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId }
+  | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
+  | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
+  | { t: "event"; kind: "respawn"; target: EntityId }
+  | { t: "event"; kind: "level_up"; target: EntityId; level: number }
   | { t: "pong"; clientTime: number; serverTime: number }
-  | { t: "error"; code: "protocol_mismatch" | "bad_message" | "rate_limited" | "server_full"; message: string };
+  | {
+      t: "error";
+      code: "protocol_mismatch" | "bad_message" | "rate_limited" | "server_full";
+      message: string;
+      /** Délai conseillé avant de réessayer (`rate_limited`, `server_full`). */
+      retryAfterMs?: number;
+    };
