@@ -7,14 +7,14 @@ Document de pilotage : https://claude.ai/artifact/FcFgRXNFVrteWU8EFL2onF
 ## Structure
 
 - `shared/` : contrat de protocole (`protocol.ts`) partagé par le client et le serveur.
-- `server/` : serveur Node.js + TypeScript, WebSocket, fait autorité.
-- `client/` : client navigateur TypeScript (Vite, canvas).
+- `server/` : serveur Node.js + TypeScript, WebSocket, fait autorité. Persistance PostgreSQL dans Docker (`npm run db:up` dans `server/`).
+- `client/` : client navigateur TypeScript (Vite, three.js en caméra orthographique isométrique). `npm run dev` lance un serveur factice, `npm run dev:real` vise le vrai serveur.
 
 ## Règles
 
-1. Une session par chantier, sur sa branche `chantier/<nom>`. Ne pas toucher aux dossiers d'un autre chantier.
+1. Une session par chantier, sur sa propre branche (nommée par l'app). Ne pas toucher aux dossiers d'un autre chantier.
 2. `shared/protocol.ts` fait foi et n'est modifié que par la session de pilotage. Besoin d'un changement : le demander.
 3. Le serveur fait autorité : le client n'envoie que des intentions, jamais un résultat.
 4. Pas de fusion dans `main` sans accord du propriétaire du projet.
-5. Originalité : aucun contenu, protocole, donnée ou fichier d'un jeu existant (Ragnarok compris) n'entre dans ce dépôt.
+5. Originalité : aucun contenu, protocole, donnée ou fichier d'un jeu existant (Ragnarok compris) n'entre dans ce dépôt. La mythologie nordique est libre et s'utilise pleinement, mais pas les créations propres à Ragnarok (Elunium, Oridecon, Prontera, Emperium, Poring, Rune-Midgard, etc.).
 6. Langue : code et identifiants en anglais, commentaires et documentation en français.
