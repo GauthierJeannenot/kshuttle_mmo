@@ -334,6 +334,8 @@ export class GameState {
   private onRejected(action: ClientMessage["t"], reason: RejectReason, now: number): void {
     if (action === "auto_toggle" || action === "auto_config") this.auto.onRejected(action);
     if (action === "move_to") this.moveTarget = null;
+    // Un focus refusé (monstre mort entre-temps, qui rentre chez lui…) n'intéresse pas le joueur.
+    if (action === "focus") return;
     this.notify("rejected", REJECT_TEXT[reason] ?? "Action refusée", now);
   }
 

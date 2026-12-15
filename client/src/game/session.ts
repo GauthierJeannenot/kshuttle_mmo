@@ -30,7 +30,7 @@ export interface Sender {
   send(msg: ClientMessage): boolean;
 }
 
-export type SkillUseResult = "sent" | "unknown" | "locked" | "cooldown" | "dead" | "offline";
+export type SkillUseResult = "sent" | "unknown" | "locked" | "cooldown" | "dead" | "no_target" | "offline";
 export type ChatResult = "sent" | "invalid" | "rate" | "offline";
 
 /** Délai par défaut quand le serveur demande de ralentir sans préciser `retryAfterMs`. */
@@ -145,8 +145,8 @@ export class GameSession {
   /**
    * Utilise une compétence sur la cible sélectionnée.
    * - `self` : cible nulle ;
-   * - `enemy` : monstre sélectionné, sinon survolé, sinon nulle (le serveur choisit : cible en cours
-   *   de l'auto-combat, voir NOTES-PROTOCOLE.md) ;
+   * - `enemy` : monstre sélectionné, sinon survolé, sinon le plus proche à portée (le serveur refuse
+   *   une cible nulle, voir NOTES-PROTOCOLE.md) ;
    * - `ally` : joueur sélectionné, sinon soi-même.
    * Les refus évidents (verrouillée, en recharge, K.O.) sont signalés localement sans rien envoyer.
    */
@@ -167,11 +167,16 @@ export class GameSession {
       s.notify("rejected", `${skill.name} : ${REJECT_TEXT.cooldown.toLowerCase()}`, now);
       return "cooldown";
     }
-    const target = this.skillTarget(skill.target);
+    const target = this.skillTarget(skill.target, skill.range);
+    if (target === undefined) {
+      s.notify("rejected", `${skill.name} : aucun monstre à portée`, now);
+      return "no_target";
+    }
     return this.send({ t: "use_skill", skill: id, target }) ? "sent" : "offline";
   }
 
-  private skillTarget(kind: "self" | "enemy" | "ally"): EntityId | null {
+  /** Cible d'une compétence ; `undefined` = aucune cible possible (rien n'est envoyé). */
+  private skillTarget(kind: "self" | "enemy" | "ally", range: number): EntityId | null | undefined {
     const s = this.state;
     const sel = s.target ? s.latest.get(s.target) : undefined;
     switch (kind) {
@@ -179,11 +184,27 @@ export class GameSession {
         return null;
       case "enemy":
         if (sel && sel.kind === "monster") return sel.id;
-        return this.focus.hovered;
+        return this.focus.hovered ?? this.nearestMonster(range) ?? undefined;
       case "ally":
         if (sel && sel.kind === "player") return sel.id;
         return s.you;
     }
+  }
+
+  /** Monstre vivant le plus proche à portée, en préférant ceux qui ne sont pas attribués à un autre joueur. */
+  private nearestMonster(range: number): EntityId | null {
+    const s = this.state;
+    const me = s.predictor.pos ?? s.selfEntity?.pos;
+    if (!me) return null;
+    let best: { id: EntityId; score: number } | null = null;
+    for (const e of s.latest.values()) {
+      if (e.kind !== "monster" || s.isDead(e.id)) continue;
+      const d = Math.hypot(e.pos.x - me.x, e.pos.y - me.y);
+      if (d > range) continue;
+      const score = d + (s.isTaggedByOther(e) ? 1000 : 0);
+      if (!best || score < best.score) best = { id: e.id, score };
+    }
+    return best?.id ?? null;
   }
 
   // --- Combat automatique ------------------------------------------------------

@@ -87,10 +87,10 @@ describe("compétences", () => {
     expect([1, 2, 3, 4].map((k) => session.slotSkill(k))).toEqual(["strike", "bash", "oak", null]);
   });
 
-  it("use_skill sur le monstre sélectionné, sinon survolé, sinon nulle (le serveur choisit)", () => {
+  it("use_skill sur le monstre sélectionné, sinon survolé, sinon le plus proche à portée", () => {
     const { sender, session } = readySession();
     expect(session.useSkill("strike")).toBe("sent");
-    expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "strike", target: null });
+    expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "strike", target: "m1" });
     session.hover("m2");
     session.useSkill("bash");
     expect(sender.last("use_skill")?.target).toBe("m2");
@@ -98,6 +98,21 @@ describe("compétences", () => {
     session.onMessage({ t: "self", self: selfState() }, 0);
     session.useSkill("strike");
     expect(sender.last("use_skill")?.target).toBe("m1");
+  });
+
+  it("aucun monstre à portée : rien n'est envoyé ; un monstre attribué à un autre passe après", () => {
+    const sender = new FakeSender();
+    const session = new GameSession(sender);
+    session.onMessage(welcome(), 0);
+    session.onMessage(snapshot(1, [entity("me", 5, 5), monster("far", 12, 12), monster("taken", 5.5, 5, "imp", { taggedBy: "other" })]), 0);
+    expect(session.useSkill("strike")).toBe("sent");
+    expect(sender.last("use_skill")?.target).toBe("taken");
+    session.onMessage(snapshot(2, [entity("me", 5, 5), monster("far", 12, 12), monster("free", 6, 5), monster("taken", 5.5, 5, "imp", { taggedBy: "other" })]), 0);
+    session.useSkill("strike", 5000);
+    expect(sender.last("use_skill")?.target).toBe("free");
+    session.onMessage(snapshot(3, [entity("me", 5, 5), monster("far", 12, 12)]), 0);
+    expect(session.useSkill("strike", 9000)).toBe("no_target");
+    expect(session.state.notices.at(-1)?.text).toBe("Frappe : aucun monstre à portée");
   });
 
   it("compétence sur soi : cible nulle ; sur un allié : allié sélectionné sinon soi", () => {

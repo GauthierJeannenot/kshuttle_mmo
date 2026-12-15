@@ -508,12 +508,8 @@ export class MockWorld {
     if (s.target === "self") target = c;
     else if (s.target === "ally") target = targetId ? this.entities.get(targetId) : c;
     else {
-      // Sans cible : celle de l'auto-combat, sinon le monstre vivant le plus proche à portée.
+      // Comme le vrai serveur (boucle-serveur) : une compétence offensive exige une cible.
       target = targetId ? this.entities.get(targetId) : undefined;
-      if (!targetId) {
-        target = c.autoTarget ? this.entities.get(c.autoTarget) : undefined;
-        if (!target || this.isDead(target)) target = this.nearestMonster(c.pos, s.range);
-      }
     }
     if (!target || this.isDead(target)) return this.reject(c, "use_skill", "invalid_target");
     if (s.target === "enemy" && target.kind !== "monster") return this.reject(c, "use_skill", "invalid_target");
@@ -726,20 +722,6 @@ export class MockWorld {
 
   isDead(e: Entity): boolean {
     return e.deadUntil !== null || e.hp <= 0;
-  }
-
-  private nearestMonster(pos: Vec2, range: number): Entity | undefined {
-    let best: Entity | undefined;
-    let bestD = range + 0.05;
-    for (const e of this.entities.values()) {
-      if (e.kind !== "monster" || this.isDead(e)) continue;
-      const d = dist(pos, e.pos);
-      if (d <= bestD) {
-        best = e;
-        bestD = d;
-      }
-    }
-    return best;
   }
 
   freeSpot(near: Vec2, spread: number): Vec2 {
