@@ -6,7 +6,7 @@
  * Les collisions et le déplacement viennent de `shared/simulation.ts`.
  */
 
-import type { MonsterTypeId, MonsterTypeInfo, Vec2, ZoneInfo } from "../../shared/protocol.ts";
+import type { MonsterTypeId, MonsterTypeInfo, Vec2, ZoneId, ZoneInfo } from "../../shared/protocol.ts";
 import { MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 import { DEFAULT_ZONE_ID, ZONES, type ZoneDef } from "./content/zones.ts";
 
@@ -15,11 +15,31 @@ export interface MonsterSpawn {
   pos: Vec2;
 }
 
+/** Destination d'une porte : zone cible et identifiant de la porte d'arrivée. */
+export interface GateLink {
+  to: ZoneId;
+  arrival: string;
+}
+
+/** Porte vers une autre zone : un groupe de tuiles de sol marquées par le même chiffre. */
+export interface Gate extends GateLink {
+  id: string;
+  /** Tuiles de la porte (coordonnées entières). */
+  tiles: Array<{ x: number; y: number }>;
+  /** Centre de la porte (pour l'afficher). */
+  center: Vec2;
+  /** Point d'arrivée de qui entre par l'autre côté : tuile de sol voisine, hors porte. */
+  landing: Vec2;
+  /** Nom de la zone cible (rempli par `checkGateLinks`), affiché sur la porte. */
+  toName?: string;
+}
+
 export interface Zone {
   info: ZoneInfo;
   /** Point d'apparition des joueurs (centre d'une tuile de sol). */
   playerSpawn: Vec2;
   monsterSpawns: MonsterSpawn[];
+  gates: Gate[];
 }
 
 /** Caractères de plan considérés comme obstacles. */
@@ -31,12 +51,14 @@ export function zoneFromMap(
   name: string,
   map: string[],
   spawns: Record<string, MonsterTypeId> = {},
+  links: Record<string, GateLink> = {},
 ): Zone {
   const height = map.length;
   const width = map[0]?.length ?? 0;
   const tiles: number[][] = [];
   let playerSpawn: Vec2 | null = null;
   const monsterSpawns: MonsterSpawn[] = [];
+  const gateTiles = new Map<string, Array<{ x: number; y: number }>>();
   for (let y = 0; y < height; y++) {
     const row = map[y]!;
     if (row.length !== width) throw new Error(`zone ${id} : ligne ${y} de longueur ${row.length}, ${width} attendu`);
@@ -45,6 +67,10 @@ export function zoneFromMap(
       const c = row[x]!;
       tileRow.push(OBSTACLES.has(c) ? 1 : 0);
       if (c === "P") playerSpawn = { x: x + 0.5, y: y + 0.5 };
+      if (/[1-9]/.test(c)) {
+        if (!links[c]) throw new Error(`zone ${id} : porte ${c} sans destination`);
+        gateTiles.set(c, [...(gateTiles.get(c) ?? []), { x, y }]);
+      }
       const type = spawns[c];
       if (type) {
         if (!MONSTER_TYPES_BY_ID.has(type)) throw new Error(`zone ${id} : type de monstre inconnu ${type}`);
@@ -54,7 +80,39 @@ export function zoneFromMap(
     tiles.push(tileRow);
   }
   if (!playerSpawn) throw new Error(`zone ${id} : aucun point d'apparition joueur (P)`);
-  return { info: { id, name, width, height, tiles, monsterTypes: monsterTypesOf(monsterSpawns) }, playerSpawn, monsterSpawns };
+  const gates: Gate[] = [];
+  for (const [gateId, link] of Object.entries(links)) {
+    const gt = gateTiles.get(gateId);
+    if (!gt) throw new Error(`zone ${id} : porte ${gateId} absente du plan`);
+    gates.push({ id: gateId, ...link, tiles: gt, center: centerOf(gt), landing: landingOf(gt, tiles, gateTiles) });
+  }
+  return { info: { id, name, width, height, tiles, monsterTypes: monsterTypesOf(monsterSpawns) }, playerSpawn, monsterSpawns, gates };
+}
+
+function centerOf(tiles: Array<{ x: number; y: number }>): Vec2 {
+  const x = tiles.reduce((s, t) => s + t.x, 0) / tiles.length + 0.5;
+  const y = tiles.reduce((s, t) => s + t.y, 0) / tiles.length + 0.5;
+  return { x, y };
+}
+
+/** Première tuile de sol voisine de la porte (4 directions), qui n'est pas elle-même une porte. */
+function landingOf(gate: Array<{ x: number; y: number }>, tiles: number[][], gateTiles: Map<string, Array<{ x: number; y: number }>>): Vec2 {
+  const isGate = (x: number, y: number) => [...gateTiles.values()].some((g) => g.some((t) => t.x === x && t.y === y));
+  for (const t of gate) {
+    for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
+      const x = t.x + dx;
+      const y = t.y + dy;
+      if (tiles[y]?.[x] === 0 && !isGate(x, y)) return { x: x + 0.5, y: y + 0.5 };
+    }
+  }
+  throw new Error("porte sans tuile de sol voisine");
+}
+
+/** Porte dont une tuile contient la position, s'il y en a une. */
+export function gateAt(zone: Zone, pos: Vec2): Gate | undefined {
+  const x = Math.floor(pos.x);
+  const y = Math.floor(pos.y);
+  return zone.gates.find((g) => g.tiles.some((t) => t.x === x && t.y === y));
 }
 
 /** Types de monstres présents dans la zone, dans l'ordre de leur premier point d'apparition. */
@@ -70,12 +128,30 @@ function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
 }
 
 export function zoneFromDef(def: ZoneDef): Zone {
-  return zoneFromMap(def.id, def.name, def.map, def.spawns);
+  return zoneFromMap(def.id, def.name, def.map, def.spawns, def.gates);
 }
 
 /** Zone de départ du jeu. */
 export function createDefaultZone(): Zone {
   return zoneFromDef(ZONES.find((z) => z.id === DEFAULT_ZONE_ID)!);
+}
+
+/** Toutes les zones du jeu, la zone de départ en premier. Vérifie que chaque porte a sa porte d'arrivée. */
+export function createAllZones(): Zone[] {
+  const zones = [...ZONES].sort((a, b) => Number(b.id === DEFAULT_ZONE_ID) - Number(a.id === DEFAULT_ZONE_ID)).map(zoneFromDef);
+  checkGateLinks(zones);
+  return zones;
+}
+
+export function checkGateLinks(zones: Zone[]): void {
+  for (const z of zones) {
+    for (const g of z.gates) {
+      const target = zones.find((t) => t.info.id === g.to);
+      if (!target) throw new Error(`zone ${z.info.id} : porte ${g.id} vers une zone inconnue ${g.to}`);
+      if (!target.gates.some((t) => t.id === g.arrival)) throw new Error(`zone ${z.info.id} : porte ${g.id} vers ${g.to}, porte d'arrivée ${g.arrival} absente`);
+      g.toName = target.info.name;
+    }
+  }
 }
 
 export function distance(a: Vec2, b: Vec2): number {

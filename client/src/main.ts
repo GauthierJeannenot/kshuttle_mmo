@@ -209,7 +209,14 @@ async function start(): Promise<void> {
   const canvas = renderer.renderer.domElement;
   const notSelf = (id: string | null) => (id && id !== state.you ? id : null);
   canvas.addEventListener("click", (e) => {
-    session.select(notSelf(renderer.pick(e.clientX, e.clientY)));
+    const id = notSelf(renderer.pick(e.clientX, e.clientY));
+    const picked = id ? state.latest.get(id) : undefined;
+    // PNJ immobile = porte vers une autre zone (seul PNJ du serveur pour l'instant) : on y va.
+    if (picked?.kind === "npc") {
+      session.moveTo(picked.pos);
+      return;
+    }
+    session.select(id);
   });
   canvas.addEventListener("mousemove", (e) => {
     const id = renderer.pick(e.clientX, e.clientY, (kind) => kind === "monster");

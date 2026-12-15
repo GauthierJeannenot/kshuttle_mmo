@@ -5,7 +5,8 @@
  * - `#` rocher ou falaise, `T` arbre, `~` eau : obstacles ;
  * - `.` sol, `=` pont (sol) ;
  * - `P` point d'apparition des joueurs ;
- * - une lettre de `spawns` : point d'apparition d'un monstre du type associé.
+ * - une lettre de `spawns` : point d'apparition d'un monstre du type associé ;
+ * - un chiffre de `gates` : porte vers une autre zone (plusieurs tuiles possibles).
  *
  * Ajouter une zone = ajouter une entrée à `ZONES` (le plan doit être rectangulaire).
  */
@@ -20,6 +21,8 @@ export interface ZoneDef {
   map: string[];
   /** Lettre du plan -> type de monstre qui apparaît là. */
   spawns: Record<string, MonsterTypeId>;
+  /** Chiffre du plan (1 à 9) -> porte vers une autre zone et porte d'arrivée là-bas. */
+  gates?: Record<string, { to: ZoneId; arrival: string }>;
 }
 
 /**

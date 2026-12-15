@@ -264,3 +264,57 @@ describe("intégration : auto-combat", () => {
     }
   });
 });
+
+describe("intégration : portes entre zones", () => {
+  it("entrer dans une porte fait changer de zone ; chat de zone et instantanés suivent ; la zone est sauvegardée", async () => {
+    // Deux salles reliées : la porte 1 de A mène à la porte 1 de B, et inversement.
+    const a = zoneFromMap("a", "Salle A", ["#####", "#P..1", "#####"], {}, { "1": { to: "b", arrival: "1" } });
+    const b = zoneFromMap("b", "Salle B", ["#####", "1..P#", "#####"], {}, { "1": { to: "a", arrival: "1" } });
+    const store = new MemoryCharacterStore();
+    const server = new GameServer({ port: 0, store, logger: silentLogger, zones: [a, b], manualTicks: true });
+    const port = await server.start();
+    const walker = await TestClient.connect(port);
+    const stayer = await TestClient.connect(port);
+    try {
+      walker.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Walker" });
+      const welcome = await walker.waitFor(is("welcome"));
+      stayer.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Stayer" });
+      await stayer.waitFor(is("welcome"));
+      assert.equal(welcome.zone.id, "a");
+      // Vers l'est jusqu'à la porte (x = 4).
+      // Par petits paquets, pour rester sous la limite de débit.
+      for (let seq = 1; seq <= 24; seq += 4) {
+        for (let k = 0; k < 4; k++) walker.send({ t: "move", seq: seq + k, dir: { x: 1, y: 0 } });
+        await new Promise((r) => setTimeout(r, 30));
+        for (let i = 0; i < 4; i++) server.runTick();
+        if (walker.received.some((m) => m.t === "zone_change")) break;
+      }
+      const change = await walker.waitFor(is("zone_change"));
+      assert.equal(change.zone.id, "b");
+      // Arrivée à côté de la porte 1 de B (x = 1.5), pas dessus (sinon on repartirait aussitôt) ;
+      // les `move` encore en file continuent vers l'est.
+      const before = walker.received.length;
+      for (let i = 0; i < 2; i++) server.runTick();
+      const snap = await walker.waitFor(is("snapshot"), { fromIndex: before });
+      const me = snap.entities.find((e) => e.id === welcome.you)!;
+      assert.equal(me.pos.y, 1.5);
+      assert.ok(me.pos.x >= 1.5 && me.pos.x < 2.5, `x = ${me.pos.x}`);
+      assert.ok(snap.entities.some((e) => e.kind === "npc" && e.name === "Vers Salle A"), "la porte est visible");
+      assert.ok(!snap.entities.some((e) => e.name === "Stayer"), "l'autre zone n'est pas dans l'instantané");
+      // Le chat de zone ne traverse pas les zones ; le global, si.
+      stayer.send({ t: "chat", channel: "zone", text: "ici A" });
+      stayer.send({ t: "chat", channel: "global", text: "à tous" });
+      await stayer.waitFor((m): m is Extract<ServerMessage, { t: "chat" }> => m.t === "chat" && m.channel === "global");
+      await walker.waitFor((m): m is Extract<ServerMessage, { t: "chat" }> => m.t === "chat" && m.channel === "global");
+      assert.ok(!walker.received.some((m) => m.t === "chat" && m.channel === "zone"));
+      walker.close();
+      await walker.waitClose();
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(store.byId(Number(welcome.you.slice(1)))!.data.zone, "b");
+    } finally {
+      walker.close();
+      stayer.close();
+      await server.stop();
+    }
+  });
+});

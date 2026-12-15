@@ -48,10 +48,16 @@ import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
 import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
 import { defaultSkillOrder, SKILLS_BY_ID, type SkillDef } from "./content/skills.ts";
 import { findPath } from "./pathfinding.ts";
-import { distance, type Zone } from "./zone.ts";
+import { distance, gateAt, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
 export type PrivateMessage = Extract<ServerMessage, { t: "loot" }>;
+
+/** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
+export interface ZoneTransfer {
+  playerId: EntityId;
+  gate: Gate;
+}
 
 /** Renfort actif ; `until` en temps de simulation (s), converti en temps serveur dans `self`. */
 interface Buff {
@@ -79,6 +85,8 @@ export interface Player {
   lastDamagedAt: number;
   /** Dernière frappe donnée à un monstre (temps de simulation). */
   lastAttackAt: number;
+  /** Porte sur laquelle se trouve le joueur : on ne passe une porte qu'en y entrant. */
+  onGate: string | null;
   /** Dernières valeurs envoyées dans `self`, pour renvoyer `self` quand elles changent. */
   sentInCombat: boolean;
   sentAutoTarget: EntityId | null;
@@ -165,6 +173,7 @@ export class World {
   private readonly monsters = new Map<EntityId, Monster>();
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
+  private transfers: ZoneTransfer[] = [];
   private readonly rng: () => number;
   private nextMonsterId = 1;
 
@@ -210,6 +219,7 @@ export class World {
       respawnAt: null,
       lastDamagedAt: -Infinity,
       lastAttackAt: -Infinity,
+      onGate: gateAt(this.zone, pos)?.id ?? null,
       sentInCombat: false,
       sentAutoTarget: null,
       moveQueue: [],
@@ -502,7 +512,13 @@ export class World {
     this.time += dt;
     this.tick++;
 
-    for (const p of this.players.values()) this.updatePlayer(p, dt);
+    for (const p of this.players.values()) {
+      this.updatePlayer(p, dt);
+      // Entrer dans une porte (et non y rester) fait changer de zone ; un joueur K.O. ne passe pas.
+      const gate = p.respawnAt === null ? gateAt(this.zone, p.pos) : undefined;
+      if (gate && p.onGate !== gate.id) this.transfers.push({ playerId: p.id, gate });
+      p.onGate = gate?.id ?? null;
+    }
     for (const m of this.monsters.values()) {
       if (m.respawnAt !== null) {
         if (this.time >= m.respawnAt) this.respawnMonster(m);
@@ -531,6 +547,19 @@ export class World {
         role: p.data.role,
       });
     }
+    // Portes : affichées comme des PNJ immobiles (le contrat n'a pas encore de type dédié).
+    for (const g of this.zone.gates) {
+      out.push({
+        id: `gate${g.id}`,
+        kind: "npc",
+        name: `Vers ${g.toName ?? g.to}`,
+        pos: { x: round3(g.center.x), y: round3(g.center.y) },
+        facing: 0,
+        hp: 1,
+        maxHp: 1,
+        level: 0,
+      });
+    }
     for (const m of this.monsters.values()) {
       out.push({
         id: m.id,
@@ -552,6 +581,13 @@ export class World {
   drainEvents(): GameEvent[] {
     const out = this.events;
     this.events = [];
+    return out;
+  }
+
+  /** Changements de zone demandés depuis le dernier appel. */
+  drainTransfers(): ZoneTransfer[] {
+    const out = this.transfers;
+    this.transfers = [];
     return out;
   }
 
