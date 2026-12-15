@@ -1,7 +1,12 @@
 # Serveur
 
-Serveur de jeu Node.js 24 + TypeScript, WebSocket, qui fait autorité. Il suit
-`shared/protocol.ts` ; ses interprétations du contrat sont dans [NOTES-PROTOCOLE.md](NOTES-PROTOCOLE.md).
+Serveur de jeu Node.js 24 + TypeScript, WebSocket, qui fait autorité. Il suit le contrat v2
+(`shared/protocol.ts`, `shared/simulation.ts`) ; ses interprétations et ses demandes de
+changement du contrat sont dans [NOTES-PROTOCOLE.md](NOTES-PROTOCOLE.md).
+
+« Boucle de base » : une zone (Járnviðr, le Bois de Fer, niveaux 1 à 10) avec trois types de
+monstres, 4 compétences par rôle, combat automatique exécuté par le serveur, XP et niveaux,
+points d'attributs, butin, inventaire et équipement, le tout sauvegardé dans PostgreSQL.
 
 ## Prérequis
 
@@ -24,7 +29,8 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
-Le serveur écoute sur `ws://localhost:8080` (variable `PORT` pour changer). `npm run db:down` arrête la base.
+Le serveur écoute sur `ws://localhost:8080` (variable `PORT` pour changer) et applique les
+migrations de la base au démarrage. `npm run db:down` arrête la base.
 
 ## Scripts
 
@@ -33,17 +39,31 @@ Le serveur écoute sur `ws://localhost:8080` (variable `PORT` pour changer). `np
 | `npm run dev` | Serveur avec rechargement automatique (tsx watch). |
 | `npm run build` puis `npm start` | Compilation dans `dist/` puis exécution. |
 | `npm run typecheck` | Vérification des types. |
-| `npm test` | Tests (validation, collisions, combat, intégration WebSocket). Le test PostgreSQL ne tourne que si `TEST_DATABASE_URL` est défini. |
+| `npm test` | Tous les tests. Ceux de PostgreSQL ne tournent que si `TEST_DATABASE_URL` est défini (par ex. `postgres://mmo:mmo@localhost:5432/mmo`). |
+| `npm run balance` | Simule un joueur seul en auto-combat pour chaque rôle et affiche le temps pour atteindre chaque niveau. |
 
 ## Organisation
 
 | Fichier | Rôle |
 |---|---|
-| `src/config.ts` | Toutes les valeurs de réglage (vitesses, PV, dégâts, portées, délais, débits). |
 | `src/main.ts` | Point d'entrée : environnement, base, démarrage, arrêt propre. |
-| `src/gateway.ts` | WebSocket : poignée de main, validation, limitation de débit, boucle de ticks, diffusion. |
-| `src/validate.ts` | Validation stricte des messages entrants. |
-| `src/world.ts` | Simulation : déplacements, monstres (errance, riposte), combat, mort, réapparition. |
-| `src/zone.ts` | Zone d'essai (plan textuel) et collisions contre les tuiles. |
-| `src/persistence.ts` | Personnages dans PostgreSQL (jeton stocké sous forme d'empreinte). |
-| `src/rateLimit.ts` | Seau à jetons. |
+| `src/gateway.ts` | WebSocket : poignée de main, validation, débit, boucle à pas fixe, diffusion, sauvegardes. |
+| `src/validate.ts` | Validation stricte des messages entrants (forme seulement). |
+| `src/world.ts` | Simulation : file des `move`, `move_to`, compétences, auto-combat, monstres, attribution, XP, butin. |
+| `src/character.ts` | Règles pures du personnage : stats dérivées, XP, points, inventaire, équipement. |
+| `src/pathfinding.ts` | Recherche de chemin A* sur la grille, lissage. |
+| `src/zone.ts` | Construction d'une zone depuis son plan textuel. |
+| `src/persistence.ts` | Personnages et objets dans PostgreSQL (jeton stocké sous forme d'empreinte). |
+| `src/migrations.ts` | Migrations du schéma, appliquées au démarrage. |
+| `src/config.ts` | Réglages techniques (délais, repos, régénération, recherche de chemin). |
+| `src/content/` | **Contenu de jeu**, un fichier par sorte : `zones.ts` (plans), `monsters.ts`, `items.ts`, `loot.ts`, `skills.ts`, `progression.ts` (courbe d'XP, stats par rôle). |
+
+## Ajouter du contenu
+
+- **Monstre** : une entrée dans `content/monsters.ts`, sa table dans `content/loot.ts`, une lettre
+  dans `spawns` d'une zone et cette lettre sur le plan.
+- **Objet** : une entrée dans `content/items.ts`, puis le référencer dans une table de butin.
+- **Compétence** : une entrée dans `content/skills.ts` (rôle, niveau, portée, recharge, effet).
+- **Zone** : une entrée dans `content/zones.ts` (plan rectangulaire, `P` = apparition des joueurs).
+- Les tests de `test/zone.test.ts` vérifient plans, accessibilité des monstres et tables de butin ;
+  `test/balance.test.ts` vérifie le rythme de progression.
