@@ -60,7 +60,7 @@ interface RoleGrowth {
 export const ROLE_GROWTH: Record<Role, RoleGrowth> = {
   guardian: {
     base: { maxHp: 150, attack: 11, defense: 8, power: 4, heal: 4 },
-    perLevel: { maxHp: 18, attack: 2, defense: 1.5, power: 0.8, heal: 0.8 },
+    perLevel: { maxHp: 18, attack: 1.6, defense: 1.5, power: 0.8, heal: 0.8 },
   },
   striker: {
     base: { maxHp: 105, attack: 12, defense: 4, power: 8, heal: 3 },

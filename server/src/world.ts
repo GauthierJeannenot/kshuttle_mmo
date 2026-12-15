@@ -603,7 +603,8 @@ export class World {
       if (ally.kind !== "player" || ally.respawnAt !== null) return "invalid_target";
       resolved = ally;
     } else {
-      if (!target || target.kind !== "monster" || target.respawnAt !== null) return "invalid_target";
+      // Un monstre qui rentre chez lui (poursuite abandonnée) ne peut pas être frappé.
+      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.returning) return "invalid_target";
       resolved = target;
     }
     if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
@@ -713,8 +714,9 @@ export class World {
     return targets === "all" || targets.includes(m.type.id);
   }
 
+  /** Vivant et attaquable (pas en train de rentrer à son point d'apparition). */
   private isAlive(m: Monster | undefined): m is Monster {
-    return !!m && m.respawnAt === null;
+    return !!m && m.respawnAt === null && !m.returning;
   }
 
   /**

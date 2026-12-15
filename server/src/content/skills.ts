@@ -29,7 +29,7 @@ export const SKILLS: SkillDef[] = [
     range: 1.6,
     cooldownMs: 1000,
     target: "enemy",
-    effect: { kind: "damage", base: 6, attackRatio: 1, powerRatio: 0 },
+    effect: { kind: "damage", base: 9, attackRatio: 1.25, powerRatio: 0 },
   },
   {
     id: "oak_wall",
@@ -49,7 +49,7 @@ export const SKILLS: SkillDef[] = [
     range: 1.6,
     cooldownMs: 6000,
     target: "enemy",
-    effect: { kind: "damage", base: 14, attackRatio: 1.8, powerRatio: 0.4 },
+    effect: { kind: "damage", base: 18, attackRatio: 2.2, powerRatio: 0.4 },
   },
   {
     id: "ember_vow",
