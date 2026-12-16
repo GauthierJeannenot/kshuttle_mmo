@@ -1,5 +1,9 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.1 (`PROTOCOL_VERSION` 3).
+ * Contrat de protocole client <-> serveur — version 2.2 (`PROTOCOL_VERSION` 4).
+ *
+ * Nouveautés de la 2.2 : potions (`use_item`, recharge des potions, soin de potion),
+ * boutique (`buy`, `welcome.shop`, refus `not_enough_currency`), monnaie gagnée (`loot.currency`),
+ * description des consommables.
  *
  * Nouveautés de la 2.1 : changement de rôle (`set_role`), types de monstres de la zone,
  * cible de l'auto-combat, monstres inattaquables qui rentrent (`evading`), recharge globale,
@@ -17,7 +21,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
 export const GLOBAL_COOLDOWN_MS = 500;
@@ -50,6 +54,8 @@ export const LIMITS = {
   moveQueueMax: 10,
   /** Délai pour envoyer `hello` après l'ouverture. */
   helloTimeoutMs: 10_000,
+  /** Quantité maximale d'un même article par achat (`buy`). */
+  buyMax: 99,
 } as const;
 
 /** Codes de fermeture WebSocket (plage applicative). */
@@ -171,6 +177,23 @@ export interface ItemInstance {
   slot?: EquipSlot;
   /** Équipement seulement : statistiques de base fixes puis bonus aléatoire, déjà additionnés par stat. */
   stats?: Partial<Record<StatName, number>>;
+  /** Consommables seulement : texte d'aide chiffré (même texte que l'offre de la boutique). */
+  description?: string;
+}
+
+/**
+ * Article de la boutique, envoyé dans `welcome`. La boutique est ouverte partout, vend
+ * des consommables contre de la monnaie courante (`SelfState.currency`) et ne rachète rien.
+ */
+export interface ShopOffer {
+  item: ItemDefId;
+  name: string;
+  /** Texte d'aide chiffré (ex. « Rend 250 PV. Recharge des potions : 10 s »). */
+  description: string;
+  /** Prix unitaire, en monnaie courante. */
+  price: number;
+  /** Niveau requis pour utiliser l'objet (l'achat reste libre). */
+  minLevel: number;
 }
 
 export type StatName = "maxHp" | "attack" | "defense" | "power" | "heal";
@@ -181,7 +204,11 @@ export interface AutoCombatConfig {
   skillOrder: SkillId[];
   /** Monstres autorisés : tous ceux de la zone, ou une sélection de types. */
   targets: "all" | MonsterTypeId[];
-  /** Potion automatique sous ce pourcentage de PV (1 à 99) ; `null` = jamais. */
+  /**
+   * Potion automatique sous ce pourcentage de PV (1 à 99) ; `null` = jamais.
+   * Le serveur boit alors, si la recharge des potions le permet, la potion la plus forte
+   * que le joueur possède et peut utiliser.
+   */
   potionBelowPct: number | null;
 }
 
@@ -211,6 +238,11 @@ export interface SelfState {
   cooldownsUntil: Record<SkillId, number>;
   /** Fin de la recharge globale (`GLOBAL_COOLDOWN_MS`), temps serveur. */
   globalCooldownUntil: number;
+  /**
+   * Fin de la recharge commune des potions, temps serveur (0 = prête).
+   * Boire une potion ne déclenche pas la recharge globale des compétences.
+   */
+  itemCooldownUntil: number;
   /** Renforts actifs, déjà inclus dans `stats`. */
   buffs: ActiveBuff[];
   /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_role`). */
@@ -260,6 +292,17 @@ export type ClientMessage =
    * Les vrais préréglages (compétences, équipement, attributs) viendront plus tard.
    */
   | { t: "set_role"; role: Role }
+  /**
+   * Utiliser un consommable de l'inventaire (une unité de la pile).
+   * Refus : `invalid_item` (absent ou pas un consommable), `not_unlocked` (niveau requis),
+   * `cooldown` (recharge des potions), `dead`.
+   */
+  | { t: "use_item"; item: ItemUid }
+  /**
+   * Acheter `quantity` unités d'un article de la boutique (entier de 1 à `LIMITS.buyMax`).
+   * Refus : `invalid_item` (pas en boutique), `not_enough_currency`, `inventory_full`, `dead`.
+   */
+  | { t: "buy"; item: ItemDefId; quantity: number }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -277,7 +320,8 @@ export type RejectReason =
   | "invalid_item"
   | "not_enough_points"
   | "inventory_full"
-  | "in_combat";
+  | "in_combat"
+  | "not_enough_currency";
 
 export type ServerMessage =
   | {
@@ -294,6 +338,8 @@ export type ServerMessage =
       pointValues: Record<StatName, number>;
       /** Taille de l'inventaire, en emplacements. */
       inventorySize: number;
+      /** Articles de la boutique. */
+      shop: ShopOffer[];
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
@@ -305,13 +351,17 @@ export type ServerMessage =
   | { t: "self"; self: SelfState }
   /** Inventaire complet, à chaque changement. */
   | { t: "inventory"; items: ItemInstance[] }
-  /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
-  | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
+  /**
+   * Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein.
+   * `currency` = monnaie courante gagnée sur ce monstre (déjà comptée dans `self`).
+   */
+  | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[]; currency?: number }
   /** Une intention a été refusée. */
   | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
   | { t: "chat"; channel: ChatChannel; from: string; text: string }
   /** Diffusés à toute la zone, au tick où ils se produisent. */
-  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId }
+  /** `skill` = compétence à l'origine ; `item` = potion à l'origine d'un soin (`source` = celui qui l'a bue). */
+  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId; item?: ItemDefId }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
   | { t: "event"; kind: "respawn"; target: EntityId }
