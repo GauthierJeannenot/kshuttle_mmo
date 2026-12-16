@@ -1094,7 +1094,8 @@ export interface AutoCombatConfig {
   cureAilments: StatusAilment[];
   /**
    * Boss (2.13) : `avoid` (par défaut) = l'auto-combat n'attaque jamais un boss ni ses serviteurs ; `focus` = quand
-   * un boss vivant est dans la zone de chasse et à `BOSS_FOCUS_RANGE` tuiles au plus, l'auto-combat n'attaque que lui.
+   * un boss vivant est dans la zone de chasse et à `BOSS_FOCUS_RANGE` tuiles au plus, l'auto-combat n'attaque que lui,
+   * sauf légitime défense : un monstre ordinaire qui attaque le joueur passe d'abord, puis il revient au boss.
    * L'auto-combat ne se déplace jamais de lui-même vers un boss plus lointain. Un `focus` manuel reste toujours permis.
    */
   bosses: "avoid" | "focus";

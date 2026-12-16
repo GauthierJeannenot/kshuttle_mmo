@@ -184,4 +184,16 @@ describe("boss de zone", () => {
     assert.equal(p.stats.derived.weaponAtk, before);
     assert.equal(world.selfState(p, 1_000_000).broken, undefined);
   });
+
+  it("focus : légitime défense contre un monstre ordinaire qui attaque, puis retour au boss", () => {
+    const { world, boss, add } = setup();
+    const p = add(1);
+    world.setAutoConfig(p.id, { ...p.data.autoCombat.config, bosses: "focus" });
+    const wight = world.allMonsters().find((m) => m.type.id === "moss_wight")!;
+    wight.pos = { x: p.pos.x + 1, y: p.pos.y };
+    wight.aggroTarget = p.id;
+    assert.equal(world.chooseTarget(p)?.id, wight.id);
+    wight.aggroTarget = null;
+    assert.equal(world.chooseTarget(p)?.id, boss.id);
+  });
 });
