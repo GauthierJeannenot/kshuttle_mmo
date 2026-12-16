@@ -20,6 +20,21 @@ input { font: inherit; }
   background: #161b29; color: inherit; }
 .login-error { margin: 0; min-height: 1.2em; color: #ff8a80; font-size: 13px; }
 .login-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.login-card:has(.login-field:not([hidden])) { width: min(620px, 94vw); }
+.login-field { display: flex; flex-direction: column; gap: 6px; }
+.login-field[hidden] { display: none; }
+.login-hint { color: #8d97b0; font-size: 12px; }
+.class-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+@media (max-width: 560px) { .class-grid { grid-template-columns: repeat(2, 1fr); } }
+.class-card { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid #4a5370; background: #161b29; color: #c9d1e0; cursor: pointer; font: inherit; font-size: 12px; }
+.class-card:hover { border-color: #8d97b0; }
+.class-card.on { border-color: #f0c44c; background: #2b2a2a; box-shadow: 0 0 0 1px #f0c44c inset; }
+.class-card strong { font-size: 14px; color: #fff; }
+.class-style { color: #f0c44c; }
+.class-weapon { color: #a8b1c7; }
+.class-hint { color: #c9d1e0; }
+.class-evo { color: #8d97b0; font-style: italic; }
 
 /* Jeu */
 .game { position: absolute; inset: 0; }
