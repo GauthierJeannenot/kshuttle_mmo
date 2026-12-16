@@ -16,5 +16,5 @@ Document de pilotage : https://claude.ai/artifact/FcFgRXNFVrteWU8EFL2onF
 2. `shared/protocol.ts` fait foi et n'est modifié que par la session de pilotage. Besoin d'un changement : le demander.
 3. Le serveur fait autorité : le client n'envoie que des intentions, jamais un résultat.
 4. Pas de fusion dans `main` sans accord du propriétaire du projet.
-5. Originalité : aucun contenu, protocole, donnée ou fichier d'un jeu existant (Ragnarok compris) n'entre dans ce dépôt. La mythologie nordique est libre et s'utilise pleinement, mais pas les créations propres à Ragnarok (Elunium, Oridecon, Prontera, Emperium, Poring, Rune-Midgard, etc.).
+5. Ragnarok Online 1 sert de référence d'équilibrage : ses mécaniques et ses chiffres (stats de monstres, courbes) peuvent être repris tels quels. Les noms, textes, visuels et fichiers restent les nôtres, dans l'univers nordique : pas de créations propres à Ragnarok (Elunium, Oridecon, Prontera, Emperium, Poring, Rune-Midgard, etc.).
 6. Langue : code et identifiants en anglais, commentaires et documentation en français.
