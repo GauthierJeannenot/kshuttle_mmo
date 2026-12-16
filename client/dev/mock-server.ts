@@ -25,7 +25,7 @@ import {
   type Build,
   type ServerMessage,
 } from "../../shared/protocol";
-import { SHOP } from "./mock/content";
+import { makeRecipes, SHOP } from "./mock/content";
 import { MockParties } from "./mock/party";
 import { validateClientMessage } from "./mock/validate";
 import { INVENTORY_SIZE, MockWorld, STORAGE_SIZE, type Character } from "./mock/world";
@@ -156,6 +156,7 @@ function handle(c: Client, msg: ClientMessage): void {
       shop: structuredClone(SHOP),
       storage: structuredClone(character.storage),
       storageSize: STORAGE_SIZE,
+      recipes: makeRecipes(character.level, character.attributes.dex, character.attributes.luk),
     });
     chatAll("Serveur factice", `${character.name} entre dans la zone.`);
     return;

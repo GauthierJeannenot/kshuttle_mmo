@@ -11,6 +11,7 @@ import {
   type ChatChannel,
   type ClientMessage,
   type EntityId,
+  type Element,
   type EquipSlot,
   type ItemUid,
   type Build,
@@ -313,6 +314,28 @@ export class GameSession {
     if (check === "invalid") return "invalid";
     if (check === "currency") return this.localReject("not_enough_currency", now, "currency");
     return this.send({ t: "buy", item, quantity }) ? "sent" : "offline";
+  }
+
+  // --- Itémisation (contrat 2.9) : fabrication, raffinage, affixes, âmes, recyclage ---
+
+  craft(recipe: string, stars: number, element?: Element): boolean {
+    return this.send({ t: "craft", recipe, stars, ...(element ? { element } : {}) });
+  }
+
+  refine(item: ItemUid): boolean {
+    return this.send({ t: "refine", item });
+  }
+
+  forgeAffix(item: ItemUid): boolean {
+    return this.send({ t: "forge_affix", item });
+  }
+
+  insertSoul(soul: ItemUid, item: ItemUid): boolean {
+    return this.send({ t: "insert_soul", soul, item });
+  }
+
+  salvage(item: ItemUid, quantity: number): boolean {
+    return this.send({ t: "salvage", item, quantity });
   }
 
   /** Coffre : déposer ou reprendre `quantity` unités d'un objet (près du gardien, vérifié par le serveur). */

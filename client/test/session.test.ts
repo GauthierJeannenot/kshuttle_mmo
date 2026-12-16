@@ -302,12 +302,18 @@ describe("objets, attributs et chat", () => {
     session.toggleAutoTarget("imp");
     session.setAutoConfig({ skillOrder: ["strike"], targets: ["imp"], potionBelowPct: 40, restBelowPct: 50 });
     session.equip("it1");
-    session.unequip("head");
+    session.unequip("head_top");
+    session.craft("eq_ash_sword", 1, "fire");
+    session.craft("eq_ash_sword", 0);
+    session.refine("it1");
+    session.forgeAffix("it1");
+    session.insertSoul("it2", "it1");
+    session.salvage("it1", 1);
     session.raiseAttribute("int");
     session.sit(true);
     session.chat("global", "salut");
     for (const m of sender.sent) expect(validateClientMessage(JSON.parse(JSON.stringify(m)))).toBeNull();
-    expect(new Set(sender.sent.map((m) => m.t)).size).toBeGreaterThanOrEqual(11);
+    expect(new Set(sender.sent.map((m) => m.t)).size).toBeGreaterThanOrEqual(16);
   });
 });
 
