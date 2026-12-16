@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "dev", "vite.config.ts", "../shared"]
+  "include": ["src", "test", "dev", "e2e", "vite.config.ts", "playwright.config.ts", "../shared"]
 }
