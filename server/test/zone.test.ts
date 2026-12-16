@@ -10,7 +10,7 @@ import { findPath } from "../src/pathfinding.ts";
 import { checkGateLinks, createAllZones, createDefaultZone, gateAt, zoneFromDef, zoneFromMap } from "../src/zone.ts";
 
 describe("zones et contenu", () => {
-  it("la grille dit la nature des obstacles : rocher, arbre, eau (contrat 2.13)", () => {
+  it("la grille dit la nature des obstacles : rocher, arbre, eau (contrat 2.10)", () => {
     const z = zoneFromDef({ id: "t", name: "T", levels: [1, 1], spawns: {}, map: ["#T~", "#P#", "###"] });
     assert.deepEqual(z.info.tiles[0], [TILE.rock, TILE.tree, TILE.water]);
     assert.equal(z.info.tiles[1]![1], TILE.floor);

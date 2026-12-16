@@ -8,7 +8,7 @@ import { DECOR_MANIFEST } from "../src/render/decor-manifest";
 import { openZone } from "./helpers";
 
 describe("décor de zone", () => {
-  it("lit la nature des tuiles (contrat 2.13), valeur inconnue = rocher", () => {
+  it("lit la nature des tuiles (contrat 2.10), valeur inconnue = rocher", () => {
     const zone = openZone(6, 6);
     zone.tiles[2]![2] = TILE.tree;
     zone.tiles[2]![3] = TILE.water;

@@ -1,9 +1,8 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.13 (`PROTOCOL_VERSION` 15).
+ * Contrat de protocole client <-> serveur — version 2.10 (`PROTOCOL_VERSION` 12).
  *
- * Nouveautés de la 2.13 : nature des obstacles dans la grille de zone (`ZoneInfo.tiles`, `TILE`),
+ * Nouveautés de la 2.10 : nature des obstacles dans la grille de zone (`ZoneInfo.tiles`, `TILE`),
  * pour que le client place arbres, rochers et eau. Rétrocompatible : toute valeur ≠ 0 reste un obstacle.
- * (Les numéros 2.10 à 2.12 sont réservés à des lots en cours.)
  *
  * Nouveautés de la 2.9 : itémisation de Ragnarok pre-renewal. Dix emplacements (`EquipSlot`,
  * `EquipLocation`), objets fixes réservés par build avec niveau requis (`EquipInfo`, refus `wrong_build`),
@@ -68,7 +67,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 12;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
