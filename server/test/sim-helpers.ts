@@ -3,8 +3,8 @@
  * à son niveau, comme le ferait un joueur réel (la sélection de monstres change souvent).
  */
 
-import type { Build, ItemDefId, ItemInstance, MonsterTypeId, StatName, ZoneId } from "../../shared/protocol.ts";
-import { addXp, createItem, newCharacterData } from "../src/character.ts";
+import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, type Attribute, type Build, type ItemDefId, type ItemInstance, type MonsterTypeId, type ZoneId } from "../../shared/protocol.ts";
+import { addXp, createItem, newCharacterData, unspent, type CharacterData } from "../src/character.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { World } from "../src/world.ts";
@@ -43,9 +43,39 @@ export interface BotOptions {
   seed?: number;
 }
 
-/** Statistique principale d'un rôle (où vont les points). */
-export function mainStat(build: Build): StatName {
-  return build === "runecaster" || build === "volva" ? "power" : "attack";
+/**
+ * Répartition visée par build, façon joueurs de Ragnarok (poids relatifs des attributs) :
+ * le bot monte toujours l'attribut le plus en retard sur ces proportions.
+ */
+export const BOT_BUILDS: Record<Build, Partial<Record<Attribute, number>>> = {
+  bulwark: { vit: 3, str: 2, dex: 1 },
+  thunder: { str: 3, vit: 2, dex: 1 },
+  hunter: { dex: 3, agi: 2, luk: 1 },
+  runecaster: { int: 3, dex: 2, vit: 2 },
+  volva: { int: 3, vit: 2, dex: 1 },
+  valkyrie: { str: 2, vit: 2, int: 1, dex: 1 },
+};
+
+/** Dépense les points du build actif selon `BOT_BUILDS`, un cran à la fois. Renvoie les crans montés par attribut. */
+export function botAllocate(data: CharacterData): Partial<Record<Attribute, number>> {
+  const weights = BOT_BUILDS[data.build];
+  const raised: Partial<Record<Attribute, number>> = {};
+  for (;;) {
+    let best: Attribute | null = null;
+    let bestRatio = Infinity;
+    for (const a of ATTRIBUTES) {
+      const w = weights[a] ?? 0;
+      if (w <= 0 || data.attributes[a] >= ATTRIBUTE_MAX) continue;
+      const ratio = data.attributes[a] / w;
+      if (ratio < bestRatio) {
+        best = a;
+        bestRatio = ratio;
+      }
+    }
+    if (!best || attributeCost(data.attributes[best]) > unspent(data)) return raised;
+    data.attributes[best]++;
+    raised[best] = (raised[best] ?? 0) + 1;
+  }
 }
 
 /** Valeur grossière d'un objet pour le bot : somme des statistiques, PV comptés pour 1/6. */
@@ -70,13 +100,17 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
   while (data.level < startLevel) addXp(data, xpToNext(data.level) - data.xp);
   data.xp = 0;
   data.hp = Number.MAX_SAFE_INTEGER; // ramené aux PV max par addPlayer
-  for (const def of opts.gear ?? []) {
+  // Arme de départ (comme le Couteau des novices de Ragnarok) quand aucun équipement n'est donné.
+  const gear = opts.gear ?? [role === "runecaster" || role === "volva" ? "seidr_wand" : "ash_blade"];
+  for (const def of gear) {
     const item = createItem(def, { rarity: "common", rng: () => 0 });
     if (item.slot) data.equipment[item.slot] = item;
   }
+  botAllocate(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
   let currentTargets = "";
+  let lastLevel = p.data.level;
   const stopAt = opts.stopAtLevel ?? 10;
   const run: BotRun = { levelTimes: new Map(), deaths: 0, kills: 0, loot: 0, finalLevel: startLevel };
   const ticks = minutes * 60 * 20;
@@ -84,10 +118,14 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
     const t = targetsForLevel(p.data.level);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
-      world.setAutoConfig(p.id, { skillOrder: [], targets: t, potionBelowPct: null });
+      world.setAutoConfig(p.id, { skillOrder: [], targets: t, potionBelowPct: null, restBelowPct: 50 });
     }
-    // Répartition simple des points : tout dans la statistique principale du rôle.
-    if (p.data.unspentPoints > 0) world.assignPoints(p.id, mainStat(role), p.data.unspentPoints);
+    // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
+    if (lastLevel !== p.data.level) {
+      lastLevel = p.data.level;
+      const copy = structuredClone(p.data);
+      for (const [a, n] of Object.entries(botAllocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
+    }
     world.step();
     for (const ev of world.drainEvents()) {
       if (ev.kind === "level_up") run.levelTimes.set(ev.level, world.time);

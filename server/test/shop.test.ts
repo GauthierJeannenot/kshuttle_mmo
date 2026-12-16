@@ -35,7 +35,7 @@ function ticks(world: World, n: number) {
 
 describe("potions", () => {
   it("use_item soigne, consomme une unité, lance la recharge des potions sans recharge globale", () => {
-    const { world, p } = setup();
+    const { world, p } = setup({ level: 20 });
     const potion = give(p, "mead_sip", 2);
     p.hp = 3;
     p.lastDamagedAt = world.time; // pas de régénération pendant le test
@@ -59,9 +59,9 @@ describe("potions", () => {
     const { world, p } = setup();
     const potion = give(p, "mead_horn", 1);
     p.data.level = 10;
-    p.hp = world.effectiveStats(p).maxHp - 5;
+    p.hp = world.maxHpOf(p) - 5;
     assert.equal(world.useItem(p.id, potion.uid), "ok");
-    assert.equal(p.hp, world.effectiveStats(p).maxHp);
+    assert.equal(p.hp, world.maxHpOf(p));
     assert.equal(world.drainEvents().find((e) => e.kind === "heal")?.amount, 5);
   });
 
@@ -84,8 +84,8 @@ describe("potions", () => {
     give(p, "heidrun_mead", 3); // niveau 20 requis : ignorée
     const m = world.allMonsters()[0] as Monster;
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: [], potionBelowPct: 40 });
-    const maxHp = world.effectiveStats(p).maxHp;
+    world.setAutoConfig(p.id, { skillOrder: [], targets: [], potionBelowPct: 40, restBelowPct: null });
+    const maxHp = world.maxHpOf(p);
     p.hp = maxHp * 0.3;
     world.step();
     assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0, "aucun monstre ne l'attaque : pas de potion");
@@ -109,12 +109,12 @@ describe("potions", () => {
     const m = world.allMonsters()[0] as Monster;
     m.aggroTarget = p.id;
     m.nextAttackAt = Infinity;
-    world.setAutoConfig(p.id, { skillOrder: [], targets: [], potionBelowPct: 50 });
+    world.setAutoConfig(p.id, { skillOrder: [], targets: [], potionBelowPct: 50, restBelowPct: null });
     p.hp = 10;
     world.step();
     assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0);
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: [], potionBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], targets: [], potionBelowPct: null, restBelowPct: null });
     world.step();
     assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0);
   });

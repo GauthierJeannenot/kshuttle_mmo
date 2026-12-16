@@ -1,8 +1,8 @@
 /**
  * Inventaire et équipement, sans rendu : tri, comparaison avec l'objet porté, résumés.
  */
-import type { EquipSlot, ItemInstance, SelfState, StatName } from "../../../shared/protocol";
-import { RARITY_RANK, SLOT_ORDER, STAT_LABELS, STAT_ORDER } from "./labels";
+import type { EquipSlot, ItemInstance, SelfState, StatKey } from "../../../shared/protocol";
+import { formatStat, RARITY_RANK, SLOT_ORDER, STAT_ORDER } from "./labels";
 
 const KIND_ORDER: Record<ItemInstance["kind"], number> = { equipment: 0, consumable: 1, material: 2, soul: 3 };
 
@@ -21,8 +21,8 @@ export function isEquippable(item: ItemInstance): item is ItemInstance & { slot:
 }
 
 /** Écart de statistiques si l'on remplaçait l'objet porté par `item` (positif = mieux). */
-export function statDelta(item: ItemInstance, equipped: ItemInstance | undefined): Partial<Record<StatName, number>> {
-  const out: Partial<Record<StatName, number>> = {};
+export function statDelta(item: ItemInstance, equipped: ItemInstance | undefined): Partial<Record<StatKey, number>> {
+  const out: Partial<Record<StatKey, number>> = {};
   for (const stat of STAT_ORDER) {
     const d = (item.stats?.[stat] ?? 0) - (equipped?.stats?.[stat] ?? 0);
     if (d !== 0) out[stat] = d;
@@ -30,11 +30,11 @@ export function statDelta(item: ItemInstance, equipped: ItemInstance | undefined
   return out;
 }
 
-/** « Attaque +4, Défense +2 » */
-export function formatStats(stats: Partial<Record<StatName, number>> | undefined): string {
+/** « ATK +12, DEF +2 % » */
+export function formatStats(stats: Partial<Record<StatKey, number>> | undefined): string {
   if (!stats) return "";
   return STAT_ORDER.filter((s) => stats[s] !== undefined && stats[s] !== 0)
-    .map((s) => `${STAT_LABELS[s]} ${stats[s]! > 0 ? "+" : ""}${stats[s]}`)
+    .map((s) => formatStat(s, stats[s]!))
     .join(", ");
 }
 

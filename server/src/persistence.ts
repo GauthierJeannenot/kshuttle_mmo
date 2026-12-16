@@ -8,10 +8,22 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import { BUILD_ROLE, type AutoCombatConfig, type Build, type EquipSlot, type HuntProgress, type ItemInstance, type Rarity, type StatName } from "../../shared/protocol.ts";
-import { defaultAutoConfig, emptyStats, EQUIP_SLOTS, freshPreset, syncActivePreset, type BuildPreset, type CharacterData } from "./character.ts";
-import { consumableDescription, ITEMS_BY_ID } from "./content/items.ts";
-import { BUILDS, DEFAULT_BUILD, STAT_NAMES } from "./content/progression.ts";
+import {
+  ATTRIBUTE_MAX,
+  ATTRIBUTE_MIN,
+  ATTRIBUTES,
+  BUILD_ROLE,
+  type AutoCombatConfig,
+  type Build,
+  type EquipSlot,
+  type HuntProgress,
+  type ItemInstance,
+  type Rarity,
+} from "../../shared/protocol.ts";
+import { defaultAutoConfig, EQUIP_SLOTS, freshPreset, syncActivePreset, unspent, type BuildPreset, type CharacterData } from "./character.ts";
+import { baseAttributes, unspentPoints, type Attributes } from "./combat/stats.ts";
+import { consumableDescription, convertLegacyStats, ITEMS_BY_ID } from "./content/items.ts";
+import { BUILDS, DEFAULT_BUILD } from "./content/progression.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
 
@@ -47,7 +59,7 @@ export interface ItemRow {
   def: string;
   rarity: string;
   quantity: number;
-  stats: Partial<Record<StatName, number>> | null;
+  stats: Record<string, number> | null;
   equipped_slot: string | null;
   position: number;
   /** Vrai : objet rangé dans le coffre. */
@@ -105,7 +117,8 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
     };
     if (def.kind === "equipment") {
       item.slot = def.slot;
-      item.stats = row.stats ?? { ...def.base };
+      // Stats d'avant le contrat 2.7 (attack, defense, power, heal) : converties au chargement.
+      item.stats = row.stats ? convertLegacyStats(row.stats, def.slot === "weapon") : { ...def.base };
     }
     if (def.kind === "consumable") item.description = consumableDescription(def);
     if (row.in_storage) {
@@ -126,6 +139,33 @@ function isBuild(v: unknown): v is Build {
 }
 
 /**
+ * Attributs relus de la base : chacun entier de 1 à 99. Une répartition d'avant le contrat 2.7
+ * (anciennes stats) ou qui coûterait plus que les points du niveau repart de 1 partout (points rendus).
+ */
+export function parseAttributes(raw: unknown, level: number): Attributes {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out = baseAttributes();
+  for (const a of ATTRIBUTES) {
+    const v = src[a];
+    if (!Number.isInteger(v) || (v as number) < ATTRIBUTE_MIN || (v as number) > ATTRIBUTE_MAX) return baseAttributes();
+    out[a] = v as number;
+  }
+  return unspentPoints(level, out) >= 0 ? out : baseAttributes();
+}
+
+/** Configuration d'auto-combat relue : champs ajoutés depuis complétés par défaut. */
+export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoCombatConfig {
+  const def = defaultAutoConfig();
+  if (!raw || typeof raw !== "object") return def;
+  return {
+    skillOrder: Array.isArray(raw.skillOrder) ? raw.skillOrder.filter((id): id is string => typeof id === "string") : [],
+    targets: raw.targets === "all" || Array.isArray(raw.targets) ? raw.targets : "all",
+    potionBelowPct: raw.potionBelowPct === undefined ? def.potionBelowPct : raw.potionBelowPct,
+    restBelowPct: raw.restBelowPct === undefined ? def.restBelowPct : raw.restBelowPct,
+  };
+}
+
+/**
  * Préréglages relus de la base. Un build absent (personnage d'avant les builds, ou build ajouté)
  * reçoit tous ses points à répartir et l'équipement `defaultEquipment` (celui du build actif).
  */
@@ -135,19 +175,16 @@ export function parsePresets(raw: unknown, level: number, defaultEquipment: Part
   for (const b of BUILDS) {
     const p = src[b];
     if (!p || typeof p !== "object") {
-      out[b] = freshPreset(level, defaultEquipment);
+      out[b] = freshPreset(defaultEquipment);
       continue;
     }
-    const allocated = emptyStats();
-    for (const s of STAT_NAMES) allocated[s] = Math.max(0, Number(p.allocated?.[s] ?? 0) || 0);
     const equipment: Partial<Record<EquipSlot, string>> = {};
     for (const slot of EQUIP_SLOTS) {
       const uid = p.equipment?.[slot];
       if (typeof uid === "string") equipment[slot] = uid;
     }
     out[b] = {
-      allocated,
-      unspentPoints: Number.isInteger(p.unspentPoints) ? Math.max(0, p.unspentPoints!) : 0,
+      attributes: parseAttributes(p.attributes, level),
       skillOrder: Array.isArray(p.skillOrder) ? p.skillOrder.filter((id): id is string => typeof id === "string") : [],
       equipment,
     };
@@ -182,12 +219,13 @@ interface CharacterRow {
   role: string;
   build: string;
   presets: unknown;
-  allocated: Partial<Record<StatName, number>>;
+  /** Attributs du build actif (`{ str, agi, … }`) ; avant le contrat 2.7, les anciens points répartis. */
+  allocated: unknown;
   unspent_points: number;
   currency: string;
   hunt_currency: string;
   auto_enabled: boolean;
-  auto_config: AutoCombatConfig | null;
+  auto_config: Partial<AutoCombatConfig> | null;
   hunts: Record<string, HuntProgress> | null;
   quests: unknown;
 }
@@ -196,8 +234,6 @@ const CHARACTER_COLUMNS =
   "id, name, zone, x, y, hp, level, xp, role, build, presets, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
 
 function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
-  const allocated = emptyStats();
-  for (const s of STAT_NAMES) allocated[s] = Number(row.allocated?.[s] ?? 0);
   const items = rowsToItems(itemRows);
   const activeEquipment: Partial<Record<EquipSlot, string>> = {};
   for (const slot of EQUIP_SLOTS) {
@@ -213,11 +249,10 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     xp: row.xp,
     build,
     presets: parsePresets(row.presets, row.level, activeEquipment),
-    allocated,
-    unspentPoints: row.unspent_points,
+    attributes: parseAttributes(row.allocated, row.level),
     currency: Number(row.currency),
     huntCurrency: Number(row.hunt_currency),
-    autoCombat: { enabled: row.auto_enabled, config: row.auto_config ?? defaultAutoConfig() },
+    autoCombat: { enabled: row.auto_enabled, config: parseAutoConfig(row.auto_config) },
     hunts: parseHunts(row.hunts),
     quests: parseQuests(row.quests),
     ...items,
@@ -287,8 +322,8 @@ export class PgCharacterStore implements CharacterStore {
           data.level,
           data.xp,
           BUILD_ROLE[data.build],
-          JSON.stringify(data.allocated),
-          data.unspentPoints,
+          JSON.stringify(data.attributes),
+          unspent(data),
           data.currency,
           data.huntCurrency,
           data.autoCombat.enabled,

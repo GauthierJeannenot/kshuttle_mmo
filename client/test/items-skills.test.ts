@@ -4,8 +4,8 @@ import { barSkills, cooldownRemaining, formatCooldown, skillBar } from "../src/g
 import { item, SKILLS } from "./helpers";
 
 describe("inventaire", () => {
-  const sword = item("s1", { name: "Épée", kind: "equipment", slot: "weapon", rarity: "rare", stats: { attack: 6, power: 1 } });
-  const axe = item("s2", { name: "Hache", kind: "equipment", slot: "weapon", rarity: "common", stats: { attack: 4, defense: 1 } });
+  const sword = item("s1", { name: "Épée", kind: "equipment", slot: "weapon", rarity: "rare", stats: { atk: 18, matk: 1 } });
+  const axe = item("s2", { name: "Hache", kind: "equipment", slot: "weapon", rarity: "common", stats: { atk: 12, def: 1 } });
   const potion = item("p", { name: "Potion", kind: "consumable", quantity: 3 });
   const soul = item("a", { name: "Âme", kind: "soul", rarity: "legendary" });
   const bark = item("b", { name: "Écorce", kind: "material" });
@@ -21,9 +21,11 @@ describe("inventaire", () => {
   });
 
   it("comparaison avec l'objet porté", () => {
-    expect(statDelta(sword, axe)).toEqual({ attack: 2, defense: -1, power: 1 });
-    expect(statDelta(sword, undefined)).toEqual({ attack: 6, power: 1 });
-    expect(formatStats(statDelta(sword, axe))).toBe("Attaque +2, Défense -1, Puissance +1");
+    expect(statDelta(sword, axe)).toEqual({ atk: 6, def: -1, matk: 1 });
+    expect(statDelta(sword, undefined)).toEqual({ atk: 18, matk: 1 });
+    expect(formatStats(statDelta(sword, axe))).toBe("ATK +6, MATK +1, DEF −1 %");
+    // Attributs d'abord ; critique en dixièmes de % ; incantation affichée comme une réduction.
+    expect(formatStats({ crit: 30, luk: 2, castPct: 10, maxHpPct: 5 })).toBe("CHA +2, PV max +5 %, Critique +3 %, Incantation −10 %");
   });
 
   it("emplacements dans l'ordre, candidats par emplacement", () => {

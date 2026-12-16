@@ -16,7 +16,6 @@ import type {
   ServerMessage,
   ShopOffer,
   SkillInfo,
-  StatName,
   Vec2,
   ZoneInfo,
 } from "../../../shared/protocol";
@@ -36,7 +35,7 @@ export interface ChatLine {
   text: string;
 }
 
-export type FloaterKind = "damage" | "damage_taken" | "heal" | "death" | "respawn" | "level_up" | "skill";
+export type FloaterKind = "damage" | "damage_taken" | "crit" | "miss" | "heal" | "death" | "respawn" | "level_up" | "skill";
 
 /** Texte flottant au-dessus d'une entité (dégâts, mort…). */
 export interface Floater {
@@ -127,8 +126,6 @@ export class GameState {
   storageSize = 0;
   /** PNJ vers lequel le joueur marche pour lui parler (sa fenêtre s'ouvre à l'arrivée). */
   npcGoal: EntityId | null = null;
-  /** Valeur d'un point d'attribut par statistique (`welcome`). */
-  pointValues: Partial<Record<StatName, number>> = {};
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
   readonly newItems = new Set<string>();
   readonly auto = new AutoCombatModel();
@@ -162,7 +159,6 @@ export class GameState {
         this.shop = msg.shop ?? [];
         this.storage = msg.storage ?? [];
         this.storageSize = msg.storageSize ?? 0;
-        this.pointValues = msg.pointValues;
         this.newItems.clear();
         this.auto.clearPending();
         this.enterZone(msg.zone);
@@ -460,8 +456,18 @@ export class GameState {
   private onEvent(msg: Extract<ServerMessage, { t: "event" }>, now: number): void {
     switch (msg.kind) {
       case "damage": {
-        const kind: FloaterKind = msg.target === this.you ? "damage_taken" : "damage";
-        this.addFloaterAt(msg.target, kind, `-${msg.amount}`, now);
+        const kind: FloaterKind = msg.crit ? "crit" : msg.target === this.you ? "damage_taken" : "damage";
+        this.addFloaterAt(msg.target, kind, msg.crit ? `-${msg.amount} !` : `-${msg.amount}`, now);
+        break;
+      }
+      case "miss":
+        // Raté (HIT contre FLEE) ou esquive parfaite (CHA), au-dessus de la cible.
+        this.addFloaterAt(msg.target, "miss", msg.perfect ? "Esquive !" : "Raté", now);
+        break;
+      case "cast": {
+        // Début d'incantation : nom de la compétence au-dessus du lanceur.
+        const skill = this.skill(msg.skill);
+        if (skill) this.addFloaterAt(msg.source, "skill", `${skill.name}…`, now);
         break;
       }
       case "heal":

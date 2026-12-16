@@ -7,6 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import type {
+  Attribute,
   AutoCombatConfig,
   Build,
   EquipSlot,
@@ -16,12 +17,23 @@ import type {
   MonsterTypeId,
   Rarity,
   SkillId,
-  StatName,
+  StatKey,
   Vec2,
 } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
-import { BONUS_STAT_SCALE, consumableDescription, EQUIPMENT_BONUS, isStackable, ITEMS_BY_ID } from "./content/items.ts";
-import { BUILDS, buildStats, MAX_LEVEL, POINTS_PER_LEVEL, STAT_NAMES, STAT_PER_POINT, xpToNext } from "./content/progression.ts";
+import { BONUS_STAT_SCALE, consumableDescription, EQUIPMENT_BONUS, isStackable, ITEMS_BY_ID, LEGACY_WEAPON_ATK_SCALE } from "./content/items.ts";
+import { BUILDS, MAX_LEVEL, xpToNext } from "./content/progression.ts";
+import {
+  baseAttributes,
+  computePlayerStats,
+  raiseAttribute as raise,
+  unspentPoints,
+  type Attributes,
+  type PlayerStats,
+  type RaiseResult,
+  type StatBonus,
+  type StatModifier,
+} from "./combat/stats.ts";
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ["weapon", "head", "body", "hands", "feet", "accessory"];
 
@@ -32,11 +44,10 @@ export interface CharacterData {
   hp: number;
   level: number;
   xp: number;
-  /** Build actif. `allocated`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  /** Build actif. `attributes`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
   build: Build;
-  /** Points d'attributs répartis du build actif, par statistique. */
-  allocated: Record<StatName, number>;
-  unspentPoints: number;
+  /** Attributs de base du build actif (1 à 99) ; les points restants s'en déduisent (`unspent`). */
+  attributes: Attributes;
   currency: number;
   huntCurrency: number;
   autoCombat: { enabled: boolean; config: AutoCombatConfig };
@@ -79,25 +90,28 @@ export interface StoredQuests {
   auto: boolean;
 }
 
-/** Préréglage d'un build : sa répartition, son ordre de compétences et son équipement (par uid). */
+/** Préréglage d'un build : ses attributs, son ordre de compétences et son équipement (par uid). */
 export interface BuildPreset {
-  allocated: Record<StatName, number>;
-  unspentPoints: number;
+  attributes: Attributes;
   skillOrder: SkillId[];
   equipment: Partial<Record<EquipSlot, string>>;
 }
 
-/** Préréglage vierge d'un build à un niveau : tous ses points à répartir. */
-export function freshPreset(level: number, equipment: Partial<Record<EquipSlot, string>> = {}): BuildPreset {
-  return { allocated: emptyStats(), unspentPoints: (level - 1) * POINTS_PER_LEVEL, skillOrder: [], equipment: { ...equipment } };
+/** Préréglage vierge d'un build : attributs à 1, tous ses points à répartir. */
+export function freshPreset(equipment: Partial<Record<EquipSlot, string>> = {}): BuildPreset {
+  return { attributes: baseAttributes(), skillOrder: [], equipment: { ...equipment } };
 }
 
-export function emptyStats(): Record<StatName, number> {
-  return { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 };
-}
+/** Seuil de repos par défaut de l'auto-combat (s'asseoir sous 50 % des PV). */
+export const DEFAULT_REST_BELOW_PCT = 50;
 
 export function defaultAutoConfig(): AutoCombatConfig {
-  return { skillOrder: [], targets: "all", potionBelowPct: null };
+  return { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT };
+}
+
+/** Points d'attributs non dépensés du build actif. */
+export function unspent(c: Pick<CharacterData, "level" | "attributes">): number {
+  return unspentPoints(c.level, c.attributes);
 }
 
 /** Données d'un nouveau personnage. */
@@ -109,32 +123,72 @@ export function newCharacterData(zone: string, pos: Vec2, build: Build): Charact
     level: 1,
     xp: 0,
     build,
-    allocated: emptyStats(),
-    unspentPoints: 0,
+    attributes: baseAttributes(),
     currency: 0,
     huntCurrency: 0,
     autoCombat: { enabled: false, config: defaultAutoConfig() },
     inventory: [],
     equipment: {},
-    presets: Object.fromEntries(BUILDS.map((b) => [b, freshPreset(1)])) as Record<Build, BuildPreset>,
+    presets: Object.fromEntries(BUILDS.map((b) => [b, freshPreset()])) as Record<Build, BuildPreset>,
     wardrobe: [],
     hunts: {},
     storage: [],
     quests: { day: "", list: [], taken: false, auto: false },
   };
-  data.hp = computeStats(data).maxHp;
+  data.hp = computeStats(data).derived.maxHp;
   return data;
 }
 
-/** Statistiques dérivées : build et niveau, plus points répartis, plus équipement. */
-export function computeStats(c: Pick<CharacterData, "build" | "level" | "allocated" | "equipment">): Record<StatName, number> {
-  const out = buildStats(c.build, c.level);
-  for (const s of STAT_NAMES) out[s] += c.allocated[s] * STAT_PER_POINT[s];
-  for (const item of Object.values(c.equipment)) {
+/**
+ * Nouveau joueur : comme le novice de Ragnarok qui reçoit son couteau, il démarre avec une arme de
+ * départ portée par son build (lame pour les builds physiques, baguette pour les lanceurs de sorts).
+ */
+export function starterCharacterData(zone: string, pos: Vec2, build: Build): CharacterData {
+  const data = newCharacterData(zone, pos, build);
+  const weapon = createItem(build === "runecaster" || build === "volva" ? "seidr_wand" : "ash_blade", { rarity: "common", rng: () => 0 });
+  data.equipment.weapon = weapon;
+  data.hp = computeStats(data).derived.maxHp;
+  return data;
+}
+
+/** Ajoute un bonus à un autre (en place). */
+export function addBonus(into: StatBonus, from: Partial<Record<StatKey, number>> | undefined): StatBonus {
+  if (!from) return into;
+  for (const [k, v] of Object.entries(from) as Array<[StatKey, number]>) into[k] = (into[k] ?? 0) + v;
+  return into;
+}
+
+/**
+ * Stats du build actif : attributs, équipement et `extra` (renforts). Sur l'arme, `atk` est l'ATK d'arme ;
+ * ailleurs, une ATK fixe.
+ */
+export function computeStats(
+  c: Pick<CharacterData, "build" | "level" | "attributes" | "equipment">,
+  extra: StatBonus = {},
+  modifiers: readonly StatModifier[] = [],
+): PlayerStats {
+  const bonus: StatBonus = {};
+  let weaponAtk = 0;
+  for (const [slot, item] of Object.entries(c.equipment)) {
     if (!item?.stats) continue;
-    for (const s of STAT_NAMES) out[s] += item.stats[s] ?? 0;
+    if (slot === "weapon") {
+      const { atk, ...rest } = item.stats;
+      weaponAtk += atk ?? 0;
+      addBonus(bonus, rest);
+    } else {
+      addBonus(bonus, item.stats);
+    }
   }
-  return out;
+  addBonus(bonus, extra);
+  return computePlayerStats({
+    build: c.build,
+    level: c.level,
+    attributes: c.attributes,
+    bonus,
+    armed: !!c.equipment.weapon,
+    weaponAtk,
+    modifiers,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -149,22 +203,15 @@ export function addXp(c: CharacterData, amount: number): number[] {
   while (c.level < MAX_LEVEL && c.xp >= xpToNext(c.level)) {
     c.xp -= xpToNext(c.level);
     c.level++;
-    // Chaque build gagne ses propres points.
-    c.unspentPoints += POINTS_PER_LEVEL;
-    for (const b of BUILDS) if (b !== c.build) c.presets[b].unspentPoints += POINTS_PER_LEVEL;
     reached.push(c.level);
   }
   if (c.level >= MAX_LEVEL) c.xp = 0;
   return reached;
 }
 
-export type AssignResult = "ok" | "not_enough_points";
-
-export function assignPoints(c: CharacterData, stat: StatName, points: number): AssignResult {
-  if (!Number.isInteger(points) || points <= 0 || points > c.unspentPoints) return "not_enough_points";
-  c.unspentPoints -= points;
-  c.allocated[stat] += points;
-  return "ok";
+/** Monte un attribut du build actif (`attributeCost` par cran, tout ou rien). */
+export function raiseAttribute(c: CharacterData, attribute: Attribute, amount: number): RaiseResult {
+  return raise(c.attributes, c.level, attribute, amount);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,13 +241,14 @@ export function createItem(
     return { uid: newItemUid(), def: def.id, name: def.name, kind: def.kind, rarity: def.rarity, quantity: options.quantity ?? 1 };
   }
   const rarity = options.rarity ?? "common";
-  const stats: Partial<Record<StatName, number>> = { ...def.base };
+  const stats: Partial<Record<StatKey, number>> = { ...def.base };
   const bonus = EQUIPMENT_BONUS[rarity];
   if (bonus && def.bonusPool.length > 0) {
     for (let i = 0; i < bonus.rolls; i++) {
       const stat = def.bonusPool[Math.floor(rng() * def.bonusPool.length)]!;
       const roll = bonus.min + Math.floor(rng() * (bonus.max - bonus.min + 1));
-      stats[stat] = (stats[stat] ?? 0) + Math.max(1, Math.round(roll * def.tier * BONUS_STAT_SCALE[stat]));
+      const scale = BONUS_STAT_SCALE[stat] * (stat === "atk" && def.slot === "weapon" ? LEGACY_WEAPON_ATK_SCALE : 1);
+      stats[stat] = (stats[stat] ?? 0) + Math.max(1, Math.round(roll * def.tier * scale));
     }
   }
   return { uid: newItemUid(), def: def.id, name: def.name, kind: "equipment", rarity, quantity: 1, slot: def.slot, stats };
@@ -362,8 +410,7 @@ export function syncActivePreset(c: CharacterData): void {
     if (item) equipment[slot] = item.uid;
   }
   c.presets[c.build] = {
-    allocated: { ...c.allocated },
-    unspentPoints: c.unspentPoints,
+    attributes: { ...c.attributes },
     skillOrder: [...c.autoCombat.config.skillOrder],
     equipment,
   };
@@ -380,8 +427,7 @@ export function switchBuild(c: CharacterData, build: Build): void {
   for (const item of [...Object.values(c.equipment), ...c.wardrobe]) if (item) pool.set(item.uid, item);
   c.build = build;
   const preset = c.presets[build];
-  c.allocated = { ...preset.allocated };
-  c.unspentPoints = preset.unspentPoints;
+  c.attributes = { ...preset.attributes };
   c.autoCombat.config = { ...c.autoCombat.config, skillOrder: [...preset.skillOrder] };
   c.equipment = {};
   for (const slot of EQUIP_SLOTS) {

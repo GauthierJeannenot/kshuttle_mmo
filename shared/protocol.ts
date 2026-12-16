@@ -1,5 +1,14 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.6 (`PROTOCOL_VERSION` 8).
+ * Contrat de protocole client <-> serveur — version 2.7 (`PROTOCOL_VERSION` 9).
+ *
+ * Nouveautés de la 2.7 : système de stats de Ragnarok pre-renewal. Niveau max 99 (`MAX_LEVEL`),
+ * six attributs (`Attribute`, `attributeCost`, `attributePointsAt`, `raise_attribute` qui remplace
+ * `assign_points`, refus `attribute_max`), stats dérivées (`DerivedStat`, `DerivedStats`,
+ * `SelfState.attributes`, `attributeBonus`, `derived` qui remplacent `stats` et `assigned`),
+ * attaque normale au rythme de l'ASPD (`SkillInfo.basic`), incantation (`SkillInfo.castMs`,
+ * `SelfState.casting`, `EntityState.casting`, événement `cast`), ratés et critiques (événement `miss`,
+ * `damage.crit`), position assise (`sit`, `AutoCombatConfig.restBelowPct`, `EntityState.sitting`).
+ * `welcome.pointValues` disparaît.
  *
  * Nouveautés de la 2.6 : quêtes journalières automatisées (`quest_take`, `quest_auto`,
  * `SelfState.questsTaken`, `SelfState.questAuto`, refus `quests_not_taken`).
@@ -39,7 +48,97 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
+
+// ---------------------------------------------------------------------------
+// Attributs et stats (Ragnarok pre-renewal)
+// ---------------------------------------------------------------------------
+
+/** Niveau maximum. */
+export const MAX_LEVEL = 99;
+
+/** Les six attributs de Ragnarok, affichés FOR, AGI, VIT, INT, DEX, CHA. */
+export type Attribute = "str" | "agi" | "vit" | "int" | "dex" | "luk";
+export const ATTRIBUTES: readonly Attribute[] = ["str", "agi", "vit", "int", "dex", "luk"];
+
+/** Valeur de départ et maximum d'un attribut, hors équipement et renforts. */
+export const ATTRIBUTE_MIN = 1;
+export const ATTRIBUTE_MAX = 99;
+
+/** Points pour passer un attribut de `value` à `value + 1` : 2 de 1 à 10, 3 de 11 à 20, … 11 de 91 à 98. */
+export function attributeCost(value: number): number {
+  return Math.floor((value - 1) / 10) + 2;
+}
+
+/**
+ * Points d'attributs cumulés à un niveau : 48 au niveau 1, puis `floor((niveau − 1) / 5) + 3`
+ * par niveau gagné (1 273 au niveau 99). Les points dépensés se déduisent des attributs.
+ */
+export function attributePointsAt(level: number): number {
+  let total = 48;
+  for (let l = 2; l <= level; l++) total += Math.floor((l - 1) / 5) + 3;
+  return total;
+}
+
+/**
+ * Stats dérivées qu'un objet, une âme ou un renfort peut augmenter (montant négatif = affaiblissement).
+ * `*Pct` : en pourcentage. `perfectDodge` et `crit` : en dixièmes de pourcent (10 = 1 %).
+ * `def` et `mdef` : dures, en % de réduction ; `defSoft` et `mdefSoft` : soustraites.
+ * `castPct` : réduction de la durée d'incantation, en %. `healPct` : soins donnés, en %.
+ */
+export type DerivedStat =
+  | "maxHp"
+  | "maxHpPct"
+  | "atk"
+  | "atkPct"
+  | "matk"
+  | "matkPct"
+  | "def"
+  | "mdef"
+  | "defSoft"
+  | "mdefSoft"
+  | "hit"
+  | "flee"
+  | "perfectDodge"
+  | "crit"
+  | "aspd"
+  | "aspdPct"
+  | "castPct"
+  | "healPct";
+
+/** Ce qu'un bonus (objet, renfort) peut augmenter. */
+export type StatKey = Attribute | DerivedStat;
+
+/** Stats dérivées d'un personnage, bonus et renforts compris. */
+export interface DerivedStats {
+  maxHp: number;
+  /** ATK de statut (FOR, DEX, CHA, bonus) et ATK d'arme, affichées « atk + weaponAtk ». */
+  atk: number;
+  weaponAtk: number;
+  matkMin: number;
+  matkMax: number;
+  /** DEF dure (% de réduction) et DEF douce (soustraite, valeur minimale de la part aléatoire). */
+  def: number;
+  defSoft: number;
+  mdef: number;
+  mdefSoft: number;
+  hit: number;
+  flee: number;
+  /** En dixièmes de % (10 = 1 %). */
+  perfectDodge: number;
+  crit: number;
+  /** ASPD de Ragnarok (190 au plus) et délai entre deux attaques normales qui en découle, en ms. */
+  aspd: number;
+  attackDelayMs: number;
+  /** Durée d'incantation en % de la durée de base (0 = instantanée). */
+  castPct: number;
+}
+
+/**
+ * Régénération naturelle (Ragnarok) : toutes les `intervalMs` debout (`sittingIntervalMs` assis),
+ * `VIT / 5 + PV max / 200` PV, au moins 1, même en combat, sauf mort.
+ */
+export const REGEN = { intervalMs: 6000, sittingIntervalMs: 3000 } as const;
 
 /** Intervalle des effets sur la durée (dégâts et soins), en ms. Le premier effet tombe un intervalle après le lancer. */
 export const EFFECT_TICK_MS = 1000;
@@ -214,6 +313,10 @@ export interface EntityState {
    * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
    */
   evading?: boolean;
+  /** Joueurs seulement : incantation en cours (`until` = fin, temps serveur). */
+  casting?: { skill: SkillId; until: number };
+  /** Joueurs seulement : assis (régénération doublée). */
+  sitting?: true;
   /** Portes seulement : zone de destination. */
   gateTo?: ZoneId;
   /** PNJ seulement : ce que fait le PNJ. */
@@ -282,6 +385,17 @@ export interface SkillInfo {
   range: number;
   cooldownMs: number;
   /**
+   * Durée d'incantation de base, en ms (0 = instantanée), multipliée par `DerivedStats.castPct` / 100.
+   * Le lanceur ne bouge pas pendant l'incantation ; être frappé ne l'interrompt pas, se déplacer l'annule.
+   * La compétence part en recharge à la fin de l'incantation.
+   */
+  castMs: number;
+  /**
+   * Attaque normale : sa recharge est le délai d'ASPD du lanceur (`DerivedStats.attackDelayMs`)
+   * au lieu de `cooldownMs`, et elle ne déclenche pas la recharge globale. Peut rater (HIT/FLEE) et être critique.
+   */
+  basic?: true;
+  /**
    * `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur.
    * Pour `ally`, `target: null` ou son propre identifiant désignent soi-même.
    * Pour `enemy`, `target: null` désigne la cible actuelle de l'auto-combat, à défaut le monstre
@@ -312,7 +426,7 @@ export interface ItemInstance {
   /** Équipement seulement. */
   slot?: EquipSlot;
   /** Équipement seulement : statistiques de base fixes puis bonus aléatoire, déjà additionnés par stat. */
-  stats?: Partial<Record<StatName, number>>;
+  stats?: Partial<Record<StatKey, number>>;
   /** Consommables seulement : texte d'aide chiffré (même texte que l'offre de la boutique). */
   description?: string;
 }
@@ -332,8 +446,6 @@ export interface ShopOffer {
   minLevel: number;
 }
 
-export type StatName = "maxHp" | "attack" | "defense" | "power" | "heal";
-
 /** Configuration du combat automatique. Exécuté par le serveur. */
 export interface AutoCombatConfig {
   /** Compétences dans l'ordre de priorité ; la première disponible est utilisée. */
@@ -346,6 +458,11 @@ export interface AutoCombatConfig {
    * que le joueur possède et peut utiliser.
    */
   potionBelowPct: number | null;
+  /**
+   * Repos (1 à 99) : sans monstre engagé et sous ce pourcentage de PV, l'auto-combat s'assoit
+   * jusqu'à retrouver tous ses PV, puis reprend la chasse ; `null` = jamais. Commun à tous les builds.
+   */
+  restBelowPct: number | null;
 }
 
 /** Quête journalière du joueur. */
@@ -370,14 +487,23 @@ export interface SelfState {
   currency: number;
   huntCurrency: number;
   role: Role;
-  /** Build actif. `assigned`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  /** Build actif. `attributes`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
   build: Build;
-  /** Statistiques totales : base du build et du niveau + points répartis + équipement + renforts. */
-  stats: Record<StatName, number>;
-  /** Points répartis par le joueur dans le build actif, par statistique. */
-  assigned: Record<StatName, number>;
-  /** Points d'attributs non répartis du build actif. Chaque build gagne ses propres points à chaque niveau. */
+  /** Attributs du build actif sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
+  attributes: Record<Attribute, number>;
+  /** Bonus d'attributs de l'équipement et des renforts (affichés « 50 + 7 »). */
+  attributeBonus: Record<Attribute, number>;
+  /** Stats dérivées, équipement et renforts compris. */
+  derived: DerivedStats;
+  /**
+   * Points d'attributs non dépensés du build actif : `attributePointsAt(level)` moins le coût des attributs.
+   * Chaque build a sa propre répartition.
+   */
   unspentPoints: number;
+  /** Incantation en cours (`until` = fin, temps serveur), `null` = aucune. */
+  casting: { skill: SkillId; target: EntityId | null; until: number } | null;
+  /** Assis (régénération doublée). */
+  sitting: boolean;
   autoCombat: {
     enabled: boolean;
     config: AutoCombatConfig;
@@ -431,7 +557,8 @@ export interface SelfState {
 
 export interface ActiveBuff {
   skill: SkillId;
-  stat: StatName;
+  /** Montant négatif = affaiblissement. */
+  stat: StatKey;
   amount: number;
   /** Fin du renfort, temps serveur. */
   until: number;
@@ -507,8 +634,16 @@ export type ClientMessage =
    * porté par aucun build. Refus : `invalid_item` (emplacement vide), `inventory_full`.
    */
   | { t: "unequip"; slot: EquipSlot }
-  /** Répartir des points du build actif. */
-  | { t: "assign_points"; stat: StatName; points: number }
+  /**
+   * Monter un attribut du build actif de `amount` (entier de 1 à 98), au coût `attributeCost` par cran.
+   * Refus : `not_enough_points`, `attribute_max` (dépasserait `ATTRIBUTE_MAX`).
+   */
+  | { t: "raise_attribute"; attribute: Attribute; amount: number }
+  /**
+   * S'asseoir (régénération doublée) ou se lever. Se déplacer, attaquer, lancer une compétence ou
+   * être frappé relève le joueur. Refus : `in_combat` (pour s'asseoir), `dead`.
+   */
+  | { t: "sit"; sitting: boolean }
   /**
    * Changer de build (et donc de rôle) : gratuit, partout, refusé en combat (`in_combat`).
    * Vide les renforts et soins sur la durée en cours ; les PV sont ramenés au nouveau maximum s'ils le dépassent.
@@ -579,6 +714,7 @@ export type RejectReason =
   | "unreachable"
   | "invalid_item"
   | "not_enough_points"
+  | "attribute_max"
   | "inventory_full"
   | "in_combat"
   | "not_enough_currency"
@@ -604,8 +740,6 @@ export type ServerMessage =
       skills: SkillInfo[];
       self: SelfState;
       inventory: ItemInstance[];
-      /** Valeur d'un point d'attribut par statistique (ex. `maxHp: 8` = +8 PV par point). */
-      pointValues: Record<StatName, number>;
       /** Taille de l'inventaire, en emplacements. */
       inventorySize: number;
       /** Articles de la boutique. */
@@ -662,7 +796,21 @@ export type ServerMessage =
    * Les effets sur la durée et le vol de vie (soin du lanceur, et des joueurs proches pour certaines
    * compétences, d'une part des dégâts infligés) arrivent aussi ainsi, avec leur `skill`.
    */
-  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId; item?: ItemDefId }
+  | {
+      t: "event";
+      kind: "damage" | "heal";
+      target: EntityId;
+      source: EntityId;
+      amount: number;
+      skill?: SkillId;
+      item?: ItemDefId;
+      /** Dégâts critiques (ignorent FLEE et DEF). */
+      crit?: true;
+    }
+  /** Attaque ratée (HIT contre FLEE) ou esquive parfaite (`perfect`). */
+  | { t: "event"; kind: "miss"; target: EntityId; source: EntityId; skill?: SkillId; perfect?: true }
+  /** Début d'une incantation, qui finit à `until` (temps serveur). */
+  | { t: "event"; kind: "cast"; source: EntityId; target: EntityId | null; skill: SkillId; until: number }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
   | { t: "event"; kind: "respawn"; target: EntityId }

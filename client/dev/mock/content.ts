@@ -13,7 +13,7 @@ import {
   type Build,
   type ShopOffer,
   type SkillInfo,
-  type StatName,
+  type StatKey,
   type ZoneInfo,
 } from "../../../shared/protocol";
 
@@ -103,16 +103,16 @@ export const MONSTER_TYPES: MonsterType[] = [
 ];
 
 export function monsterStats(level: number) {
-  return { maxHp: 30 + 16 * level, attack: 3 + 2 * level, defense: Math.floor(level / 2), xp: 10 + 7 * level };
+  return { maxHp: 30 + 16 * level, attack: 3 + 2 * level, defense: Math.floor(level / 2), flee: level + Math.floor(level / 2), xp: 10 + 7 * level };
 }
 
 // --- Compétences ----------------------------------------------------------------
 
 /** Effet d'une compétence dans le factice. */
 export interface SkillEffect {
-  /** Multiplicateur de dégâts (attaque ou puissance selon `scales`). */
+  /** Multiplicateur de dégâts (ATK ou MATK selon `scales`). */
   damage?: number;
-  /** Soin : multiplicateur de la statistique `heal`. */
+  /** Soin : multiplicateur du soin de base (niveau et INT). */
   heal?: number;
   scales?: "attack" | "power";
   /** Rayon d'effet autour de la cible (dégâts de zone). */
@@ -124,7 +124,7 @@ export interface SkillEffect {
  * Plus court que le vrai contenu du serveur, mais même règle : un build utilise les siennes et le
  * tronc commun de son rôle.
  */
-const SKILL_SOURCES: (Omit<SkillInfo, "description"> & { effect: SkillEffect })[] = [
+const SKILL_SOURCES: (Omit<SkillInfo, "description" | "castMs"> & { effect: SkillEffect })[] = [
   // Gardien : tronc commun
   { id: "guard_strike", name: "Coup de hache", role: "guardian", build: null, unlockLevel: 1, range: 1.6, cooldownMs: 900, target: "enemy", effect: { damage: 1, scales: "attack" } },
   { id: "guard_oak", name: "Endurance du chêne", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
@@ -152,12 +152,21 @@ const SKILL_SOURCES: (Omit<SkillInfo, "description"> & { effect: SkillEffect })[
 /** Description chiffrée générée depuis l'effet (contrat 2.1). */
 function describe(e: SkillEffect): string {
   const parts: string[] = [];
-  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * 100)} % ${e.scales === "power" ? "de la puissance" : "de l'attaque"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
-  if (e.heal) parts.push(`Rend ${e.heal} × le soin en PV.`);
+  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * 100)} % ${e.scales === "power" ? "de la MATK" : "de l'ATK"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
+  if (e.heal) parts.push(`Rend ${e.heal} × le soin de base (niveau et INT) en PV.`);
   return parts.join(" ");
 }
 
-export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map((s) => ({ ...s, description: describe(s.effect) }));
+/** Attaques normales (au rythme de l'ASPD) et incantations du factice (contrat 2.7). */
+const BASIC = new Set(["guard_strike", "strike_arrow", "support_spark"]);
+const CAST_MS: Record<string, number> = { strike_rain: 1500, support_mend: 1000 };
+
+export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map((s) => ({
+  ...s,
+  castMs: CAST_MS[s.id] ?? 0,
+  ...(BASIC.has(s.id) ? { basic: true } : {}),
+  description: describe(s.effect),
+}));
 
 export function skillInfo(s: (typeof SKILLS)[number]): SkillInfo {
   const { effect: _effect, ...info } = s;
@@ -195,17 +204,17 @@ export interface EquipmentDef {
   def: string;
   name: string;
   slot: EquipSlot;
-  base: Partial<Record<StatName, number>>;
+  base: Partial<Record<StatKey, number>>;
 }
 
 export const EQUIPMENT: EquipmentDef[] = [
-  { def: "eq_ash_axe", name: "Hache de frêne", slot: "weapon", base: { attack: 5 } },
-  { def: "eq_yew_bow", name: "Arc d'if", slot: "weapon", base: { attack: 4, power: 1 } },
-  { def: "eq_hide_cap", name: "Casque de cuir", slot: "head", base: { defense: 2, maxHp: 10 } },
-  { def: "eq_ring_mail", name: "Broigne d'anneaux", slot: "body", base: { defense: 4, maxHp: 20 } },
-  { def: "eq_horn_gloves", name: "Gants de corne", slot: "hands", base: { attack: 1, defense: 1 } },
-  { def: "eq_heath_boots", name: "Bottes de lande", slot: "feet", base: { defense: 1, maxHp: 8 } },
-  { def: "eq_rune_ring", name: "Anneau runique", slot: "accessory", base: { power: 2, heal: 2 } },
+  { def: "eq_ash_axe", name: "Hache de frêne", slot: "weapon", base: { atk: 15 } },
+  { def: "eq_yew_bow", name: "Arc d'if", slot: "weapon", base: { atk: 12, dex: 1 } },
+  { def: "eq_hide_cap", name: "Casque de cuir", slot: "head", base: { def: 2, maxHp: 10 } },
+  { def: "eq_ring_mail", name: "Broigne d'anneaux", slot: "body", base: { def: 4, maxHp: 20 } },
+  { def: "eq_horn_gloves", name: "Gants de corne", slot: "hands", base: { str: 1, def: 1 } },
+  { def: "eq_heath_boots", name: "Bottes de lande", slot: "feet", base: { def: 1, agi: 1 } },
+  { def: "eq_rune_ring", name: "Anneau runique", slot: "accessory", base: { int: 2, matk: 5 } },
 ];
 
 export const POTION = {
@@ -247,8 +256,8 @@ export function newUid(): string {
 
 /** Équipement : statistiques de base fixes + bonus aléatoire selon la rareté, additionnés. */
 export function makeEquipment(def: EquipmentDef, rarity: Rarity, rand = Math.random): ItemInstance {
-  const stats: Partial<Record<StatName, number>> = { ...def.base };
-  const keys = Object.keys(def.base) as StatName[];
+  const stats: Partial<Record<StatKey, number>> = { ...def.base };
+  const keys = Object.keys(def.base) as StatKey[];
   for (let i = 0; i < RARITY_BONUS[rarity]; i++) {
     const k = keys[Math.floor(rand() * keys.length)]!;
     stats[k] = (stats[k] ?? 0) + (k === "maxHp" ? 5 : 1);

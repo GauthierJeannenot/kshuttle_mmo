@@ -122,6 +122,11 @@ export class AutoConfigWindow {
     const potionPct = el("input", { type: "number", min: "1", max: "99", value: String(config.potionBelowPct ?? 35), disabled: config.potionBelowPct === null });
     potionOn.addEventListener("change", () => this.send((c) => (c.potionBelowPct = potionOn.checked ? Number(potionPct.value) || 35 : null)));
     potionPct.addEventListener("change", () => this.send((c) => (c.potionBelowPct = Number(potionPct.value) || 35)));
+    // Repos façon Ragnarok : hors combat, s'asseoir sous ce seuil (régénération doublée) jusqu'à être plein.
+    const restOn = el("input", { type: "checkbox", checked: config.restBelowPct !== null });
+    const restPct = el("input", { type: "number", min: "1", max: "99", value: String(config.restBelowPct ?? 50), disabled: config.restBelowPct === null });
+    restOn.addEventListener("change", () => this.send((c) => (c.restBelowPct = restOn.checked ? Number(restPct.value) || 50 : null)));
+    restPct.addEventListener("change", () => this.send((c) => (c.restBelowPct = Number(restPct.value) || 50)));
 
     return el(
       "div",
@@ -129,6 +134,7 @@ export class AutoConfigWindow {
       el("p", { className: "hint" }, "La première compétence prête de la liste est utilisée. Glissez les lignes ou utilisez les flèches."),
       list,
       el("label", { className: "potion" }, potionOn, " Potion automatique sous ", potionPct, " % de PV"),
+      el("label", { className: "potion", title: "Hors combat, le personnage s'assoit (régénération doublée) jusqu'à retrouver tous ses PV." }, restOn, " S'asseoir hors combat sous ", restPct, " % de PV"),
     );
   }
 
