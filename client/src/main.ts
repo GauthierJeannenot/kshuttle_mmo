@@ -134,7 +134,7 @@ async function start(): Promise<void> {
   const playerName = () => state.selfEntity?.name ?? login.name;
   const charWin = new CharacterWindow(ui, {
     assign: (stat, points) => session.assignPoints(stat, points),
-    setRole: (role) => session.setRole(role),
+    setBuild: (build) => session.setBuild(build),
   });
   const frame = new PlayerFrame(ui, () => charWin.open());
   const partyPanel = new PartyPanel(
@@ -348,7 +348,7 @@ async function start(): Promise<void> {
     frame.update(me, state.selfEntity, playerName(), state.skills, serverNow);
     partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
-      const slots = skillBar(state.skills, me.role, me.level, me.cooldownsUntil, serverNow, me.globalCooldownUntil);
+      const slots = skillBar(state.skills, me.build, me.level, me.cooldownsUntil, serverNow, me.globalCooldownUntil);
       combat.update({
         slots,
         autoEnabled: state.auto.enabled,
@@ -358,7 +358,7 @@ async function start(): Promise<void> {
         potion: potionSlot(state.inventory, state.shop, me.level, me.itemCooldownUntil, serverNow),
         now,
       });
-      autoWin.update(state.auto.config, barSkills(state.skills, me.role), me.level, state.monsterTypes);
+      autoWin.update(state.auto.config, barSkills(state.skills, me.build), me.level, state.monsterTypes);
     }
     maps.update(
       {

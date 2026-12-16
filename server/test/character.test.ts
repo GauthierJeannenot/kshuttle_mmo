@@ -11,9 +11,10 @@ import {
   unequip,
 } from "../src/character.ts";
 import { config } from "../src/config.ts";
-import { MAX_LEVEL, POINTS_PER_LEVEL, roleStats, STAT_PER_POINT, xpFactor, xpToNext } from "../src/content/progression.ts";
+import { BUILD_GROWTH, buildStats, MAX_LEVEL, POINTS_PER_LEVEL, ROLE_BUILDS, STAT_PER_POINT, xpFactor, xpToNext } from "../src/content/progression.ts";
+import type { Build } from "../../shared/protocol.ts";
 
-const fresh = (role: "guardian" | "striker" | "support" = "striker") => newCharacterData("z", { x: 1.5, y: 1.5 }, role);
+const fresh = (build: Build = "hunter") => newCharacterData("z", { x: 1.5, y: 1.5 }, build);
 
 /** Aléa fixe : renvoie les valeurs données en boucle. */
 function seq(...values: number[]) {
@@ -22,22 +23,26 @@ function seq(...values: number[]) {
 }
 
 describe("progression", () => {
-  it("nouveau personnage : niveau 1, PV pleins, stats du rôle", () => {
-    const c = fresh("guardian");
+  it("nouveau personnage : niveau 1, PV pleins, stats du build", () => {
+    const c = fresh("bulwark");
     assert.equal(c.level, 1);
-    assert.deepEqual(computeStats(c), roleStats("guardian", 1));
-    assert.equal(c.hp, roleStats("guardian", 1).maxHp);
+    assert.deepEqual(computeStats(c), buildStats("bulwark", 1));
+    assert.equal(c.hp, buildStats("bulwark", 1).maxHp);
   });
 
-  it("les rôles diffèrent : gardien plus de PV et de défense, attaquant plus d'attaque, soutien plus de soin", () => {
+  it("les builds diffèrent : gardiens plus de PV et de défense, Chasseur plus d'attaque, Runiste plus de puissance, Völva plus de soin", () => {
     for (const level of [1, 10, 30]) {
-      const g = roleStats("guardian", level);
-      const s = roleStats("striker", level);
-      const h = roleStats("support", level);
-      assert.ok(g.maxHp > s.maxHp && g.maxHp > h.maxHp);
-      assert.ok(g.defense > s.defense && g.defense > h.defense);
-      assert.ok(s.attack > g.attack && s.attack > h.attack);
-      assert.ok(h.heal > g.heal && h.heal > s.heal);
+      const st = Object.fromEntries(Object.keys(BUILD_GROWTH).map((b) => [b, buildStats(b as Build, level)])) as Record<Build, ReturnType<typeof buildStats>>;
+      const others = (keep: Build[]) => (Object.keys(st) as Build[]).filter((b) => !keep.includes(b)).map((b) => st[b]);
+      for (const g of ROLE_BUILDS.guardian) {
+        for (const o of others([...ROLE_BUILDS.guardian])) {
+          assert.ok(st[g].maxHp > o.maxHp, `${g} PV`);
+          assert.ok(st[g].defense >= o.defense, `${g} défense`);
+        }
+      }
+      for (const o of others(["hunter"])) assert.ok(st.hunter.attack > o.attack, "Chasseur attaque");
+      for (const o of others(["runecaster"])) assert.ok(st.runecaster.power > o.power, "Runiste puissance");
+      for (const o of others(["volva"])) assert.ok(st.volva.heal > o.heal, "Völva soin");
     }
   });
 

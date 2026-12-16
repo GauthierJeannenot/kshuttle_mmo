@@ -17,7 +17,7 @@ const zone = zoneFromMap("t", "Test", MAP, { w: "moss_wight" });
 
 function setup(options: { monsters?: boolean; level?: number } = {}) {
   const world = new World(zone, { rng: () => 0.1, spawnMonsters: options.monsters ?? false });
-  const data = newCharacterData("t", zone.playerSpawn, "striker");
+  const data = newCharacterData("t", zone.playerSpawn, "hunter");
   data.level = options.level ?? 1;
   const p = world.addPlayer({ characterId: 1, name: "J1", data });
   return { world, p };

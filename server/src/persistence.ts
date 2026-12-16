@@ -8,10 +8,10 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import type { AutoCombatConfig, EquipSlot, HuntProgress, ItemInstance, Rarity, Role, StatName } from "../../shared/protocol.ts";
-import { defaultAutoConfig, emptyStats, EQUIP_SLOTS, type CharacterData } from "./character.ts";
+import { BUILD_ROLE, type AutoCombatConfig, type Build, type EquipSlot, type HuntProgress, type ItemInstance, type Rarity, type StatName } from "../../shared/protocol.ts";
+import { defaultAutoConfig, emptyStats, EQUIP_SLOTS, freshPreset, syncActivePreset, type BuildPreset, type CharacterData } from "./character.ts";
 import { consumableDescription, ITEMS_BY_ID } from "./content/items.ts";
-import { STAT_NAMES } from "./content/progression.ts";
+import { BUILDS, DEFAULT_BUILD, STAT_NAMES } from "./content/progression.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
 
@@ -52,6 +52,8 @@ export interface ItemRow {
   position: number;
   /** Vrai : objet rangé dans le coffre. */
   in_storage: boolean;
+  /** Vrai : objet porté par un build inactif seulement (garde-robe). */
+  worn: boolean;
 }
 
 /** Lignes de la table `items` pour un personnage. */
@@ -65,15 +67,19 @@ export function itemsToRows(data: CharacterData): ItemRow[] {
     equipped_slot: null,
     position,
     in_storage: false,
+    worn: false,
   }));
   data.storage.forEach((item, position) =>
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: item.stats ?? null, equipped_slot: null, position, in_storage: true }),
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: item.stats ?? null, equipped_slot: null, position, in_storage: true, worn: false }),
   );
   for (const slot of EQUIP_SLOTS) {
     const item = data.equipment[slot];
     if (!item) continue;
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: slot, position: 0, in_storage: false });
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: slot, position: 0, in_storage: false, worn: false });
   }
+  data.wardrobe.forEach((item, position) =>
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: null, position, in_storage: false, worn: true }),
+  );
   return rows;
 }
 
@@ -81,8 +87,9 @@ export function itemsToRows(data: CharacterData): ItemRow[] {
  * Reconstruit inventaire et équipement. Nom, sorte et emplacement viennent de la définition
  * actuelle ; un objet dont la définition a disparu du contenu est ignoré.
  */
-export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | "equipment" | "storage"> {
+export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | "equipment" | "storage" | "wardrobe"> {
   const inventory: ItemInstance[] = [];
+  const wardrobe: ItemInstance[] = [];
   const storage: ItemInstance[] = [];
   const equipment: Partial<Record<EquipSlot, ItemInstance>> = {};
   for (const row of [...rows].sort((a, b) => a.position - b.position)) {
@@ -103,13 +110,49 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
     if (def.kind === "consumable") item.description = consumableDescription(def);
     if (row.in_storage) {
       storage.push(item);
+    } else if (row.worn && def.kind === "equipment") {
+      wardrobe.push(item);
     } else if (row.equipped_slot && def.kind === "equipment" && row.equipped_slot === def.slot) {
       equipment[def.slot] = item;
     } else {
       inventory.push(item);
     }
   }
-  return { inventory, equipment, storage };
+  return { inventory, equipment, storage, wardrobe };
+}
+
+function isBuild(v: unknown): v is Build {
+  return typeof v === "string" && (BUILDS as readonly string[]).includes(v);
+}
+
+/**
+ * Préréglages relus de la base. Un build absent (personnage d'avant les builds, ou build ajouté)
+ * reçoit tous ses points à répartir et l'équipement `defaultEquipment` (celui du build actif).
+ */
+export function parsePresets(raw: unknown, level: number, defaultEquipment: Partial<Record<EquipSlot, string>>): Record<Build, BuildPreset> {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, Partial<BuildPreset> | null>;
+  const out = {} as Record<Build, BuildPreset>;
+  for (const b of BUILDS) {
+    const p = src[b];
+    if (!p || typeof p !== "object") {
+      out[b] = freshPreset(level, defaultEquipment);
+      continue;
+    }
+    const allocated = emptyStats();
+    for (const s of STAT_NAMES) allocated[s] = Math.max(0, Number(p.allocated?.[s] ?? 0) || 0);
+    const equipment: Partial<Record<EquipSlot, string>> = {};
+    for (const slot of EQUIP_SLOTS) {
+      const uid = p.equipment?.[slot];
+      if (typeof uid === "string") equipment[slot] = uid;
+    }
+    out[b] = {
+      allocated,
+      unspentPoints: Number.isInteger(p.unspentPoints) ? Math.max(0, p.unspentPoints!) : 0,
+      skillOrder: Array.isArray(p.skillOrder) ? p.skillOrder.filter((id): id is string => typeof id === "string") : [],
+      equipment,
+    };
+  }
+  return out;
 }
 
 /** Progression de chasse relue de la base : entrées mal formées ignorées. */
@@ -137,6 +180,8 @@ interface CharacterRow {
   level: number;
   xp: number;
   role: string;
+  build: string;
+  presets: unknown;
   allocated: Partial<Record<StatName, number>>;
   unspent_points: number;
   currency: string;
@@ -148,18 +193,26 @@ interface CharacterRow {
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
 
-function rowToData(row: CharacterRow, items: ItemRow[]): CharacterData {
+function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   const allocated = emptyStats();
   for (const s of STAT_NAMES) allocated[s] = Number(row.allocated?.[s] ?? 0);
+  const items = rowsToItems(itemRows);
+  const activeEquipment: Partial<Record<EquipSlot, string>> = {};
+  for (const slot of EQUIP_SLOTS) {
+    const item = items.equipment[slot];
+    if (item) activeEquipment[slot] = item.uid;
+  }
+  const build = isBuild(row.build) ? row.build : DEFAULT_BUILD;
   return {
     zone: row.zone,
     pos: { x: row.x, y: row.y },
     hp: row.hp,
     level: row.level,
     xp: row.xp,
-    role: row.role as Role,
+    build,
+    presets: parsePresets(row.presets, row.level, activeEquipment),
     allocated,
     unspentPoints: row.unspent_points,
     currency: Number(row.currency),
@@ -167,7 +220,7 @@ function rowToData(row: CharacterRow, items: ItemRow[]): CharacterData {
     autoCombat: { enabled: row.auto_enabled, config: row.auto_config ?? defaultAutoConfig() },
     hunts: parseHunts(row.hunts),
     quests: parseQuests(row.quests),
-    ...rowsToItems(items),
+    ...items,
   };
 }
 
@@ -197,7 +250,7 @@ export class PgCharacterStore implements CharacterStore {
     const row = res.rows[0];
     if (!row) return null;
     const items = await this.pool.query<ItemRow>(
-      "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage FROM items WHERE character_id = $1",
+      "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn FROM items WHERE character_id = $1",
       [row.id],
     );
     return { id: Number(row.id), name: row.name, data: rowToData(row, items.rows) };
@@ -216,13 +269,14 @@ export class PgCharacterStore implements CharacterStore {
 
   /** Sauvegarde complète en une transaction : ligne du personnage, puis tous ses objets. */
   async save(id: number, data: CharacterData): Promise<void> {
+    syncActivePreset(data);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       await client.query(
         `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
            allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
-           auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, updated_at = now()
+           auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18, updated_at = now()
          WHERE id = $1`,
         [
           id,
@@ -232,7 +286,7 @@ export class PgCharacterStore implements CharacterStore {
           Math.round(data.hp),
           data.level,
           data.xp,
-          data.role,
+          BUILD_ROLE[data.build],
           JSON.stringify(data.allocated),
           data.unspentPoints,
           data.currency,
@@ -241,16 +295,18 @@ export class PgCharacterStore implements CharacterStore {
           JSON.stringify(data.autoCombat.config),
           JSON.stringify(data.hunts),
           JSON.stringify(data.quests),
+          data.build,
+          JSON.stringify(data.presets),
         ],
       );
       await client.query("DELETE FROM items WHERE character_id = $1", [id]);
       const rows = itemsToRows(data);
       if (rows.length > 0) {
         await client.query(
-          `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage)
-           SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage
+          `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn)
+           SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage, x.worn
            FROM jsonb_to_recordset($2::jsonb)
-             AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean)`,
+             AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean, worn boolean)`,
           [id, JSON.stringify(rows)],
         );
       }

@@ -78,6 +78,25 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE characters ADD COLUMN quests JSONB;
     `,
   },
+  {
+    version: 5,
+    name: "builds : build actif, préréglages, garde-robe",
+    // presets : { "<build>": { allocated, unspentPoints, skillOrder, equipment: { "<slot>": "<uid>" } } }.
+    // Les personnages existants prennent le premier build de leur rôle ; les préréglages manquants
+    // sont complétés au chargement (voir `persistence.ts`).
+    // worn : objet porté par un build inactif seulement (garde-robe).
+    sql: `
+      ALTER TABLE characters
+        ADD COLUMN build   TEXT,
+        ADD COLUMN presets JSONB NOT NULL DEFAULT '{}'::jsonb;
+      UPDATE characters SET build = CASE role
+        WHEN 'guardian' THEN 'bulwark'
+        WHEN 'support'  THEN 'volva'
+        ELSE 'hunter' END;
+      ALTER TABLE characters ALTER COLUMN build SET NOT NULL, ALTER COLUMN build SET DEFAULT 'hunter';
+      ALTER TABLE items ADD COLUMN worn BOOLEAN NOT NULL DEFAULT false;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

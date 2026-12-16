@@ -6,11 +6,12 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { TIER2_GEAR, TIER3_GEAR } from "../scripts/balance-gear.ts";
+import { BUILDS } from "../src/content/progression.ts";
+import { gearFor, TIER2_GEAR, TIER3_GEAR } from "../scripts/balance-gear.ts";
 import { runBot } from "./sim-helpers.ts";
 
 describe("équilibrage de la progression", () => {
-  for (const role of ["guardian", "striker", "support"] as const) {
+  for (const role of BUILDS) {
     it(`${role} : niveau 10 en 15 à 35 minutes, sans mourir en boucle`, () => {
       const run = runBot(role, 45, 7);
       const t = run.levelTimes.get(10);
@@ -29,9 +30,9 @@ describe("équilibrage des zones 2 et 3 (rythme décidé : ~2 h puis ~5 h)", () 
     { zone: "nidafjoll", from: 20, to: 30, gear: TIER3_GEAR, min: 200, max: 400, minutes: 480 },
   ] as const;
   for (const st of stages) {
-    for (const role of ["guardian", "striker", "support"] as const) {
+    for (const role of BUILDS) {
       it(`${st.zone}, ${role} : niveau ${st.from} → ${st.to} en ${st.min} à ${st.max} minutes`, () => {
-        const run = runBot(role, st.minutes, { zone: st.zone, startLevel: st.from, gear: st.gear[role], stopAtLevel: st.to, seed: 7 });
+        const run = runBot(role, st.minutes, { zone: st.zone, startLevel: st.from, gear: gearFor(st.gear, role), stopAtLevel: st.to, seed: 7 });
         const t = run.levelTimes.get(st.to);
         assert.ok(t !== undefined, `niveau ${st.to} non atteint (niveau ${run.finalLevel})`);
         const minutes = t / 60;

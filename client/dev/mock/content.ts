@@ -3,17 +3,18 @@
  * Inventé pour les essais du client (inspiré librement de la mythologie nordique) ; ce n'est pas
  * le contenu du jeu, que le vrai serveur définira.
  */
-import type {
-  EquipSlot,
-  ItemInstance,
-  MonsterTypeId,
-  Rarity,
-  HuntInfo,
-  Role,
-  ShopOffer,
-  SkillInfo,
-  StatName,
-  ZoneInfo,
+import {
+  BUILD_ROLE,
+  type EquipSlot,
+  type ItemInstance,
+  type MonsterTypeId,
+  type Rarity,
+  type HuntInfo,
+  type Build,
+  type ShopOffer,
+  type SkillInfo,
+  type StatName,
+  type ZoneInfo,
 } from "../../../shared/protocol";
 
 // --- Zone -----------------------------------------------------------------------
@@ -118,22 +119,34 @@ export interface SkillEffect {
   area?: number;
 }
 
+/**
+ * Compétences du factice : un tronc commun par rôle (`build: null`) et quelques compétences par build.
+ * Plus court que le vrai contenu du serveur, mais même règle : un build utilise les siennes et le
+ * tronc commun de son rôle.
+ */
 const SKILL_SOURCES: (Omit<SkillInfo, "description"> & { effect: SkillEffect })[] = [
-  // Gardien
-  { id: "guard_strike", name: "Coup de hache", role: "guardian", unlockLevel: 1, range: 1.6, cooldownMs: 900, target: "enemy", effect: { damage: 1, scales: "attack" } },
-  { id: "guard_bash", name: "Coup de bouclier", role: "guardian", unlockLevel: 1, range: 1.6, cooldownMs: 5000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
-  { id: "guard_oak", name: "Endurance du chêne", role: "guardian", unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
-  { id: "guard_whirl", name: "Tourbillon", role: "guardian", unlockLevel: 5, range: 2, cooldownMs: 8000, target: "enemy", effect: { damage: 1.2, scales: "attack", area: 2.5 } },
-  { id: "guard_leap", name: "Bond du bélier", role: "guardian", unlockLevel: 7, range: 5, cooldownMs: 10000, target: "enemy", effect: { damage: 2, scales: "attack" } },
-  { id: "guard_rune", name: "Rune de garde", role: "guardian", unlockLevel: 10, range: 0, cooldownMs: 25000, target: "self", effect: { heal: 8 } },
-  // Frappeur (à distance)
-  { id: "strike_arrow", name: "Flèche de frêne", role: "striker", unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", effect: { damage: 1, scales: "attack" } },
-  { id: "strike_pierce", name: "Tir perçant", role: "striker", unlockLevel: 1, range: 7, cooldownMs: 6000, target: "enemy", effect: { damage: 2.2, scales: "attack" } },
-  { id: "strike_rain", name: "Pluie de traits", role: "striker", unlockLevel: 4, range: 6, cooldownMs: 9000, target: "enemy", effect: { damage: 1.1, scales: "attack", area: 2.5 } },
-  // Soutien
-  { id: "support_spark", name: "Étincelle", role: "support", unlockLevel: 1, range: 5, cooldownMs: 1100, target: "enemy", effect: { damage: 1, scales: "power" } },
-  { id: "support_mend", name: "Sève guérisseuse", role: "support", unlockLevel: 1, range: 5, cooldownMs: 3500, target: "ally", effect: { heal: 3 } },
-  { id: "support_ward", name: "Bénédiction d'Eir", role: "support", unlockLevel: 4, range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
+  // Gardien : tronc commun
+  { id: "guard_strike", name: "Coup de hache", role: "guardian", build: null, unlockLevel: 1, range: 1.6, cooldownMs: 900, target: "enemy", effect: { damage: 1, scales: "attack" } },
+  { id: "guard_oak", name: "Endurance du chêne", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
+  // Rempart
+  { id: "guard_bash", name: "Coup de bouclier", role: "guardian", build: "bulwark", unlockLevel: 1, range: 1.6, cooldownMs: 5000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
+  { id: "guard_rune", name: "Rune de garde", role: "guardian", build: "bulwark", unlockLevel: 8, range: 0, cooldownMs: 25000, target: "self", effect: { heal: 8 } },
+  // Fils du tonnerre
+  { id: "guard_whirl", name: "Tourbillon", role: "guardian", build: "thunder", unlockLevel: 1, range: 2, cooldownMs: 8000, target: "enemy", area: { radius: 2.5, center: "self" }, effect: { damage: 1.2, scales: "attack", area: 2.5 } },
+  { id: "guard_leap", name: "Bond du bélier", role: "guardian", build: "thunder", unlockLevel: 8, range: 5, cooldownMs: 10000, target: "enemy", effect: { damage: 2, scales: "attack" } },
+  // Attaquant : tronc commun
+  { id: "strike_arrow", name: "Flèche de frêne", role: "striker", build: null, unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", effect: { damage: 1, scales: "attack" } },
+  // Chasseur d'Ullr
+  { id: "strike_pierce", name: "Tir perçant", role: "striker", build: "hunter", unlockLevel: 1, range: 7, cooldownMs: 6000, target: "enemy", effect: { damage: 2.2, scales: "attack" } },
+  // Runiste
+  { id: "strike_rain", name: "Pluie de runes", role: "striker", build: "runecaster", unlockLevel: 1, range: 6, cooldownMs: 9000, target: "enemy", area: { radius: 2.5, center: "target" }, effect: { damage: 1.1, scales: "power", area: 2.5 } },
+  // Soutien : tronc commun
+  { id: "support_spark", name: "Étincelle", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 1100, target: "enemy", effect: { damage: 1, scales: "power" } },
+  { id: "support_mend", name: "Sève guérisseuse", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 3500, target: "ally", effect: { heal: 3 } },
+  // Völva
+  { id: "support_ward", name: "Bénédiction d'Eir", role: "support", build: "volva", unlockLevel: 4, range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
+  // Valkyrie
+  { id: "support_skogul", name: "Frappe de Skögul", role: "support", build: "valkyrie", unlockLevel: 1, range: 1.6, cooldownMs: 1000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
 ];
 
 /** Description chiffrée générée depuis l'effet (contrat 2.1). */
@@ -151,8 +164,13 @@ export function skillInfo(s: (typeof SKILLS)[number]): SkillInfo {
   return info;
 }
 
-export function defaultSkillOrder(role: Role): string[] {
-  return SKILLS.filter((s) => s.role === role).map((s) => s.id);
+/** Vrai si la compétence sert au build (la sienne ou le tronc commun de son rôle). */
+export function usableBy(s: SkillInfo, build: Build): boolean {
+  return s.build === null ? s.role === BUILD_ROLE[build] : s.build === build;
+}
+
+export function defaultSkillOrder(build: Build): string[] {
+  return SKILLS.filter((s) => usableBy(s, build)).map((s) => s.id);
 }
 
 /** Paliers de chasse du factice : cycles courts (20 victoires, +25 %) pour les voir tomber vite. */

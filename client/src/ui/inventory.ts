@@ -1,7 +1,7 @@
 /** Inventaire et équipement (touche I) : rareté en couleur, clic pour équiper ou retirer. */
 import type { EquipSlot, ItemInstance, SelfState } from "../../../shared/protocol";
 import { equipmentSlots, formatStats, isEquippable, sortInventory, statDelta } from "../game/inventory";
-import { ITEM_KIND_LABELS, RARITY_COLORS, RARITY_LABELS, SLOT_LABELS } from "../game/labels";
+import { BUILD_LABELS, ITEM_KIND_LABELS, RARITY_COLORS, RARITY_LABELS, SLOT_LABELS } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
@@ -42,7 +42,7 @@ export class InventoryWindow {
 
   update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>, size = 0): void {
     if (!this.win.visible || !me) return;
-    if (!this.memo.changed(JSON.stringify([items, me.equipment, [...newItems]]))) return;
+    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.build, [...newItems]]))) return;
 
     const slots = equipmentSlots(me.equipment).map(({ slot, item }) => {
       const cell = el(
@@ -92,11 +92,28 @@ export class InventoryWindow {
       return row;
     });
 
+    // Objets portés par d'autres builds : hors du sac, équipables directement.
+    const worn = (me.wornElsewhere ?? []).map(({ item, builds }) => {
+      const equipped = item.slot ? me.equipment[item.slot] : undefined;
+      const row = el(
+        "button",
+        { type: "button", className: "inv-item equippable", title: `${itemTitle(item, equipped)}\nPorté par : ${builds.map((b) => BUILD_LABELS[b]).join(", ")}` },
+        el("span", { className: "item-name" }, item.name),
+        el("small", { className: "inv-kind" }, builds.map((b) => BUILD_LABELS[b]).join(", ")),
+      );
+      row.style.borderLeftColor = RARITY_COLORS[item.rarity];
+      (row.firstChild as HTMLElement).style.color = RARITY_COLORS[item.rarity];
+      row.addEventListener("click", () => this.actions.equip(item.uid));
+      return row;
+    });
+
     this.win.body.replaceChildren(
-      el("h3", {}, "Équipement"),
+      el("h3", {}, `Équipement · ${BUILD_LABELS[me.build]}`),
       el("div", { className: "equip-grid" }, ...slots),
       el("h3", { className: size > 0 && items.length >= size ? "full" : "" }, size > 0 ? `Sac (${items.length} / ${size})` : `Sac (${items.length})`),
       el("div", { className: "inv-list" }, ...(list.length > 0 ? list : [el("p", { className: "hint" }, "Vide.")])),
+      worn.length > 0 ? el("h3", {}, "Portés par d'autres builds") : "",
+      worn.length > 0 ? el("div", { className: "inv-list" }, ...worn) : "",
     );
   }
 }

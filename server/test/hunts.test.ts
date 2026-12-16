@@ -16,7 +16,7 @@ const zone = zoneFromMap("t", "Test", ["#####", "#P..#", "#####"], {});
 
 function setup() {
   const world = new World(zone, { rng: () => 0.1, spawnMonsters: false });
-  const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", zone.playerSpawn, "striker") });
+  const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", zone.playerSpawn, "hunter") });
   return { world, p };
 }
 
@@ -83,7 +83,7 @@ describe("progression des paliers", () => {
   it("tuer un monstre fait avancer la chasse de celui qui l'a attribué", () => {
     const z = zoneFromMap("t", "Test", ["######", "#P.w.#", "######"], { w: "moss_wight" });
     const world = new World(z, { rng: () => 0.99, spawnMonsters: true });
-    const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", z.playerSpawn, "striker") });
+    const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", z.playerSpawn, "hunter") });
     const m = world.allMonsters()[0]!;
     m.hp = 1;
     assert.equal(world.useSkill(p.id, "ash_arrow", m.id), "ok");

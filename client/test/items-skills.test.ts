@@ -43,13 +43,14 @@ describe("inventaire", () => {
 });
 
 describe("barre de compétences", () => {
-  it("compétences du rôle actif seulement, par niveau de déblocage", () => {
-    expect(barSkills(SKILLS, "guardian").map((s) => s.id)).toEqual(["strike", "bash", "oak"]);
-    expect(barSkills(SKILLS, "support").map((s) => s.id)).toEqual(["mend"]);
+  it("compétences du build actif et du tronc commun de son rôle, par niveau de déblocage", () => {
+    expect(barSkills(SKILLS, "bulwark").map((s) => s.id)).toEqual(["strike", "bash", "oak"]);
+    expect(barSkills(SKILLS, "thunder").map((s) => s.id)).toEqual(["strike", "thunder", "oak"]);
+    expect(barSkills(SKILLS, "volva").map((s) => s.id)).toEqual(["mend"]);
   });
 
   it("verrouillage et recharges en temps serveur", () => {
-    const slots = skillBar(SKILLS, "guardian", 2, { bash: 10_000 }, 7_500);
+    const slots = skillBar(SKILLS, "bulwark", 2, { bash: 10_000 }, 7_500);
     expect(slots.map((s) => [s.key, s.skill.id, s.locked, s.cooldownMs])).toEqual([
       [1, "strike", false, 0],
       [2, "bash", false, 2500],
@@ -60,7 +61,7 @@ describe("barre de compétences", () => {
   });
 
   it("recharge globale : affichée sur les compétences prêtes, sans masquer une recharge plus longue", () => {
-    const slots = skillBar(SKILLS, "guardian", 2, { bash: 10_000 }, 7_500, 7_750);
+    const slots = skillBar(SKILLS, "bulwark", 2, { bash: 10_000 }, 7_500, 7_750);
     expect(slots.map((s) => s.cooldownMs)).toEqual([250, 2500, 250]);
     expect(slots[0]!.cooldownFraction).toBeCloseTo(0.5);
     expect(slots[1]!.cooldownFraction).toBeCloseTo(0.5);

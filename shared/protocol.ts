@@ -1,5 +1,11 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.4 (`PROTOCOL_VERSION` 6).
+ * Contrat de protocole client <-> serveur — version 2.5 (`PROTOCOL_VERSION` 7).
+ *
+ * Nouveautés de la 2.5 : builds, deux par rôle (`Build`, `BUILD_ROLE`, `set_build` qui remplace
+ * `set_role`), préréglage complet par build (points, ordre des compétences, équipement), objets portés
+ * par d'autres builds (`SelfState.wornElsewhere`), compétences de tronc commun ou de build
+ * (`SkillInfo.build`), compétences de zone (`SkillInfo.area`), effets sur la durée (`EFFECT_TICK_MS`,
+ * `SelfState.hots`), affaiblissements des monstres (`EntityState.debuffs`), vol de vie.
  *
  * Nouveautés de la 2.4 : portes dédiées (`EntityKind` `"gate"`, `gateTo`), rôle des PNJ (`npcRole`,
  * portée `NPC`), coffre (`storage_deposit`, `storage_withdraw`, `welcome.storage`, message `storage`),
@@ -30,7 +36,10 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
+
+/** Intervalle des effets sur la durée (dégâts et soins), en ms. Le premier effet tombe un intervalle après le lancer. */
+export const EFFECT_TICK_MS = 1000;
 
 /** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
 export const GLOBAL_COOLDOWN_MS = 500;
@@ -139,8 +148,35 @@ export type EntityKind = "player" | "monster" | "npc" | "gate";
 /** Rôle d'un PNJ : `storage` = gardien du coffre ; `quests` = donneur des quêtes journalières. */
 export type NpcRole = "storage" | "quests";
 
-/** Rôle du personnage, porté par son préréglage actif. */
+/** Rôle du personnage, porté par son build actif (`BUILD_ROLE`). */
 export type Role = "guardian" | "striker" | "support";
+
+/**
+ * Build : spécialisation d'un rôle, deux par rôle. `bulwark` = Rempart, `thunder` = Fils du tonnerre,
+ * `hunter` = Chasseur d'Ullr, `runecaster` = Runiste, `volva` = Völva, `valkyrie` = Valkyrie.
+ * Chaque build est un préréglage complet : ses points d'attributs, son ordre de compétences, son équipement.
+ * Tous les builds partagent le niveau, l'XP, l'inventaire, les monnaies, les cibles d'auto-combat
+ * et le seuil de potion.
+ */
+export type Build = "bulwark" | "thunder" | "hunter" | "runecaster" | "volva" | "valkyrie";
+
+/** Rôle de chaque build. */
+export const BUILD_ROLE: Record<Build, Role> = {
+  bulwark: "guardian",
+  thunder: "guardian",
+  hunter: "striker",
+  runecaster: "striker",
+  volva: "support",
+  valkyrie: "support",
+};
+
+/** Affaiblissement d'un monstre : `stat` réduite de `pct` % jusqu'à `until` (temps serveur). */
+export interface MonsterDebuff {
+  skill: SkillId;
+  stat: "attack" | "defense";
+  pct: number;
+  until: number;
+}
 
 export interface EntityState {
   id: EntityId;
@@ -161,8 +197,15 @@ export interface EntityState {
    * Le monstre reste libre pour tout le groupe de ce joueur. `null` = libre.
    */
   taggedBy?: EntityId | null;
-  /** Joueurs seulement : rôle du préréglage actif. */
+  /** Joueurs seulement : rôle du build actif. */
   role?: Role;
+  /** Joueurs seulement : build actif. */
+  build?: Build;
+  /**
+   * Monstres seulement : affaiblissements en cours (absent = aucun). Une compétence relancée sur
+   * le même monstre remplace son affaiblissement précédent.
+   */
+  debuffs?: MonsterDebuff[];
   /**
    * Monstres seulement : vrai pendant qu'il rentre à son point d'apparition.
    * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
@@ -228,6 +271,8 @@ export interface SkillInfo {
   id: SkillId;
   name: string;
   role: Role;
+  /** Build qui l'utilise ; `null` = tronc commun, utilisable par les deux builds du rôle. */
+  build: Build | null;
   /** Niveau du personnage requis. */
   unlockLevel: number;
   /** Portée en tuiles, entre centres. */
@@ -240,6 +285,13 @@ export interface SkillInfo {
    * autorisé le plus proche à portée ; s'il n'y en a aucun : `rejected` `invalid_target`.
    */
   target: "self" | "enemy" | "ally";
+  /**
+   * Compétence de zone : effet sur tout ce qui est à `radius` tuiles au plus du centre (entre centres),
+   * centre = soi (`self`) ou la cible (`target`). Dégâts et affaiblissements : tous les monstres vivants
+   * libres pour le lanceur (non attribués, ou attribués à lui ou à son groupe), même s'ils n'étaient
+   * pas engagés. Soins et renforts : tous les joueurs vivants. Absent = une seule cible.
+   */
+  area?: { radius: number; center: "self" | "target" };
   /** Texte d'aide affiché au joueur, effets chiffrés compris (ex. « Inflige 140 % de l'attaque »). */
   description: string;
 }
@@ -315,11 +367,13 @@ export interface SelfState {
   currency: number;
   huntCurrency: number;
   role: Role;
-  /** Statistiques totales : base du niveau + points répartis + équipement + renforts. */
+  /** Build actif. `assigned`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  build: Build;
+  /** Statistiques totales : base du build et du niveau + points répartis + équipement + renforts. */
   stats: Record<StatName, number>;
-  /** Points répartis par le joueur, par statistique. */
+  /** Points répartis par le joueur dans le build actif, par statistique. */
   assigned: Record<StatName, number>;
-  /** Points d'attributs non répartis. */
+  /** Points d'attributs non répartis du build actif. Chaque build gagne ses propres points à chaque niveau. */
   unspentPoints: number;
   autoCombat: {
     enabled: boolean;
@@ -327,7 +381,13 @@ export interface SelfState {
     /** Monstre que l'auto-combat attaque ou rejoint en ce moment ; `null` = aucun. */
     target: EntityId | null;
   };
+  /** Équipement du build actif. */
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
+  /**
+   * Objets portés par au moins un autre build mais pas par le build actif, avec ces builds.
+   * Ils ne sont pas dans l'inventaire et s'équipent directement (`equip`).
+   */
+  wornElsewhere: Array<{ item: ItemInstance; builds: Build[] }>;
   /** Fin de recharge par compétence (temps serveur). */
   cooldownsUntil: Record<SkillId, number>;
   /** Fin de la recharge globale (`GLOBAL_COOLDOWN_MS`), temps serveur. */
@@ -339,7 +399,9 @@ export interface SelfState {
   itemCooldownUntil: number;
   /** Renforts actifs, déjà inclus dans `stats`. */
   buffs: ActiveBuff[];
-  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_role`). */
+  /** Soins sur la durée reçus en cours (un `event` `heal` tous les `EFFECT_TICK_MS`). */
+  hots: ActiveHot[];
+  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_build`). */
   inCombat: boolean;
   /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
   hunts: Record<MonsterTypeId, HuntProgress>;
@@ -362,12 +424,20 @@ export interface ActiveBuff {
   until: number;
 }
 
+/** Soin sur la durée actif : lancé par `source` avec `skill`, jusqu'à `until` (temps serveur). */
+export interface ActiveHot {
+  skill: SkillId;
+  source: EntityId;
+  until: number;
+}
+
 /** Membre d'un groupe. */
 export interface PartyMember {
   id: EntityId;
   name: string;
   level: number;
   role: Role;
+  build: Build;
   zone: ZoneId;
   hp: number;
   maxHp: number;
@@ -407,15 +477,30 @@ export type ClientMessage =
   /** Cible prioritaire du combat automatique (monstre survolé ou cliqué) ; `null` = aucune. */
   | { t: "focus"; target: EntityId | null }
   | { t: "auto_toggle"; enabled: boolean }
+  /**
+   * Configuration de l'auto-combat : `skillOrder` est enregistré pour le build actif ; `targets`
+   * et `potionBelowPct` sont communs à tous les builds.
+   */
   | { t: "auto_config"; config: AutoCombatConfig }
+  /**
+   * Équiper, dans le build actif, un objet de l'inventaire ou porté par un autre build
+   * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs builds.
+   * L'objet que le build actif portait à cet emplacement retourne dans l'inventaire s'il n'est plus
+   * porté par aucun build (`inventory_full` si l'inventaire est plein). Refus : `invalid_item`.
+   */
   | { t: "equip"; item: ItemUid }
+  /**
+   * Retirer l'objet d'un emplacement du build actif. Il retourne dans l'inventaire s'il n'est plus
+   * porté par aucun build. Refus : `invalid_item` (emplacement vide), `inventory_full`.
+   */
   | { t: "unequip"; slot: EquipSlot }
+  /** Répartir des points du build actif. */
   | { t: "assign_points"; stat: StatName; points: number }
   /**
-   * Changer de rôle (préréglage simple pour ce jalon). Refusé en combat (`in_combat`).
-   * Les vrais préréglages (compétences, équipement, attributs) viendront plus tard.
+   * Changer de build (et donc de rôle) : gratuit, partout, refusé en combat (`in_combat`).
+   * Vide les renforts et soins sur la durée en cours ; les PV sont ramenés au nouveau maximum s'ils le dépassent.
    */
-  | { t: "set_role"; role: Role }
+  | { t: "set_build"; build: Build }
   /**
    * Utiliser un consommable de l'inventaire (une unité de la pile).
    * Refus : `invalid_item` (absent ou pas un consommable), `not_unlocked` (niveau requis),
@@ -548,7 +633,11 @@ export type ServerMessage =
   | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
   | { t: "chat"; channel: ChatChannel; from: string; text: string }
   /** Diffusés à toute la zone, au tick où ils se produisent. */
-  /** `skill` = compétence à l'origine ; `item` = potion à l'origine d'un soin (`source` = celui qui l'a bue). */
+  /**
+   * `skill` = compétence à l'origine ; `item` = potion à l'origine d'un soin (`source` = celui qui l'a bue).
+   * Les effets sur la durée et le vol de vie (soin du lanceur, et des joueurs proches pour certaines
+   * compétences, d'une part des dégâts infligés) arrivent aussi ainsi, avec leur `skill`.
+   */
   | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId; item?: ItemDefId }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }

@@ -9,7 +9,7 @@
  * objet possédé...) est vérifié par la simulation, qui répond `rejected`.
  */
 
-import { LIMITS, type AutoCombatConfig, type ClientMessage, type EquipSlot, type Role, type StatName, type Vec2 } from "../../shared/protocol.ts";
+import { BUILD_ROLE, LIMITS, type AutoCombatConfig, type Build, type ClientMessage, type EquipSlot, type StatName, type Vec2 } from "../../shared/protocol.ts";
 import { EQUIP_SLOTS } from "./character.ts";
 import { STAT_NAMES } from "./content/progression.ts";
 
@@ -29,7 +29,7 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   equip: { required: ["t", "item"], optional: [] },
   unequip: { required: ["t", "slot"], optional: [] },
   assign_points: { required: ["t", "stat", "points"], optional: [] },
-  set_role: { required: ["t", "role"], optional: [] },
+  set_build: { required: ["t", "build"], optional: [] },
   use_item: { required: ["t", "item"], optional: [] },
   buy: { required: ["t", "item", "quantity"], optional: [] },
   storage_deposit: { required: ["t", "item", "quantity"], optional: [] },
@@ -43,7 +43,7 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   ping: { required: ["t", "clientTime"], optional: [] },
 };
 
-const ROLES: readonly Role[] = ["guardian", "striker", "support"];
+const BUILDS: readonly Build[] = Object.keys(BUILD_ROLE) as Build[];
 
 /** Longueur maximale d'un identifiant (entité, compétence, objet, type de monstre). */
 const MAX_ID_LENGTH = 64;
@@ -229,9 +229,9 @@ export function parseClientMessage(raw: string): ParseResult {
       return { ok: true, msg: { t: "assign_points", stat: data.stat as StatName, points: data.points as number } };
     }
 
-    case "set_role": {
-      if (typeof data.role !== "string" || !ROLES.includes(data.role as Role)) return fail(`role : ${ROLES.join(", ")}`);
-      return { ok: true, msg: { t: "set_role", role: data.role as Role } };
+    case "set_build": {
+      if (typeof data.build !== "string" || !BUILDS.includes(data.build as Build)) return fail(`build : ${BUILDS.join(", ")}`);
+      return { ok: true, msg: { t: "set_build", build: data.build as Build } };
     }
 
     case "use_item": {
