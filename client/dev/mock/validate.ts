@@ -2,7 +2,7 @@
  * Validation stricte des messages client par le serveur FACTICE, à l'image de ce que promet le contrat :
  * un champ absent, en trop ou de mauvais type donne `bad_message`. Sert à repérer tôt les écarts du client.
  */
-import { AUTO_SKILL_SLOTS, BASE_CLASSES, EVOLUTIONS, JOBS, LIMITS } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, BASE_CLASSES, SUPPORT_SKILL_SLOTS, EVOLUTIONS, JOBS, LIMITS } from "../../../shared/protocol";
 
 type Check = (v: unknown) => boolean;
 
@@ -50,7 +50,8 @@ const isHunt: Check = (v) =>
 const isConfig: Check = (v) =>
   isObj(v) &&
   exactKeys(v, {
-    skillOrder: (x) => Array.isArray(x) && x.length <= AUTO_SKILL_SLOTS + 1 && x.every(isStr),
+    skillOrder: (x) => Array.isArray(x) && x.length <= AUTO_SKILL_SLOTS && x.every(isStr),
+    supportOrder: (x) => Array.isArray(x) && x.length <= SUPPORT_SKILL_SLOTS && x.every(isStr),
     targets: (x) => x === "all" || (Array.isArray(x) && x.every(isStr)),
     potionBelowPct: isPct,
     restBelowPct: isPct,
@@ -62,6 +63,7 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   move: { shape: { t: isStr, seq: isNum, dir: isVec } },
   move_to: { shape: { t: isStr, pos: isVec } },
   use_skill: { shape: { t: isStr, skill: isStr, target: nullOr(isStr) } },
+  use_support: { shape: { t: isStr } },
   focus: { shape: { t: isStr, target: nullOr(isStr) } },
   auto_toggle: { shape: { t: isStr, enabled: isBool } },
   auto_config: { shape: { t: isStr, config: isConfig } },

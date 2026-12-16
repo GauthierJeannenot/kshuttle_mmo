@@ -1,9 +1,11 @@
 /**
- * Barre de compétences : compétences actives apprises par la classe active (contrat 2.11), dans quel
- * emplacement, en recharge ou non. L'ordre d'auto-combat passe en premier, puis les autres compétences apprises.
+ * Barre de compétences (contrat 2.11, comme Ragnarok 3) : les `AUTO_SKILL_SLOTS` compétences de la barre
+ * d'auto-combat, la seule d'où l'on lance une compétence ; à côté, le bouton de soutien (liste de renforts).
  */
-import type { SelfState, SkillId, SkillInfo, SkillLevelInfo } from "../../../shared/protocol";
-import { SKILL_BAR_SLOTS } from "../config";
+import { AUTO_SKILL_SLOTS, type SelfState, type SkillId, type SkillInfo, type SkillLevelInfo } from "../../../shared/protocol";
+
+/** Touche du bouton de soutien, juste après la barre. */
+export const SUPPORT_KEY = AUTO_SKILL_SLOTS + 1;
 
 export interface SkillSlot {
   /** Touche (1 à 9). */
@@ -39,16 +41,35 @@ export function activeSkills(skills: readonly SkillInfo[], me: SkillsOf): SkillI
   return skills.filter((s) => !s.basic && s.target !== "passive" && learnedLevel(me, s) > 0);
 }
 
-/**
- * Compétences de la barre : celles de l'ordre d'auto-combat d'abord, puis les autres compétences actives
- * apprises, dans la limite des emplacements.
- */
+/** Compétences de la barre, dans son ordre : apprises, actives, `AUTO_SKILL_SLOTS` au plus. */
 export function barSkills(skills: readonly SkillInfo[], me: SkillsOf & Pick<SelfState, "autoCombat">): SkillInfo[] {
+  return listSkills(skills, me, me.autoCombat.config.skillOrder).slice(0, AUTO_SKILL_SLOTS);
+}
+
+/** Renforts de la liste de soutien, dans son ordre (apprises seulement). */
+export function supportSkills(skills: readonly SkillInfo[], me: SkillsOf & Pick<SelfState, "autoCombat">): SkillInfo[] {
+  return listSkills(skills, me, me.autoCombat.config.supportOrder ?? []);
+}
+
+function listSkills(skills: readonly SkillInfo[], me: SkillsOf, order: readonly SkillId[]): SkillInfo[] {
   const active = activeSkills(skills, me);
-  const order = me.autoCombat.config.skillOrder;
-  const first = order.map((id) => active.find((s) => s.id === id)).filter((s): s is SkillInfo => !!s);
-  const rest = active.filter((s) => !first.includes(s));
-  return [...first, ...rest].slice(0, SKILL_BAR_SLOTS);
+  return order.map((id) => active.find((s) => s.id === id)).filter((s): s is SkillInfo => !!s);
+}
+
+/** Bouton de soutien : renforts de la liste, et combien sont prêts. */
+export interface SupportSlot {
+  key: number;
+  skills: SkillInfo[];
+  ready: number;
+}
+
+export function supportSlot(
+  skills: readonly SkillInfo[],
+  me: SkillsOf & Pick<SelfState, "autoCombat" | "cooldownsUntil">,
+  serverNow: number,
+): SupportSlot {
+  const list = supportSkills(skills, me);
+  return { key: SUPPORT_KEY, skills: list, ready: list.filter((s) => cooldownRemaining(me.cooldownsUntil, s.id, serverNow) === 0).length };
 }
 
 export function cooldownRemaining(cooldownsUntil: Record<SkillId, number>, skill: SkillId, serverNow: number): number {

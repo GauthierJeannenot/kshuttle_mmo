@@ -144,6 +144,8 @@ export interface SkillEffect {
   scales?: "attack" | "power";
   /** Rayon d'effet autour de la cible (dégâts de zone). */
   area?: number;
+  /** Renfort : stat en plus pendant `durationMs` (liste de soutien). */
+  buff?: { stat: "atk" | "def" | "flee" | "hit"; amount: number; durationMs: number };
 }
 
 type MockSkill = Omit<SkillInfo, "levels" | "requires" | "maxLevel"> & {
@@ -164,17 +166,20 @@ const SKILL_SOURCES: MockSkill[] = [
   { id: "attack", name: "Attaque", tree: null, range: 1.6, cooldownMs: 0, target: "enemy", basic: true, effect: { damage: 1, scales: "attack" } },
   // Gardien, Rempart, Fils du tonnerre
   { id: "guard_bash", name: "Coup de bouclier", tree: "guardian", range: 1.6, cooldownMs: 2000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
+  { id: "guard_vow", name: "Serment de braise", tree: "guardian", range: 0, cooldownMs: 3000, target: "self", support: true, effect: { buff: { stat: "def", amount: 10, durationMs: 30000 } } },
   { id: "guard_oak", name: "Endurance du chêne", tree: "guardian", range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
   { id: "guard_rune", name: "Rune de garde", tree: "bulwark", range: 0, cooldownMs: 25000, target: "self", effect: { heal: 8 }, requires: [{ skill: "guard_bash", level: 3 }] },
   { id: "guard_whirl", name: "Tourbillon", tree: "thunder", range: 2, cooldownMs: 8000, target: "enemy", area: { radius: 2.5, center: "self" }, effect: { damage: 1.2, scales: "attack", area: 2.5 } },
   // Archer, Chasseur
   { id: "strike_arrow", name: "Flèche de frêne", tree: "archer", range: 6, cooldownMs: 2000, target: "enemy", effect: { damage: 1.5, scales: "attack" } },
+  { id: "archer_focus", name: "Concentration de Skaði", tree: "archer", range: 0, cooldownMs: 3000, target: "self", support: true, effect: { buff: { stat: "hit", amount: 15, durationMs: 30000 } } },
   { id: "strike_pierce", name: "Tir perçant", tree: "hunter", range: 7, cooldownMs: 6000, target: "enemy", effect: { damage: 2.2, scales: "attack" } },
   // Mage, Runiste
   { id: "mage_bolt", name: "Rune de feu", tree: "mage", range: 6, cooldownMs: 1000, castMs: 700, target: "enemy", damage: "magic", element: "fire", effect: { damage: 1, scales: "power" } },
   { id: "strike_rain", name: "Pluie de runes", tree: "runecaster", range: 6, cooldownMs: 9000, castMs: 1500, target: "enemy", area: { radius: 2.5, center: "target" }, effect: { damage: 1.1, scales: "power", area: 2.5 } },
   // Acolyte, Völva, Valkyrie
   { id: "support_spark", name: "Étincelle", tree: "support", range: 5, cooldownMs: 1100, target: "enemy", damage: "magic", effect: { damage: 1, scales: "power" } },
+  { id: "support_bless", name: "Souffle d'Eir", tree: "support", range: 5, cooldownMs: 3000, target: "ally", support: true, effect: { buff: { stat: "atk", amount: 8, durationMs: 30000 } } },
   { id: "support_mend", name: "Sève guérisseuse", tree: "support", range: 5, cooldownMs: 3500, castMs: 1000, target: "ally", effect: { heal: 3 } },
   { id: "support_ward", name: "Bénédiction d'Eir", tree: "volva", range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
   { id: "support_skogul", name: "Frappe de Skögul", tree: "valkyrie", range: 1.6, cooldownMs: 1000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
@@ -189,6 +194,7 @@ function describe(e: SkillEffect, lv: number): string {
   const parts: string[] = [];
   if (e.damage) parts.push(`Inflige ${Math.round(e.damage * (90 + 10 * lv))} % ${e.scales === "power" ? "de la MATK" : "de l'ATK"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
   if (e.heal) parts.push(`Rend ${e.heal + lv - 1} × le soin de base (niveau et INT) en PV.`);
+  if (e.buff) parts.push(`+${e.buff.amount + lv - 1} ${e.buff.stat.toUpperCase()} pendant ${e.buff.durationMs / 1000} s.`);
   if (parts.length === 0) parts.push(`Effet passif (niveau ${lv}).`);
   return parts.join(" ");
 }

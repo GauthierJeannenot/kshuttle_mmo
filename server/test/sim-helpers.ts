@@ -6,6 +6,8 @@
 import {
   ATTRIBUTE_MAX,
   ATTRIBUTES,
+  AUTO_SKILL_SLOTS,
+  SUPPORT_SKILL_SLOTS,
   attributeCost,
   baseClassOf,
   EVOLUTION_BASE,
@@ -156,11 +158,25 @@ export function botLearn(data: CharacterData): SkillId[] {
 
 /** Ordre d'auto-combat du bot : ses compétences actives apprises, les plus utiles d'abord (6 au plus). */
 export function botSkillOrder(data: CharacterData): SkillId[] {
+  return botPick(data, false, AUTO_SKILL_SLOTS);
+}
+
+/** Liste de soutien du bot : ses meilleurs renforts. */
+export function botSupportOrder(data: CharacterData): SkillId[] {
+  return botPick(data, true, SUPPORT_SKILL_SLOTS);
+}
+
+/** Barre et liste de soutien du bot. */
+export function botBars(data: CharacterData): { skillOrder: SkillId[]; supportOrder: SkillId[] } {
+  return { skillOrder: botSkillOrder(data), supportOrder: botSupportOrder(data) };
+}
+
+function botPick(data: CharacterData, support: boolean, slots: number): SkillId[] {
   return [...Object.keys(data.skills.base), ...Object.keys(data.skills.evolution)]
     .map((id) => SKILLS_BY_ID.get(id)!)
-    .filter((s) => s.target !== "passive" && !s.chained && botScore(s, data.job) >= 2)
+    .filter((s) => s.target !== "passive" && !s.chained && !!s.support === support && botScore(s, data.job) >= 2)
     .sort((a, b) => botScore(b, data.job) - botScore(a, data.job))
-    .slice(0, 6)
+    .slice(0, slots)
     .map((s) => s.id);
 }
 
@@ -174,7 +190,7 @@ export function jobCharacter(zone: string, pos: Vec2, job: Job): CharacterData {
   if (isEvolution(job)) {
     data.jobs[base] = { level: MAX_JOB_LEVEL, xp: 0 };
     botLearn(data);
-    data.autoCombat.config.skillOrder = botSkillOrder(data);
+    Object.assign(data.autoCombat.config, botBars(data));
     evolve(data, job as keyof typeof EVOLUTION_BASE);
   }
   return data;
@@ -243,7 +259,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   equipGear(data, opts.gear ?? TIER1_GEAR[role]);
   botAllocate(data);
   botLearn(data);
-  data.autoCombat.config.skillOrder = botSkillOrder(data);
+  Object.assign(data.autoCombat.config, botBars(data));
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
@@ -256,7 +272,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     const t = targetsForLevel(p.data.level, zone.info.id);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
-      world.setAutoConfig(p.id, { skillOrder: botSkillOrder(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" } });
+      world.setAutoConfig(p.id, { ...botBars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" } });
     }
     // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
     if (lastLevel !== p.data.level) {
@@ -271,7 +287,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
       if (ev.kind === "job_level_up" && ev.target === p.id) {
         const copy = structuredClone(p.data);
         for (const id of botLearn(copy)) world.learn(p.id, id);
-        world.setAutoConfig(p.id, { ...p.data.autoCombat.config, skillOrder: botSkillOrder(p.data) });
+        world.setAutoConfig(p.id, { ...p.data.autoCombat.config, ...botBars(p.data) });
       }
       if (ev.kind === "death" && ev.target === p.id) run.deaths++;
       if (ev.kind === "death" && ev.target !== p.id) run.kills++;

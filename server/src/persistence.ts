@@ -14,6 +14,7 @@ import {
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   AUTO_SKILL_SLOTS,
+  SUPPORT_SKILL_SLOTS,
   baseClassOf,
   isEvolution,
   JOBS,
@@ -34,6 +35,7 @@ import {
   equipState,
   freshPreset,
   inventorySlotsOf,
+  normalizeBars,
   syncActivePreset,
   wornByInactive,
   unspent,
@@ -222,7 +224,7 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
   const def = defaultAutoConfig();
   if (!raw || typeof raw !== "object") return def;
   return {
-    skillOrder: parseSkillOrder(raw.skillOrder),
+    ...normalizeBars(parseSkillOrder(raw.skillOrder), parseSkillOrder(raw.supportOrder)),
     targets: raw.targets === "all" || Array.isArray(raw.targets) ? raw.targets : "all",
     potionBelowPct: raw.potionBelowPct === undefined ? def.potionBelowPct : raw.potionBelowPct,
     restBelowPct: raw.restBelowPct === undefined ? def.restBelowPct : raw.restBelowPct,
@@ -230,7 +232,7 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
   };
 }
 
-/** Ordre d'auto-combat relu : compétences connues du contenu, sans doublon, `AUTO_SKILL_SLOTS` au plus. */
+/** Barre ou liste de soutien relue : compétences connues du contenu, sans doublon, de quoi remplir les deux au plus. */
 export function parseSkillOrder(raw: unknown): SkillId[] {
   if (!Array.isArray(raw)) return [];
   const out: SkillId[] = [];
@@ -238,9 +240,10 @@ export function parseSkillOrder(raw: unknown): SkillId[] {
     if (typeof id !== "string" || !SKILLS_BY_ID.has(id) || out.includes(id)) continue;
     out.push(id);
   }
-  // L'attaque normale ne compte pas dans les emplacements.
+  // L'attaque normale ne compte pas ; barre et liste de soutien sont ensuite rangées par `normalizeBars`.
+  const max = AUTO_SKILL_SLOTS + SUPPORT_SKILL_SLOTS;
   const slots = out.filter((id) => id !== "attack");
-  return slots.length > AUTO_SKILL_SLOTS ? out.filter((id) => id === "attack" || slots.indexOf(id) < AUTO_SKILL_SLOTS) : out;
+  return slots.length > max ? out.filter((id) => id === "attack" || slots.indexOf(id) < max) : out;
 }
 
 /** Zone de chasse relue : absente ou mal formée → toute la zone. */
@@ -305,7 +308,10 @@ export function parsePresets(raw: unknown, level: number, jobs: Partial<Record<J
     const preset = freshPreset(equipment);
     preset.attributes = parseAttributes(p.attributes, level);
     preset.skills = parseSkills(p.skills, job, jobs);
-    preset.skillOrder = parseSkillOrder(p.skillOrder).filter((id) => usable(id, preset.skills));
+    Object.assign(
+      preset,
+      normalizeBars(parseSkillOrder(p.skillOrder), parseSkillOrder(p.supportOrder), (id) => usable(id, preset.skills)),
+    );
     out[job] = preset;
   }
   return out;
@@ -374,16 +380,16 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     presetsRaw = Object.fromEntries(
       Object.entries((row.presets && typeof row.presets === "object" ? row.presets : {}) as Record<string, unknown>).map(([k, v]) => [
         k,
-        v && typeof v === "object" ? { ...(v as object), skills: undefined, skillOrder: [] } : v,
+        v && typeof v === "object" ? { ...(v as object), skills: undefined, skillOrder: [], supportOrder: [] } : v,
       ]),
     );
-    if (row.auto_config) row.auto_config = { ...row.auto_config, skillOrder: [] };
+    if (row.auto_config) row.auto_config = { ...row.auto_config, skillOrder: [], supportOrder: [] };
   }
   jobs[job] ??= { level: 1, xp: 0 };
   const presets = parsePresets(presetsRaw, row.level, jobs);
   const skills = parseSkills(row.skills, job, jobs);
   const autoConfig = parseAutoConfig(row.auto_config);
-  autoConfig.skillOrder = autoConfig.skillOrder.filter((id) => usable(id, skills));
+  Object.assign(autoConfig, normalizeBars(autoConfig.skillOrder, autoConfig.supportOrder, (id) => usable(id, skills)));
   const data: CharacterData = {
     zone: row.zone,
     pos: { x: row.x, y: row.y },

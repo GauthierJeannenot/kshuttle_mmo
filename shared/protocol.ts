@@ -8,8 +8,10 @@
  * `SelfState.jobLevel`, `jobXp`, `jobs`, événement `job_level_up`), 1 point de compétence par niveau.
  * Compétences à niveaux et prérequis (`SkillInfo.tree`, `maxLevel`, `requires`, `levels`, cible `passive`),
  * apprentissage (`learn_skill`, `reset_skills`, `SelfState.skills`, refus `invalid_skill`, `skill_max`,
- * `requirements`). Auto-combat à `AUTO_SKILL_SLOTS` compétences et zone de chasse
- * (`AutoCombatConfig.hunt`). Compagnons (`EntityKind` `"companion"`, `owner`, `companionType`), plumes
+ * `requirements`). Barre de `AUTO_SKILL_SLOTS` compétences, la seule d'où l'on lance une compétence, à la
+ * main comme en auto (refus `not_on_bar`), liste de soutien (`AutoCombatConfig.supportOrder`,
+ * `SUPPORT_SKILL_SLOTS`, `SkillInfo.support`, `use_support`) relancée seule par l'auto-combat quand un renfort
+ * expire, zone de chasse (`AutoCombatConfig.hunt`). Compagnons (`EntityKind` `"companion"`, `owner`, `companionType`), plumes
  * (`EntityState.spheres`), coups bloqués (événement `blocked`), affaiblissement de vitesse des monstres.
  * Nouveaux types d'armes (`dagger`, `katar`, `instrument`, `book`, `axe_1h`), `JOB_WEAPONS` remplace
  * `BUILD_WEAPONS`, `EquipInfo.jobs` remplace `builds`. `GLOBAL_COOLDOWN_MS` laisse la place au délai
@@ -479,8 +481,15 @@ export function jobXpToNext(job: Job, jobLevel: number): number {
   return (isEvolution(job) ? JOB_EXP_EVOLUTION : JOB_EXP_BASE)[jobLevel - 1]!;
 }
 
-/** Compétences actives au plus dans l'ordre d'auto-combat (`AutoCombatConfig.skillOrder`). */
-export const AUTO_SKILL_SLOTS = 6;
+/**
+ * Emplacements de la barre de compétences (`AutoCombatConfig.skillOrder`) : la seule barre d'où l'on lance une
+ * compétence, à la main comme en automatique (comme Ragnarok 3). Les renforts n'y vont pas : ils vont dans la
+ * liste de soutien.
+ */
+export const AUTO_SKILL_SLOTS = 5;
+
+/** Renforts au plus dans la liste de soutien (`AutoCombatConfig.supportOrder`), lancée par `use_support`. */
+export const SUPPORT_SKILL_SLOTS = 5;
 
 /**
  * Attaque normale : compétence connue de toutes les classes, sans point (`SkillInfo.basic`), lancée par
@@ -684,6 +693,11 @@ export interface SkillInfo {
    * au lieu de `cooldownMs`, et elle n'est pas bloquée par le délai après lancer. Peut rater et être critique.
    */
   basic?: true;
+  /**
+   * Renfort (soutien) : compétence sur soi ou un allié qui pose un effet durable (renfort de stat, élément d'arme,
+   * barrière, dévouement), sans soin. Va dans la liste de soutien (`supportOrder`), jamais dans la barre.
+   */
+  support?: true;
 }
 
 /**
@@ -920,8 +934,17 @@ export interface ShopOffer {
 
 /** Configuration du combat automatique. Exécuté par le serveur. */
 export interface AutoCombatConfig {
-  /** Compétences dans l'ordre de priorité ; la première disponible est utilisée. */
+  /**
+   * Barre de compétences, dans l'ordre de priorité (la première disponible est utilisée) : au plus
+   * `AUTO_SKILL_SLOTS` compétences actives apprises, sans renfort (`SkillInfo.support`). Propre à chaque classe.
+   */
   skillOrder: SkillId[];
+  /**
+   * Liste de soutien : au plus `SUPPORT_SKILL_SLOTS` renforts (`SkillInfo.support`), lancés à la suite par
+   * `use_support`. En automatique, chaque renfort de la liste est relancé seul dès qu'il manque (sur soi, ou sur
+   * un membre du groupe à portée pour un renfort d'allié), en combat comme hors combat. Propre à chaque classe.
+   */
+  supportOrder: SkillId[];
   /** Monstres autorisés : tous ceux de la zone, ou une sélection de types. */
   targets: "all" | MonsterTypeId[];
   /**
@@ -1121,15 +1144,26 @@ export type ClientMessage =
   | { t: "move"; seq: number; dir: Vec2 }
   /** Aller jusqu'à un point (clic sur la carte) : chemin calculé par le serveur. Annulé par un `move` non nul. */
   | { t: "move_to"; pos: Vec2 }
-  /** Utiliser une compétence. Action manuelle : prend le dessus sur l'automatique pour cette action. */
+  /**
+   * Utiliser une compétence. Action manuelle : prend le dessus sur l'automatique pour cette action.
+   * Seulement l'attaque normale, une compétence de la barre (`skillOrder`) ou un renfort de la liste de soutien
+   * (`supportOrder`) ; sinon `rejected` `not_on_bar`.
+   */
   | { t: "use_skill"; skill: SkillId; target: EntityId | null }
+  /**
+   * Bouton de soutien : lance à la suite les renforts de la liste de soutien, dans l'ordre, chacun dès qu'il est
+   * prêt (sur soi, ou sur un membre du groupe à portée qui ne l'a pas, à défaut soi). Ceux qui ne peuvent pas
+   * partir (recharge longue, condition) sont sautés. Un nouveau `use_support` recommence la liste.
+   */
+  | { t: "use_support" }
   /** Cible prioritaire du combat automatique (monstre survolé ou cliqué) ; `null` = aucune. */
   | { t: "focus"; target: EntityId | null }
   | { t: "auto_toggle"; enabled: boolean }
   /**
-   * Configuration de l'auto-combat : `skillOrder` est enregistré pour la classe active ; le reste est commun à
-   * toutes les classes. `skillOrder` : au plus `AUTO_SKILL_SLOTS` compétences actives, sans doublon ; celles qui
-   * ne sont pas apprises sont ignorées à l'exécution (`bad_message` au-delà de la limite).
+   * Configuration de l'auto-combat : `skillOrder` et `supportOrder` sont enregistrés pour la classe active ; le
+   * reste est commun à toutes les classes. `skillOrder` : au plus `AUTO_SKILL_SLOTS` compétences, `supportOrder`
+   * au plus `SUPPORT_SKILL_SLOTS`, sans doublon (`bad_message` au-delà). Le serveur retire celles qui ne sont pas
+   * apprises, les renforts de la barre et ce qui n'est pas un renfort de la liste de soutien.
    */
   | { t: "auto_config"; config: AutoCombatConfig }
   /**
@@ -1295,7 +1329,9 @@ export type RejectReason =
   /** Compétence qui exige un type d'arme (ou un bouclier) que la classe active ne porte pas. */
   | "wrong_weapon"
   /** Condition de la compétence non remplie (plumes, caché, PV de la cible, potion, renfort requis…). */
-  | "conditions";
+  | "conditions"
+  /** Compétence ni sur la barre, ni dans la liste de soutien. */
+  | "not_on_bar";
 
 export type ServerMessage =
   | {

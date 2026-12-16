@@ -16,7 +16,7 @@ import { ZONES } from "../src/content/zones.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
-import { botAllocate, botLearn, botSkillOrder, equipGear, jobCharacter } from "../test/sim-helpers.ts";
+import { botAllocate, botLearn, botBars, equipGear, jobCharacter } from "../test/sim-helpers.ts";
 import { TIER1_GEAR, TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
 
 const ROLES: Job[] = ["archer", "guardian", "support"];
@@ -52,7 +52,7 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   botLearn(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
-  world.setAutoConfig(p.id, { skillOrder: botSkillOrder(p.data), targets: [type], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" } });
+  world.setAutoConfig(p.id, { ...botBars(p.data), targets: [type], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" } });
   let kills = 0;
   let lastLevel = p.data.level;
   for (let i = 0; i < minutes * 60 * 20; i++) {

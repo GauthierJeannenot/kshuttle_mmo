@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { baseClassOf, isEvolution, LIMITS, MAX_JOB_LEVEL, type Evolution, type Job } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
-import { createItem, evolve, newCharacterData, STARTER_WEAPON, unspent } from "../src/character.ts";
+import { createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, unspent } from "../src/character.ts";
 import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import { botAllocate } from "./sim-helpers.ts";
 import { huntInfo } from "../src/content/hunts.ts";
@@ -49,6 +49,8 @@ function addPlayer(world: World, id: number, role: Job = "archer", skills: Recor
     evolve(data, role as Evolution);
   }
   for (const [skill, level] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, role)!][skill] = level;
+  // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).
+  Object.assign(data.autoCombat.config, normalizeBars(Object.keys(skills), []));
   botAllocate(data);
   const weapon = createItem(STARTER_WEAPON[baseClassOf(role)]);
   data.equipment.weapon = weapon;
@@ -212,9 +214,9 @@ describe("combat automatique", () => {
     const { world, p, wight, boar } = setup();
     world.setAutoEnabled(p.id, true);
     assert.equal(world.chooseTarget(p)?.id, wight.id);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     assert.equal(world.chooseTarget(p)?.id, boar.id);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     assert.equal(world.chooseTarget(p), null);
   });
 
@@ -236,7 +238,7 @@ describe("combat automatique", () => {
     // Fiche brute de Ragnarok : trop solide pour un niveau 1 en une minute ; on teste l'auto, pas l'équilibrage.
     boar.hp = 30;
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     let killed = false;
     for (let i = 0; i < 20 * 60 && !killed; i++) {
       world.step();
@@ -280,10 +282,10 @@ describe("combat automatique", () => {
   it("use_skill manuel passe avant l'ordre de l'auto", () => {
     const { world, p, wight } = setup({ skills: { ash_arrow: 5, frost_volley: 1 } });
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
+    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow", "frost_volley"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     assert.equal(world.useSkill(p.id, "frost_volley", wight.id), "ok");
     world.drainEvents();
-    assert.deepEqual(world.autoSkillOrder(p).map((s) => s.id), ["ash_arrow", "attack"], "l'attaque normale ferme l'ordre");
+    assert.deepEqual(world.autoSkillOrder(p).map((s) => s.id), ["ash_arrow", "frost_volley", "attack"], "l'attaque normale ferme l'ordre");
   });
 
   it("le soutien en auto soigne un allié blessé", () => {
@@ -438,6 +440,7 @@ describe("contrat 2.1", () => {
 
   it("self : cible de l'auto-combat, recharge globale, renforts en temps serveur, attributs répartis", () => {
     const { world, p, wight } = setup();
+    p.data.autoCombat.config.skillOrder = []; // attaque normale seule
     world.setAutoEnabled(p.id, true);
     world.step();
     const s = world.selfState(p, 1_000_000);
@@ -455,6 +458,7 @@ describe("contrat 2.1", () => {
     p.data.skills.base.owl_eye = 3;
     p.data.skills.base.eagle_eye = 1;
     p.data.skills.base.skadi_focus = 1;
+    p.data.autoCombat.config.supportOrder = ["skadi_focus"];
     assert.equal(world.useSkill(p.id, "skadi_focus", null), "ok");
     const s2 = world.selfState(p, 2_000_000);
     assert.equal(s2.attributes.str, str + 2);

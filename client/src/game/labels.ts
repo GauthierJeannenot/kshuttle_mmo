@@ -34,6 +34,7 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   requirements: "Prérequis manquants",
   wrong_weapon: "Cette compétence exige une autre arme",
   conditions: "Conditions non remplies",
+  not_on_bar: "Pas sur la barre de compétences",
 };
 
 /** Abréviations des six attributs, à la façon de Ragnarok (CHA = chance). */

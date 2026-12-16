@@ -18,6 +18,7 @@ import {
   LIMITS,
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
+  type ActiveBuff,
   type AutoCombatConfig,
   type ClientMessage,
   type EntityId,
@@ -34,6 +35,7 @@ import {
   type Job,
   AFFIXES,
   AUTO_SKILL_SLOTS,
+  SUPPORT_SKILL_SLOTS,
   EVOLUTION_BASE,
   isEvolution,
   JOB_WEAPONS,
@@ -143,7 +145,10 @@ export interface Character extends Entity {
   /** Compétences apprises de la classe active, par arbre. */
   skills: { base: Record<string, number>; evolution: Record<string, number> };
   /** Points, compétences et ordre des classes inactives. */
-  presets: Partial<Record<Job, { attributes: Record<Attribute, number>; skills: Character["skills"]; skillOrder: string[] }>>;
+  presets: Partial<Record<Job, { attributes: Record<Attribute, number>; skills: Character["skills"]; skillOrder: string[]; supportOrder: string[] }>>;
+  /** Renforts actifs (temps serveur) et file du bouton de soutien. */
+  buffs: ActiveBuff[];
+  supportQueue: string[];
   xp: number;
   currency: number;
   huntCurrency: number;
@@ -240,7 +245,7 @@ export class MockWorld {
       seated: false,
       cast: null,
       nextRegenAt: 0,
-      auto: { enabled: bot, config: { skillOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" } } },
+      auto: { enabled: bot, config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" } } },
       equipment: { weapon: makeEquipment(starterWeapon(job), { refine: 0, affixes: [], souls: [null] }) },
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
@@ -250,6 +255,8 @@ export class MockWorld {
         makeStack("soul_ash_wolf", "Âme de loup de cendre", "soul", "epic", 1),
       ],
       cooldownsUntil: {},
+      buffs: [],
+      supportQueue: [],
       globalCooldownUntil: 0,
       lastAttackAt: -Infinity,
       potionReadyAt: 0,
@@ -394,8 +401,7 @@ export class MockWorld {
       cooldownsUntil: { ...c.cooldownsUntil },
       globalCooldownUntil: c.globalCooldownUntil > this.wall() ? c.globalCooldownUntil : 0,
       itemCooldownUntil: c.potionReadyAt > this.time ? this.wallBase + c.potionReadyAt : 0,
-      // Le factice n'a pas de renforts.
-      buffs: [],
+      buffs: c.buffs.filter((b) => b.until > this.wall()),
       hots: [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
       hunts: structuredClone(c.hunts),
@@ -443,6 +449,12 @@ export class MockWorld {
         c.questAuto = false;
         this.manualSkill(c, msg.skill, msg.target);
         break;
+      case "use_support": {
+        const list = c.auto.config.supportOrder.filter((id) => this.learned(c, id) > 0);
+        if (list.length === 0) return this.reject(c, msg.t, "invalid_skill");
+        c.supportQueue = list;
+        break;
+      }
       case "focus": {
         const t = msg.target ? this.entities.get(msg.target) : undefined;
         c.focus = t && t.kind === "monster" ? t.id : null;
@@ -455,8 +467,12 @@ export class MockWorld {
         break;
       case "auto_config": {
         const known = new Set(SKILLS.map((s) => s.id));
-        if (!msg.config.skillOrder.every((s) => known.has(s))) return this.reject(c, msg.t, "invalid_target");
+        if (![...msg.config.skillOrder, ...msg.config.supportOrder].every((s) => known.has(s))) return this.reject(c, msg.t, "invalid_target");
         c.auto.config = structuredClone(msg.config);
+        // Comme le serveur : apprises seulement, renforts dans la liste de soutien, le reste sur la barre.
+        const isSupport = (id: string) => !!SKILLS.find((s) => s.id === id)?.support;
+        c.auto.config.skillOrder = c.auto.config.skillOrder.filter((id) => this.learned(c, id) > 0 && !isSupport(id));
+        c.auto.config.supportOrder = c.auto.config.supportOrder.filter((id) => this.learned(c, id) > 0 && isSupport(id));
         c.questAuto = false;
         if (c.autoTarget && !this.allowedTarget(c, this.entities.get(c.autoTarget) as Monster | undefined)) c.autoTarget = null;
         break;
@@ -533,8 +549,8 @@ export class MockWorld {
         if (this.treeTotal(c, tree) - this.spent(c.skills[tree]) < 1) return this.reject(c, msg.t, "not_enough_points");
         if (!s.requires.every((r) => this.learned(c, r.skill) >= r.level)) return this.reject(c, msg.t, "requirements");
         c.skills[tree][s.id] = lv + 1;
-        const order = c.auto.config.skillOrder;
-        if (lv === 0 && s.target !== "passive" && order.length < AUTO_SKILL_SLOTS) order.push(s.id);
+        const order = s.support ? c.auto.config.supportOrder : c.auto.config.skillOrder;
+        if (lv === 0 && s.target !== "passive" && order.length < (s.support ? SUPPORT_SKILL_SLOTS : AUTO_SKILL_SLOTS)) order.push(s.id);
         break;
       }
       case "reset_skills": {
@@ -542,6 +558,7 @@ export class MockWorld {
         if (msg.tree === "evolution" && !isEvolution(c.job)) return this.reject(c, msg.t, "invalid_skill");
         c.skills[msg.tree] = {};
         c.auto.config.skillOrder = c.auto.config.skillOrder.filter((id) => this.learned(c, id) > 0);
+        c.auto.config.supportOrder = c.auto.config.supportOrder.filter((id) => this.learned(c, id) > 0);
         break;
       }
       case "use_item": {
@@ -867,6 +884,13 @@ export class MockWorld {
       if (s && target && !this.isDead(target)) this.applySkill(c, s, target);
     }
     const manual = this.tick - c.lastManualTick <= 1 || (q?.length ?? 0) > 0;
+    // Bouton de soutien : un renfort de la file à chaque délai après lancer écoulé.
+    while (c.supportQueue.length > 0 && !c.cast && c.globalCooldownUntil <= this.wall()) {
+      const s = SKILLS.find((k) => k.id === c.supportQueue.shift());
+      if (!s || this.learned(c, s.id) === 0 || (c.cooldownsUntil[s.id] ?? 0) > this.wall()) continue;
+      this.castSkill(c, s, c);
+      break;
+    }
     if ((c.auto.enabled || c.questAuto) && !manual && !c.path && !c.cast) this.autoCombat(c);
     this.regen(c);
   }
@@ -944,6 +968,14 @@ export class MockWorld {
     const target = this.pickAutoTarget(c);
     c.autoTarget = target?.id ?? null;
     this.autoPotion(c);
+    // Liste de soutien : un renfort qui manque est relancé, même sans cible.
+    for (const id of c.auto.config.supportOrder) {
+      const s = SKILLS.find((k) => k.id === id);
+      if (!s || this.learned(c, id) === 0 || (c.cooldownsUntil[id] ?? 0) > this.wall() || c.globalCooldownUntil > this.wall()) continue;
+      if (c.buffs.some((b) => b.skill === id && b.until > this.wall())) continue;
+      this.castSkill(c, s, c);
+      return;
+    }
     if (!target) return;
     const order = c.auto.config.skillOrder
       .map((id) => SKILLS.find((s) => s.id === id))
@@ -1007,6 +1039,9 @@ export class MockWorld {
     if (!s || !usableBy(s, c.job)) return this.reject(c, "use_skill", "not_unlocked");
     if (this.isDead(c)) return this.reject(c, "use_skill", "dead");
     if (this.learned(c, s.id) === 0 || s.target === "passive") return this.reject(c, "use_skill", "not_unlocked");
+    if (!s.basic && !c.auto.config.skillOrder.includes(s.id) && !c.auto.config.supportOrder.includes(s.id)) {
+      return this.reject(c, "use_skill", "not_on_bar");
+    }
     if ((c.cooldownsUntil[s.id] ?? 0) > this.wall() || c.globalCooldownUntil > this.wall()) return this.reject(c, "use_skill", "cooldown");
     let target: Entity | undefined;
     if (s.target === "self") target = c;
@@ -1062,6 +1097,13 @@ export class MockWorld {
     if (!s.basic) c.globalCooldownUntil = this.wall() + GLOBAL_COOLDOWN_MS;
     this.out("zone", { t: "event", kind: "skill", source: c.id, target: target.id, skill: s.id });
     const stats = this.stats(c);
+    if (s.effect.buff) {
+      const b = s.effect.buff;
+      const who = target.kind === "player" ? (target as Character) : c;
+      who.buffs = who.buffs.filter((x) => x.skill !== s.id && x.until > this.wall());
+      who.buffs.push({ skill: s.id, stat: b.stat, amount: b.amount + this.learned(c, s.id) - 1, until: this.wall() + b.durationMs });
+      return;
+    }
     if (s.effect.heal) {
       this.healEntity(c, target, Math.round(stats.heal * s.effect.heal + 5));
       return;
@@ -1161,13 +1203,19 @@ export class MockWorld {
   /** Change de classe : range le préréglage de la classe quittée, reprend celui de la nouvelle (vierge sinon). */
   private switchJob(c: Character, job: Job): void {
     if (job === c.job) return;
-    c.presets[c.job] = { attributes: { ...c.attributes }, skills: structuredClone(c.skills), skillOrder: [...c.auto.config.skillOrder] };
-    const next = c.presets[job] ?? { attributes: baseAttributes(), skills: { base: {}, evolution: {} }, skillOrder: [] };
+    c.presets[c.job] = {
+      attributes: { ...c.attributes },
+      skills: structuredClone(c.skills),
+      skillOrder: [...c.auto.config.skillOrder],
+      supportOrder: [...c.auto.config.supportOrder],
+    };
+    const next = c.presets[job] ?? { attributes: baseAttributes(), skills: { base: {}, evolution: {} }, skillOrder: [], supportOrder: [] };
     c.job = job;
     c.jobs[job] ??= { level: 1, xp: 0 };
     c.attributes = { ...next.attributes };
     c.skills = structuredClone(next.skills);
     c.auto.config.skillOrder = [...next.skillOrder];
+    c.auto.config.supportOrder = [...next.supportOrder];
     c.autoTarget = null;
     this.refreshMaxHp(c);
   }

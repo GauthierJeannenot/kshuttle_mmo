@@ -25,7 +25,7 @@ import type {
   StatKey,
   Vec2,
 } from "../../shared/protocol.ts";
-import { BASIC_ATTACK, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, TWO_HANDED } from "../../shared/protocol.ts";
+import { AUTO_SKILL_SLOTS, BASIC_ATTACK, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
@@ -120,6 +120,8 @@ export interface JobPreset {
   attributes: Attributes;
   skills: SkillAllocation;
   skillOrder: SkillId[];
+  /** Liste de soutien (renforts). */
+  supportOrder: SkillId[];
   equipment: Partial<Record<EquipSlot, string>>;
 }
 
@@ -129,14 +131,40 @@ export function emptySkills(): SkillAllocation {
 
 /** Préréglage vierge d'une classe : attributs à 1, tous ses points à répartir. */
 export function freshPreset(equipment: Partial<Record<EquipSlot, string>> = {}): JobPreset {
-  return { attributes: baseAttributes(), skills: emptySkills(), skillOrder: [], equipment: { ...equipment } };
+  return { attributes: baseAttributes(), skills: emptySkills(), skillOrder: [], supportOrder: [], equipment: { ...equipment } };
+}
+
+/**
+ * Barre et liste de soutien remises en ordre : compétences connues, actives, sans doublon ; les renforts vont
+ * dans la liste de soutien (ceux de la barre y passent, à la suite), le reste sur la barre ; `AUTO_SKILL_SLOTS`
+ * et `SUPPORT_SKILL_SLOTS` au plus. `keep` filtre en plus (compétences apprises).
+ */
+export function normalizeBars(
+  skillOrder: readonly SkillId[],
+  supportOrder: readonly SkillId[],
+  keep: (id: SkillId) => boolean = () => true,
+): { skillOrder: SkillId[]; supportOrder: SkillId[] } {
+  const bar: SkillId[] = [];
+  const support: SkillId[] = [];
+  for (const id of [...supportOrder, ...skillOrder]) {
+    const skill = SKILLS_BY_ID.get(id);
+    if (!skill || skill.basic || skill.chained || skill.target === "passive" || !keep(id)) continue;
+    if (bar.includes(id) || support.includes(id)) continue;
+    if (skill.support) {
+      if (support.length < SUPPORT_SKILL_SLOTS) support.push(id);
+    } else if (bar.length < AUTO_SKILL_SLOTS) {
+      bar.push(id);
+    }
+  }
+  // La barre garde son ordre propre (les renforts venus de la barre se rangent après la liste de soutien).
+  return { skillOrder: bar, supportOrder: support };
 }
 
 /** Seuil de repos par défaut de l'auto-combat (s'asseoir sous 50 % des PV). */
 export const DEFAULT_REST_BELOW_PCT = 50;
 
 export function defaultAutoConfig(): AutoCombatConfig {
-  return { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" } };
+  return { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" } };
 }
 
 /** Points d'attributs non dépensés de la classe active. */
@@ -569,6 +597,7 @@ export function syncActivePreset(c: CharacterData): void {
     attributes: { ...c.attributes },
     skills: { base: { ...c.skills.base }, evolution: { ...c.skills.evolution } },
     skillOrder: [...c.autoCombat.config.skillOrder],
+    supportOrder: [...c.autoCombat.config.supportOrder],
     equipment,
   };
 }
@@ -597,7 +626,7 @@ export function switchJob(c: CharacterData, job: Job): void {
   const preset = (c.presets[job] ??= freshPreset());
   c.attributes = { ...preset.attributes };
   c.skills = { base: { ...preset.skills.base }, evolution: { ...preset.skills.evolution } };
-  c.autoCombat.config = { ...c.autoCombat.config, skillOrder: [...preset.skillOrder] };
+  c.autoCombat.config = { ...c.autoCombat.config, skillOrder: [...preset.skillOrder], supportOrder: [...preset.supportOrder] };
   c.equipment = {};
   const placed = new Set<string>();
   for (const slot of EQUIP_SLOTS) {
@@ -687,6 +716,7 @@ export function resetSkills(c: CharacterData, tree: SkillTree): "ok" | "invalid_
   if (tree === "evolution" && !isEvolution(c.job)) return "invalid_skill";
   c.skills[tree] = {};
   c.autoCombat.config.skillOrder = c.autoCombat.config.skillOrder.filter((id) => skillLevel(c, id) > 0);
+  c.autoCombat.config.supportOrder = c.autoCombat.config.supportOrder.filter((id) => skillLevel(c, id) > 0);
   return "ok";
 }
 

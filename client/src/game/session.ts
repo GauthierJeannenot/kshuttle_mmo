@@ -172,6 +172,12 @@ export class GameSession {
       s.notify("rejected", `${skill.name} : ${level === 0 ? "pas encore apprise" : "passive"}`, now);
       return "locked";
     }
+    // Barre unique (Ragnarok 3) : seulement la barre et la liste de soutien.
+    const { skillOrder, supportOrder } = me.autoCombat.config;
+    if (!skill.basic && !skillOrder.includes(id) && !(supportOrder ?? []).includes(id)) {
+      s.notify("rejected", `${skill.name} : ${REJECT_TEXT.not_on_bar.toLowerCase()}`, now);
+      return "locked";
+    }
     if (s.you && s.isDead(s.you)) {
       s.notify("rejected", REJECT_TEXT.dead, now);
       return "dead";
@@ -187,6 +193,22 @@ export class GameSession {
       return "no_target";
     }
     return this.send({ t: "use_skill", skill: id, target }) ? "sent" : "offline";
+  }
+
+  /** Bouton de soutien : le serveur lance à la suite les renforts de la liste de soutien. */
+  useSupport(now = this.now): SkillUseResult {
+    const s = this.state;
+    const me = s.me;
+    if (!me) return "unknown";
+    if ((me.autoCombat.config.supportOrder ?? []).length === 0) {
+      s.notify("rejected", "Soutien : liste vide (réglages de l'auto-combat)", now);
+      return "locked";
+    }
+    if (s.you && s.isDead(s.you)) {
+      s.notify("rejected", REJECT_TEXT.dead, now);
+      return "dead";
+    }
+    return this.send({ t: "use_support" }) ? "sent" : "offline";
   }
 
   /** Cible d'une compétence ; `undefined` = aucune cible possible (rien n'est envoyé). */

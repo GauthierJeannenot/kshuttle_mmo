@@ -1,12 +1,13 @@
 /**
- * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 6, et sélection des monstres
- * de l'auto-combat en un clic (puces des types de la zone).
+ * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 5 (la seule d'où l'on lance une compétence,
+ * à la main comme en auto), bouton de soutien (6 : toute la liste de renforts), et sélection des monstres de
+ * l'auto-combat en un clic (puces des types de la zone).
  */
 import { monsterTraitsText } from "../game/monster-traits";
 import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
 import { isTargetSelected } from "../game/autocombat";
 import type { PotionSlot } from "../game/potions";
-import type { SkillSlot } from "../game/skills";
+import type { SkillSlot, SupportSlot } from "../game/skills";
 import { formatCooldown, levelInfo } from "../game/skills";
 import type { MonsterTypeInfo } from "../../../shared/protocol";
 import { el } from "./dom";
@@ -14,6 +15,7 @@ import { Memo } from "./window";
 
 export interface CombatBarActions {
   useSlot(key: number): void;
+  useSupport(): void;
   toggleAuto(): void;
   openAutoConfig(): void;
   toggleTarget(type: MonsterTypeId): void;
@@ -34,6 +36,8 @@ export class CombatBar {
   private readonly slotsRow: HTMLDivElement;
   private readonly autoBtn: HTMLButtonElement;
   private readonly potion: SlotEls & { count: HTMLSpanElement; name: HTMLSpanElement };
+  private readonly support: { root: HTMLButtonElement; count: HTMLSpanElement };
+  private readonly supportMemo = new Memo();
   private readonly potionMemo = new Memo();
   private potionCooldownTotal = 0;
   private lastPotionCooldown = 0;
@@ -62,8 +66,22 @@ export class CombatBar {
     const root = el("button", { type: "button", className: "skill-slot potion-slot" }, el("span", { className: "slot-key" }, "H"), name, count, shade, timer);
     root.addEventListener("click", () => actions.drinkPotion());
     this.potion = { root, shade, timer, count, name };
+    const supportCount = el("span", { className: "slot-count" });
+    const supportRoot = el(
+      "button",
+      { type: "button", className: "skill-slot support-slot" },
+      el("span", { className: "slot-key" }, "6"),
+      el("span", { className: "slot-name" }, "Soutien"),
+      supportCount,
+    );
+    supportRoot.addEventListener("click", () => actions.useSupport());
+    supportRoot.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      actions.openAutoConfig();
+    });
+    this.support = { root: supportRoot, count: supportCount };
     parent.appendChild(
-      el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow, root)),
+      el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow, supportRoot, root)),
     );
   }
 
@@ -74,6 +92,7 @@ export class CombatBar {
 
   update(view: {
     slots: SkillSlot[];
+    support: SupportSlot;
     autoEnabled: boolean;
     autoPending: boolean;
     config: AutoCombatConfig;
@@ -82,6 +101,7 @@ export class CombatBar {
     now: number;
   }): void {
     this.updatePotion(view.potion);
+    this.updateSupport(view.support);
     this.autoBtn.classList.toggle("on", view.autoEnabled);
     this.autoBtn.classList.toggle("pending", view.autoPending);
     if (this.autoMemo.changed(String(view.autoEnabled))) {
@@ -100,6 +120,17 @@ export class CombatBar {
     });
 
     this.updateChips(view.config, view.monsterTypes);
+  }
+
+  private updateSupport(s: SupportSlot): void {
+    const e = this.support;
+    if (!this.supportMemo.changed(JSON.stringify([s.skills.map((k) => k.id), s.ready]))) return;
+    e.count.textContent = s.skills.length > 0 ? `${s.ready}/${s.skills.length}` : "";
+    e.root.classList.toggle("empty", s.skills.length === 0);
+    e.root.title =
+      s.skills.length > 0
+        ? `Soutien (${s.key}) : lance à la suite ${s.skills.map((k) => k.name).join(", ")}.\nEn auto, chaque renfort est relancé dès qu'il expire. Clic droit : réglages.`
+        : `Soutien (${s.key}) : liste vide. Clic droit : choisir les renforts.`;
   }
 
   private updatePotion(p: PotionSlot): void {

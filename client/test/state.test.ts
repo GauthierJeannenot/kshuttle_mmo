@@ -19,7 +19,7 @@ describe("welcome et instantanés", () => {
     expect(onToken).toHaveBeenCalledWith("tok");
     expect(s.skills).toHaveLength(7);
     expect(s.me?.level).toBe(1);
-    expect(s.auto.config.skillOrder).toEqual(["bash"]);
+    expect(s.auto.config.skillOrder).toEqual(["bash", "oak"]);
     expect(s.canMove()).toBe(false); // position inconnue avant le premier instantané
   });
 

@@ -6,7 +6,7 @@ import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
 import { questsToClaim, questTracker } from "./game/quests";
-import { activeSkills, skillBar } from "./game/skills";
+import { activeSkills, skillBar, SUPPORT_KEY, supportSlot } from "./game/skills";
 import { GameSession } from "./game/session";
 import { Connection } from "./net/connection";
 import { Renderer } from "./render/renderer";
@@ -197,6 +197,7 @@ async function start(): Promise<void> {
   }
   const combat = new CombatBar(ui, {
     useSlot: (key) => useSlot(key),
+    useSupport: () => session.useSupport(),
     toggleAuto: () => session.toggleAuto(),
     openAutoConfig: () => (autoWin.win.visible ? autoWin.win.hide() : autoWin.open()),
     toggleTarget: (type) => session.toggleAutoTarget(type),
@@ -230,7 +231,8 @@ async function start(): Promise<void> {
     const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit) {
       e.preventDefault();
-      useSlot(Number(digit[1]));
+      if (Number(digit[1]) === SUPPORT_KEY) session.useSupport();
+      else useSlot(Number(digit[1]));
       return;
     }
     switch (e.key.toLowerCase()) {
@@ -385,6 +387,7 @@ async function start(): Promise<void> {
       const slots = skillBar(state.skills, me, serverNow);
       combat.update({
         slots,
+        support: supportSlot(state.skills, me, serverNow),
         autoEnabled: state.auto.enabled,
         autoPending: state.auto.hasPending,
         config: state.auto.config,

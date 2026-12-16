@@ -455,6 +455,9 @@ export class GameServer {
       case "use_skill":
         reply("use_skill", w.useSkill(player.id, msg.skill, msg.target));
         return;
+      case "use_support":
+        reply("use_support", w.useSupport(player.id));
+        return;
       case "focus":
         reply("focus", w.setFocus(player.id, msg.target));
         return;

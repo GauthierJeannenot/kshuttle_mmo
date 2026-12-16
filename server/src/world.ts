@@ -16,6 +16,7 @@
 
 import {
   AUTO_SKILL_SLOTS,
+  SUPPORT_SKILL_SLOTS,
   BASIC_ATTACK,
   EFFECT_TICK_MS,
   EVOLUTION_BASE,
@@ -84,6 +85,7 @@ import {
   equipState,
   weaponRefineInfo,
   wornItems,
+  normalizeBars,
   type CharacterData,
 } from "./character.ts";
 import {
@@ -311,6 +313,8 @@ export interface Player {
   /** Fin de recharge par compétence (temps de simulation, s). */
   cooldowns: Map<SkillId, number>;
   globalCooldownUntil: number;
+  /** Renforts encore à lancer après `use_support`, dans l'ordre. */
+  supportQueue: SkillId[];
   /** Fin de la recharge commune des potions (temps de simulation, s). */
   itemCooldownUntil: number;
 
@@ -485,6 +489,7 @@ export class World {
       unreachable: new Map(),
       cooldowns: new Map(),
       globalCooldownUntil: 0,
+      supportQueue: [],
       itemCooldownUntil: 0,
       selfDirty: false,
       inventoryDirty: false,
@@ -711,7 +716,9 @@ export class World {
   setAutoConfig(playerId: EntityId, cfg: AutoCombatConfig): void {
     const p = this.players.get(playerId);
     if (!p) return;
-    p.data.autoCombat.config = structuredClone(cfg);
+    const config = structuredClone(cfg);
+    Object.assign(config, normalizeBars(config.skillOrder, config.supportOrder, (id) => this.levelOf(p, SKILLS_BY_ID.get(id)!) > 0));
+    p.data.autoCombat.config = config;
     p.huntCenter = { ...p.pos };
     this.stopQuestAuto(p);
     // Les cibles autorisées ont pu changer : on rechoisit.
@@ -729,6 +736,9 @@ export class World {
     // Apprise d'abord, pour que le refus reste `not_unlocked` quelle que soit la cible.
     if (this.levelOf(p, skill) === 0) return "not_unlocked";
     if (skill.target === "passive" || skill.chained) return "invalid_skill";
+    // Barre unique (Ragnarok 3) : seulement ce qui est sur la barre ou dans la liste de soutien.
+    const { skillOrder, supportOrder } = p.data.autoCombat.config;
+    if (!skill.basic && !skillOrder.includes(skill.id) && !supportOrder.includes(skill.id)) return "not_on_bar";
     // Lancer une compétence soi-même, c'est reprendre la main.
     this.stopQuestAuto(p);
     let target: Player | Monster | null;
@@ -741,6 +751,56 @@ export class World {
       if (!target) return "invalid_target";
     }
     return this.castSkill(p, skill, target);
+  }
+
+  /** Bouton de soutien : la liste de soutien sera lancée à la suite (`runSupportQueue`). */
+  useSupport(playerId: EntityId): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    const list = p.data.autoCombat.config.supportOrder.filter((id) => this.levelOf(p, SKILLS_BY_ID.get(id)!) > 0);
+    if (list.length === 0) return "invalid_skill";
+    p.supportQueue = list;
+    return "ok";
+  }
+
+  /**
+   * Lance le prochain renfort de la file du bouton de soutien : attend le délai après lancer, saute ce qui ne
+   * peut pas partir (recharge propre, condition, aucune cible).
+   */
+  private runSupportQueue(p: Player): void {
+    while (p.supportQueue.length > 0) {
+      if (p.casting || this.time < p.globalCooldownUntil) return;
+      const skill = SKILLS_BY_ID.get(p.supportQueue[0]!)!;
+      const level = this.levelOf(p, skill);
+      const def = level > 0 ? skill.levels[level - 1]! : null;
+      if (!def || !this.skillReady(p, skill) || this.needsMet(p, skill, def) !== "ok") {
+        p.supportQueue.shift();
+        continue;
+      }
+      const target = this.supportBuffTarget(p, skill, def) ?? p;
+      const result = this.castSkill(p, skill, target);
+      if (result === "cooldown") return;
+      p.supportQueue.shift();
+      if (result === "ok") return;
+    }
+  }
+
+  /** Cible d'un renfort : soi s'il le faut, sinon un membre du groupe à portée qui ne l'a pas ; `null` sinon. */
+  private supportBuffTarget(p: Player, skill: SkillDef, def: SkillLevelDef): Player | null {
+    const range = this.rangeOf(p, skill, this.levelOf(p, skill));
+    const party = (this.partyOf(p.id) ?? [p.id]).map((id) => this.players.get(id)).filter((a): a is Player => !!a);
+    const near = (a: Player) => a === p || distance(p.pos, a.pos) <= range;
+    if (def.effects.some((e) => e.kind === "devotion")) {
+      return party.find((a) => a !== p && a.respawnAt === null && near(a) && !a.devotion) ?? null;
+    }
+    const lacks = (a: Player) => {
+      if (a.respawnAt !== null) return false;
+      if (def.effects.some((e) => e.kind === "barrier")) return !a.barrier || a.barrier.until <= this.time;
+      return !a.buffs.some((b) => b.skill === skill.id && b.until > this.time);
+    };
+    if (skill.target === "self" || def.area) return lacks(p) ? p : null;
+    return party.find((a) => near(a) && lacks(a)) ?? null;
   }
 
   /** Cible par défaut d'une compétence `enemy` lancée avec `target: null`. */
@@ -812,9 +872,11 @@ export class World {
     const result = learnSkill(p.data, skillId);
     if (result !== "ok") return result;
     const skill = SKILLS_BY_ID.get(skillId)!;
-    const order = p.data.autoCombat.config.skillOrder;
-    if (before === 0 && skill.target !== "passive" && !skill.chained && order.length < AUTO_SKILL_SLOTS && !order.includes(skillId)) {
-      order.push(skillId);
+    const cfg = p.data.autoCombat.config;
+    if (before === 0 && skill.target !== "passive" && !skill.chained) {
+      const order = skill.support ? cfg.supportOrder : cfg.skillOrder;
+      const slots = skill.support ? SUPPORT_SKILL_SLOTS : AUTO_SKILL_SLOTS;
+      if (order.length < slots && !order.includes(skillId)) order.push(skillId);
     }
     this.refreshStats(p);
     return "ok";
@@ -1383,6 +1445,11 @@ export class World {
     if (p.casting) {
       if (this.time >= p.casting.until) this.finishCast(p);
       return;
+    }
+
+    if (p.supportQueue.length > 0) {
+      this.runSupportQueue(p);
+      if (p.casting) return;
     }
 
     if (manualMoved) return;
@@ -2900,7 +2967,18 @@ export class World {
     }
     const inCombat = !!target && (target.aggroTarget === p.id || (target.taggedBy !== null && this.freeFor(target, p)));
 
-    // Première compétence disponible de l'ordre, dans les conditions où elle a un sens ; l'attaque normale en dernier.
+    // Liste de soutien (Ragnarok 3) : chaque renfort qui manque est relancé, en combat comme hors combat.
+    for (const id of p.data.autoCombat.config.supportOrder) {
+      const skill = SKILLS_BY_ID.get(id);
+      const level = skill ? this.levelOf(p, skill) : 0;
+      if (!skill || level === 0 || !this.skillReady(p, skill)) continue;
+      const def = skill.levels[level - 1]!;
+      if (this.needsMet(p, skill, def) !== "ok") continue;
+      const ally = this.supportBuffTarget(p, skill, def);
+      if (ally && this.castSkill(p, skill, ally) === "ok") return;
+    }
+
+    // Première compétence disponible de la barre, dans les conditions où elle a un sens ; l'attaque normale en dernier.
     for (const skill of order) {
       if (!this.skillReady(p, skill)) continue;
       const level = this.levelOf(p, skill);

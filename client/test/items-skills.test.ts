@@ -18,7 +18,7 @@ import {
   statDelta,
   targetSlots,
 } from "../src/game/inventory";
-import { barSkills, cooldownRemaining, formatCooldown, learnedLevel, skillBar } from "../src/game/skills";
+import { barSkills, cooldownRemaining, formatCooldown, learnedLevel, skillBar, supportSlot } from "../src/game/skills";
 import { gear, item, selfState, SKILLS } from "./helpers";
 
 describe("inventaire", () => {
@@ -108,11 +108,16 @@ describe("inventaire", () => {
 });
 
 describe("barre de compétences", () => {
-  it("compétences actives apprises : l'ordre d'auto-combat d'abord, sans attaque normale ni passive", () => {
+  it("barre unique : seulement les compétences de la barre, dans son ordre ; liste de soutien à part", () => {
     const me = selfState();
     expect(barSkills(SKILLS, me).map((s) => s.id)).toEqual(["bash", "oak"]);
-    const order = selfState({ autoCombat: { enabled: false, config: { ...me.autoCombat.config, skillOrder: ["oak"] }, target: null } });
-    expect(barSkills(SKILLS, order).map((s) => s.id)).toEqual(["oak", "bash"]);
+    const order = selfState({ autoCombat: { enabled: false, config: { ...me.autoCombat.config, skillOrder: ["oak", "strike", "mastery"] }, target: null } });
+    expect(barSkills(SKILLS, order).map((s) => s.id)).toEqual(["oak"]);
+    const support = selfState({ autoCombat: { enabled: false, config: { ...me.autoCombat.config, skillOrder: ["bash"], supportOrder: ["oak"] }, target: null } });
+    const slot = supportSlot(SKILLS, { ...support, cooldownsUntil: { oak: 9_000 } }, 8_000);
+    expect(slot.key).toBe(6);
+    expect(slot.skills.map((s) => s.id)).toEqual(["oak"]);
+    expect(slot.ready).toBe(0);
     expect(learnedLevel(me, "strike", SKILLS)).toBe(1);
     expect(learnedLevel(me, "arrow", SKILLS)).toBe(0);
   });

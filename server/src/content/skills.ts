@@ -678,7 +678,30 @@ function buildSkill(s: SkillSource): SkillDef {
   if (s.basic) skill.basic = true;
   if (s.chained) skill.chained = true;
   if (s.song) skill.song = true;
+  if (isSupportDef(skill)) skill.support = true;
   return skill;
+}
+
+/** Effets d'un renfort : posent quelque chose de durable sur soi ou un allié. */
+const SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set(["buff", "barrier", "devotion"]);
+/** Effets qui excluent la liste de soutien : soins, résurrection, dégâts, invocation, cachette… */
+const NOT_SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set([
+  "heal", "resurrect", "potion", "cure", "damage", "dot", "summon", "hide", "spheres", "charge", "taunt",
+]);
+
+/** Postures de combat (riposte, prochaine incantation, immobile) : restent sur la barre, au bon moment. */
+const COMBAT_FLAGS: ReadonlySet<BuffFlag> = new Set(["counter", "next_cast", "immobile"]);
+
+/**
+ * Renfort (liste de soutien) : sur soi ou un allié, au moins un effet durable, aucun soin ni dégât, pas une
+ * posture de combat.
+ */
+function isSupportDef(skill: SkillDef): boolean {
+  if (skill.basic || skill.chained || (skill.target !== "self" && skill.target !== "ally")) return false;
+  const effects = skill.levels.flatMap((l) => l.effects);
+  if (effects.some((e) => e.kind === "buff" && e.flag && COMBAT_FLAGS.has(e.flag))) return false;
+  const kinds = new Set(effects.map((e) => e.kind));
+  return [...kinds].some((k) => SUPPORT_KINDS.has(k)) && ![...kinds].some((k) => NOT_SUPPORT_KINDS.has(k));
 }
 
 export const SKILLS: SkillDef[] = SKILL_TREE_SOURCES.map(buildSkill);
@@ -709,6 +732,7 @@ export function skillInfos(): SkillInfo[] {
     if (s.element) info.element = s.element;
     if (s.damage) info.damage = s.damage;
     if (s.basic) info.basic = true;
+    if (s.support) info.support = true;
     return info;
   });
 }

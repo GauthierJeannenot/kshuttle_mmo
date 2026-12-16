@@ -4,7 +4,7 @@
 
 import { WebSocket } from "ws";
 import { baseClassOf, isEvolution, MAX_JOB_LEVEL, type ClientMessage, type Evolution, type Job, type ServerMessage, type Vec2 } from "../../shared/protocol.ts";
-import { computeStats, createItem, evolve, newCharacterData, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
+import { computeStats, createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
 import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import { generateToken, hashToken, type CharacterRecord, type CharacterStore } from "../src/persistence.ts";
 
@@ -138,6 +138,8 @@ export function jobData(zone: string, pos: Vec2, job: Job, skills: Record<string
     evolve(data, job as Evolution);
   }
   for (const [skill, lv] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, job)!][skill] = lv;
+  // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).
+  Object.assign(data.autoCombat.config, normalizeBars(Object.keys(skills), []));
   data.equipment.weapon = createItem(STARTER_WEAPON[baseClassOf(job)]);
   data.hp = computeStats(data).derived.maxHp;
   return data;

@@ -55,7 +55,7 @@ describe("passerelle WebSocket", () => {
     assert.ok(welcome.self.xpToNext > 0);
     assert.deepEqual(welcome.self.autoCombat, {
       enabled: false,
-      config: { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } },
+      config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } },
       target: null,
     });
     assert.deepEqual(welcome.inventory, []);
@@ -170,10 +170,11 @@ describe("passerelle WebSocket", () => {
 
   it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {
     const first = await join("Ivy");
-    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null, hunt: { mode: "radius", tiles: 8 } } });
+    // Compétences non apprises (métier 1) : retirées de la barre par le serveur.
+    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], supportOrder: ["skadi_focus"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null, hunt: { mode: "radius", tiles: 8 } } });
     first.c.send({ t: "auto_toggle", enabled: true });
     const self = await first.c.waitFor((m): m is Self => m.t === "self" && m.self.autoCombat.enabled);
-    assert.deepEqual(self.self.autoCombat.config, { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null, hunt: { mode: "radius", tiles: 8 } });
+    assert.deepEqual(self.self.autoCombat.config, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null, hunt: { mode: "radius", tiles: 8 } });
     first.c.close();
     await first.c.waitClose();
     await new Promise((r) => setTimeout(r, 50));

@@ -39,5 +39,3 @@ export const FOCUS_MIN_INTERVAL_MS = 150;
 /** Délai au-delà duquel une modification d'auto-combat non confirmée par le serveur est abandonnée. */
 export const PENDING_CONFIG_TIMEOUT_MS = 3000;
 
-/** Nombre d'emplacements de la barre de compétences. */
-export const SKILL_BAR_SLOTS = 9;

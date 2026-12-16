@@ -14,6 +14,7 @@ import {
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   AUTO_SKILL_SLOTS,
+  SUPPORT_SKILL_SLOTS,
   BASE_CLASSES,
   ELEMENTS,
   EVOLUTIONS,
@@ -42,6 +43,7 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   move: { required: ["t", "seq", "dir"], optional: [] },
   move_to: { required: ["t", "pos"], optional: [] },
   use_skill: { required: ["t", "skill", "target"], optional: [] },
+  use_support: { required: ["t"], optional: [] },
   focus: { required: ["t", "target"], optional: [] },
   auto_toggle: { required: ["t", "enabled"], optional: [] },
   auto_config: { required: ["t", "config"], optional: [] },
@@ -140,7 +142,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "targets", "potionBelowPct", "restBelowPct", "hunt"]);
+  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -148,6 +150,11 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
     return fail(`config.skillOrder : liste d'au plus ${MAX_SKILL_ORDER} identifiants`);
   }
   if (new Set(order).size !== order.length) return fail("config.skillOrder : doublon");
+  const support = v.supportOrder;
+  if (!Array.isArray(support) || support.length > SUPPORT_SKILL_SLOTS || !support.every(isId)) {
+    return fail(`config.supportOrder : liste d'au plus ${SUPPORT_SKILL_SLOTS} identifiants`);
+  }
+  if (new Set(support).size !== support.length) return fail("config.supportOrder : doublon");
 
   const targets = v.targets;
   if (targets !== "all") {
@@ -168,6 +175,7 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if ("ok" in hunt) return hunt;
   return {
     skillOrder: [...(order as string[])],
+    supportOrder: [...(support as string[])],
     targets: targets === "all" ? "all" : [...(targets as string[])],
     potionBelowPct: pct as number | null,
     restBelowPct: rest as number | null,
@@ -248,6 +256,9 @@ export function parseClientMessage(raw: string): ParseResult {
       if (data.target !== null && !isId(data.target)) return fail("target : identifiant ou null");
       return { ok: true, msg: { t: "use_skill", skill: data.skill, target: data.target as string | null } };
     }
+
+    case "use_support":
+      return { ok: true, msg: { t: "use_support" } };
 
     case "focus": {
       if (data.target !== null && !isId(data.target)) return fail("target : identifiant ou null");
