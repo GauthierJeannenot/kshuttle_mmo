@@ -65,10 +65,10 @@ describe("progression des paliers", () => {
     }
     assert.deepEqual(got.map((r) => r.kills), kills);
     assert.equal(got[0]!.items[0]?.def, "armor_reinforcement");
-    assert.equal(got[1]!.currency, 70);
+    assert.equal(got[1]!.currency, 35);
     assert.equal(got[2]!.huntCurrency, 4);
     assert.equal(got[3]!.items[0]?.def, "soul_moss_wight");
-    assert.equal(p.data.currency, 70);
+    assert.equal(p.data.currency, 35);
     assert.equal(p.data.huntCurrency, 4);
     assert.deepEqual(p.data.hunts.moss_wight, { kills: 0, cycles: 1 });
     assert.deepEqual(world.selfState(p, 0).hunts.moss_wight, { kills: 0, cycles: 1 });

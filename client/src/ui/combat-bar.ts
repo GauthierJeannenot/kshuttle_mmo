@@ -2,6 +2,7 @@
  * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 6, et sélection des monstres
  * de l'auto-combat en un clic (puces des types de la zone).
  */
+import { monsterTraitsText } from "../game/monster-traits";
 import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
 import { isTargetSelected } from "../game/autocombat";
 import type { PotionSlot } from "../game/potions";
@@ -151,13 +152,13 @@ export class CombatBar {
     const all = el("button", { type: "button", className: `chip${config.targets === "all" ? " on" : ""}`, title: "Chasser tous les monstres" }, "Tous");
     all.addEventListener("click", () => this.actions.targetAll());
     const chips = [
-      ...known.map((t) => ({ id: t.id, label: t.name, levels: t.minLevel === t.maxLevel ? `Nv ${t.minLevel}` : `Nv ${t.minLevel}-${t.maxLevel}` })),
-      ...extra.map((id) => ({ id, label: id, levels: "absent" })),
+      ...known.map((t) => ({ id: t.id, label: t.name, levels: t.minLevel === t.maxLevel ? `Nv ${t.minLevel}` : `Nv ${t.minLevel}-${t.maxLevel}`, traits: monsterTraitsText(t) })),
+      ...extra.map((id) => ({ id, label: id, levels: "absent", traits: "" })),
     ].map((t) => {
       const on = config.targets !== "all" && isTargetSelected(config.targets, t.id);
       const b = el(
         "button",
-        { type: "button", className: `chip${on ? " on" : ""}`, title: on ? "Retirer de la chasse" : config.targets === "all" ? "Ne chasser que ce type" : "Ajouter à la chasse" },
+        { type: "button", className: `chip${on ? " on" : ""}`, title: `${on ? "Retirer de la chasse" : config.targets === "all" ? "Ne chasser que ce type" : "Ajouter à la chasse"}${t.traits ? `\n${t.traits}` : ""}` },
         t.label,
         el("small", {}, ` ${t.levels}`),
       );

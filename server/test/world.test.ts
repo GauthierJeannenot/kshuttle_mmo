@@ -331,7 +331,8 @@ describe("attribution, XP et butin", () => {
 
   it("l'XP baisse sur un monstre trop faible", () => {
     const { world, p, wight } = setup();
-    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4) + xpToNext(5) + xpToNext(6));
+    // Niveau 5 contre un monstre de niveau 1 : 60 % de son XP.
+    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4));
     const xp = p.data.xp;
     world.useSkill(p.id, "ash_arrow", wight.id);
     wight.hp = 1;
@@ -362,7 +363,7 @@ describe("attribution, XP et butin", () => {
     const snap = world.snapshot();
     const m = snap.find((e) => e.id === wight.id)!;
     assert.equal(m.monsterType, "moss_wight");
-    assert.equal(m.level, 2);
+    assert.equal(m.level, MONSTER_TYPES_BY_ID.get("moss_wight")!.level);
     assert.equal(m.taggedBy, p.id);
     const me = snap.find((e) => e.id === p.id)!;
     assert.equal(me.role, "striker");
@@ -461,6 +462,15 @@ describe("contrat 2.1", () => {
       name: boar.name,
       minLevel: boar.level,
       maxLevel: boar.level,
+      level: boar.level,
+      element: "earth",
+      elementLevel: 1,
+      race: "brute",
+      size: "small",
+      aggressive: false,
+      assist: false,
+      immobile: false,
+      boss: false,
       hunt: huntInfo("rime_boar"),
     });
   });

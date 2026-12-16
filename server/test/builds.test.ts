@@ -165,6 +165,8 @@ describe("effets des compétences", () => {
     const { world, p, monsters } = setup("thunder", 14);
     const m = monsters[0]!;
     m.pos = { x: 3.5, y: 1.5 };
+    // Assez de PV pour survivre à tout l'effet.
+    m.hp = m.maxHp = 100_000;
     assert.equal(world.useSkill(p.id, "storm_sky", m.id), "ok");
     world.drainEvents();
     ticks(world, TICKS_PER_EFFECT * 6 + 2);
@@ -177,6 +179,8 @@ describe("effets des compétences", () => {
     const { world, p, monsters } = setup("bulwark", 14);
     const m = monsters[0]!;
     m.pos = { x: 2.5, y: 1.5 };
+    // Assez de PV pour survivre à tout l'effet.
+    m.hp = m.maxHp = 100_000;
     assert.equal(world.useSkill(p.id, "stunning_blow", m.id), "ok");
     const snap = world.snapshot(1_000_000).find((e) => e.id === m.id)!;
     assert.equal(snap.debuffs?.length, 1);

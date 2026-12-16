@@ -137,7 +137,22 @@ function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
     if (out.has(type)) continue;
     const def = MONSTER_TYPES_BY_ID.get(type)!;
     // Un type n'a qu'un niveau pour l'instant : minLevel = maxLevel.
-    out.set(type, { id: def.id, name: def.name, minLevel: def.level, maxLevel: def.level, hunt: huntInfo(def.id) });
+    out.set(type, {
+      id: def.id,
+      name: def.name,
+      minLevel: def.level,
+      maxLevel: def.level,
+      level: def.level,
+      element: def.element,
+      elementLevel: def.elementLevel,
+      race: def.race,
+      size: def.size,
+      aggressive: def.ai.aggressive,
+      assist: def.ai.assist,
+      immobile: def.ai.immobile,
+      boss: def.boss,
+      hunt: huntInfo(def.id),
+    });
   }
   return [...out.values()];
 }

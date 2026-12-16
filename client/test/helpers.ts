@@ -24,7 +24,7 @@ export function openZone(width = 20, height = 20, walls: [number, number][] = []
     tiles.push(row);
   }
   for (const [x, y] of walls) tiles[y]![x] = 1;
-  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, hunt: HUNT }] };
+  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, level: 1, element: "dark", elementLevel: 1, race: "demon", size: "small", aggressive: false, assist: false, immobile: false, boss: false, hunt: HUNT }] };
 }
 
 export function entity(id: string, x: number, y: number, extra: Partial<EntityState> = {}): EntityState {

@@ -1,7 +1,7 @@
 /**
  * État du jeu côté client et traitement des messages serveur, sans rendu ni DOM.
  */
-import { NPC, PARTY, type NpcRole } from "../../../shared/protocol";
+import { MONSTER_SKILL_NAMES, NPC, PARTY, type NpcRole } from "../../../shared/protocol";
 import type {
   ChatChannel,
   ClientMessage,
@@ -476,6 +476,9 @@ export class GameState {
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).
         const skill = this.skill(msg.skill);
         if (skill && skill.cooldownMs >= 2000) this.addFloaterAt(msg.source, "skill", skill.name, now);
+        // Compétence de monstre (contrat 2.8) : toujours affichée, elle annonce une frappe spéciale.
+        const mobSkill = MONSTER_SKILL_NAMES[msg.skill];
+        if (mobSkill) this.addFloaterAt(msg.source, "skill", mobSkill, now);
         break;
       }
       case "death":
