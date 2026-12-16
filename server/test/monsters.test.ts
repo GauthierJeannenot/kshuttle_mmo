@@ -85,7 +85,8 @@ describe("comportements", () => {
     ticks(world, 40);
     assert.deepEqual(m.pos, start);
     assert.equal(m.aggroTarget, p.id);
-    assert.ok(world.drainEvents().some((e) => e.kind === "damage" && e.source === m.id && e.target === p.id));
+    // Frappe (touchée ou ratée selon HIT et FLEE) sur le joueur.
+    assert.ok(world.drainEvents().some((e) => (e.kind === "damage" || e.kind === "miss") && e.source === m.id && e.target === p.id));
   });
 
   it("entraide : un congénère proche vient aider ; un monstre d'un autre type non", () => {
@@ -101,7 +102,10 @@ describe("comportements", () => {
     const { world, p, monsters } = arena("Pw..t", { w: "moss_wight", t: "cave_troll" });
     const wight = monsters.find((m) => m.type.id === "moss_wight")!;
     const troll = monsters.find((m) => m.type.id === "cave_troll")!;
+    // L'attaque normale ne l'alerte pas, une compétence si.
     assert.equal(world.useSkill(p.id, "shield_bash", wight.id), "ok");
+    assert.equal(troll.aggroTarget, null);
+    assert.equal(world.useSkill(p.id, "oak_wall", null), "ok");
     assert.equal(troll.aggroTarget, p.id);
   });
 

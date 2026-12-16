@@ -9,9 +9,20 @@
  * objet possédé...) est vérifié par la simulation, qui répond `rejected`.
  */
 
-import { BUILD_ROLE, LIMITS, type AutoCombatConfig, type Build, type ClientMessage, type EquipSlot, type StatName, type Vec2 } from "../../shared/protocol.ts";
+import {
+  ATTRIBUTE_MAX,
+  ATTRIBUTE_MIN,
+  ATTRIBUTES,
+  BUILD_ROLE,
+  LIMITS,
+  type Attribute,
+  type AutoCombatConfig,
+  type Build,
+  type ClientMessage,
+  type EquipSlot,
+  type Vec2,
+} from "../../shared/protocol.ts";
 import { EQUIP_SLOTS } from "./character.ts";
-import { STAT_NAMES } from "./content/progression.ts";
 
 export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; reason: string };
 
@@ -28,7 +39,8 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   auto_config: { required: ["t", "config"], optional: [] },
   equip: { required: ["t", "item"], optional: [] },
   unequip: { required: ["t", "slot"], optional: [] },
-  assign_points: { required: ["t", "stat", "points"], optional: [] },
+  raise_attribute: { required: ["t", "attribute", "amount"], optional: [] },
+  sit: { required: ["t", "sitting"], optional: [] },
   set_build: { required: ["t", "build"], optional: [] },
   use_item: { required: ["t", "item"], optional: [] },
   buy: { required: ["t", "item", "quantity"], optional: [] },
@@ -55,7 +67,8 @@ const DIR_NORM_TOLERANCE = 1e-3;
 /** Bornes des listes de la configuration d'auto-combat. */
 const MAX_SKILL_ORDER = 16;
 const MAX_TARGET_TYPES = 32;
-const MAX_POINTS = 1000;
+/** Crans d'un attribut en un message : de 1 à 98 (de 1 à 99). */
+const MAX_RAISE = ATTRIBUTE_MAX - ATTRIBUTE_MIN;
 /** Borne de forme pour une quantité déposée ou reprise au coffre. */
 const MAX_STACK_QUANTITY = 1_000_000;
 
@@ -112,7 +125,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "targets", "potionBelowPct"]);
+  const keyError = checkKeys(v, ["skillOrder", "targets", "potionBelowPct", "restBelowPct"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -132,10 +145,15 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (pct !== null && (!Number.isInteger(pct) || (pct as number) < 1 || (pct as number) > 99)) {
     return fail("config.potionBelowPct : entier de 1 à 99, ou null");
   }
+  const rest = v.restBelowPct;
+  if (rest !== null && (!Number.isInteger(rest) || (rest as number) < 1 || (rest as number) > 99)) {
+    return fail("config.restBelowPct : entier de 1 à 99, ou null");
+  }
   return {
     skillOrder: [...(order as string[])],
     targets: targets === "all" ? "all" : [...(targets as string[])],
     potionBelowPct: pct as number | null,
+    restBelowPct: rest as number | null,
   };
 }
 
@@ -221,14 +239,19 @@ export function parseClientMessage(raw: string): ParseResult {
       return { ok: true, msg: { t: "unequip", slot: data.slot as EquipSlot } };
     }
 
-    case "assign_points": {
-      if (typeof data.stat !== "string" || !STAT_NAMES.includes(data.stat as StatName)) {
-        return fail(`stat : ${STAT_NAMES.join(", ")}`);
+    case "raise_attribute": {
+      if (typeof data.attribute !== "string" || !ATTRIBUTES.includes(data.attribute as Attribute)) {
+        return fail(`attribute : ${ATTRIBUTES.join(", ")}`);
       }
-      if (!Number.isInteger(data.points) || (data.points as number) < 1 || (data.points as number) > MAX_POINTS) {
-        return fail(`points : entier de 1 à ${MAX_POINTS}`);
+      if (!Number.isInteger(data.amount) || (data.amount as number) < 1 || (data.amount as number) > MAX_RAISE) {
+        return fail(`amount : entier de 1 à ${MAX_RAISE}`);
       }
-      return { ok: true, msg: { t: "assign_points", stat: data.stat as StatName, points: data.points as number } };
+      return { ok: true, msg: { t: "raise_attribute", attribute: data.attribute as Attribute, amount: data.amount as number } };
+    }
+
+    case "sit": {
+      if (typeof data.sitting !== "boolean") return fail("sitting doit être un booléen");
+      return { ok: true, msg: { t: "sit", sitting: data.sitting } };
     }
 
     case "set_build": {

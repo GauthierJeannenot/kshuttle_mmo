@@ -20,7 +20,7 @@ import {
 } from "../../shared/protocol.ts";
 import { newCharacterData } from "./character.ts";
 import { config } from "./config.ts";
-import { DEFAULT_BUILD, STAT_PER_POINT } from "./content/progression.ts";
+import { DEFAULT_BUILD } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
@@ -427,7 +427,6 @@ export class GameServer {
       skills: skillInfos(),
       self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,
-      pointValues: { ...STAT_PER_POINT },
       inventorySize: config.player.inventorySlots,
       shop: shopOffers(),
       storage: player.data.storage,
@@ -470,8 +469,11 @@ export class GameServer {
       case "unequip":
         reply("unequip", w.unequipItem(player.id, msg.slot));
         return;
-      case "assign_points":
-        reply("assign_points", w.assignPoints(player.id, msg.stat, msg.points));
+      case "raise_attribute":
+        reply("raise_attribute", w.raiseAttribute(player.id, msg.attribute, msg.amount));
+        return;
+      case "sit":
+        reply("sit", w.sit(player.id, msg.sitting));
         return;
       case "set_build":
         reply("set_build", w.setBuild(player.id, msg.build));
@@ -624,7 +626,7 @@ export class GameServer {
         build: p.data.build,
         zone: s.world.zone.info.id,
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
-        maxHp: s.world.effectiveStats(p).maxHp,
+        maxHp: s.world.maxHpOf(p),
       });
     }
     return { leader: party.leader, members };

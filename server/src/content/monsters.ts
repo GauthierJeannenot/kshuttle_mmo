@@ -12,6 +12,7 @@
 
 import type { Element, ElementLevel, MonsterTypeId, Race, Size } from "../../../shared/protocol.ts";
 import { PLAYER_SPEED } from "../../../shared/simulation.ts";
+import { computeMonsterStats, type Attributes, type MonsterStats } from "../combat/stats.ts";
 
 /** Durée d'un pas de joueur dans Ragnarok, en ms par case (vitesse de base). */
 const RO_PLAYER_WALK_MS = 150;
@@ -72,12 +73,8 @@ export interface MonsterType {
   /** DEF et MDEF dures, en %. */
   def: number;
   mdef: number;
-  str: number;
-  agi: number;
-  vit: number;
-  int: number;
-  dex: number;
-  luk: number;
+  /** FOR, AGI, VIT, INT, DEX, CHA de la fiche (0 si absents). */
+  attributes: Attributes;
   element: Element;
   elementLevel: ElementLevel;
   race: Race;
@@ -104,9 +101,6 @@ export interface MonsterType {
   chaseRange: number;
   /** Temps entre deux frappes, en secondes. */
   attackCooldown: number;
-  /** Attaque moyenne et DEF dure, pour les calculs de dégâts d'avant le contrat 2.7. */
-  attack: number;
-  defense: number;
   /** Délai de réapparition après la mort, en secondes (réglé par nous, Ragnarok le règle par carte). */
   respawnDelay: number;
 }
@@ -157,12 +151,7 @@ function fromRagnarok(e: RagnarokEntry): MonsterType {
     atkMax: e.attack2,
     def: e.defense ?? 0,
     mdef: e.magicDefense ?? 0,
-    str: e.str ?? 0,
-    agi: e.agi ?? 0,
-    vit: e.vit ?? 0,
-    int: e.int ?? 0,
-    dex: e.dex ?? 0,
-    luk: e.luk ?? 0,
+    attributes: { str: e.str ?? 0, agi: e.agi ?? 0, vit: e.vit ?? 0, int: e.int ?? 0, dex: e.dex ?? 0, luk: e.luk ?? 0 },
     element: e.element,
     elementLevel: e.elementLevel,
     race: e.race,
@@ -178,8 +167,6 @@ function fromRagnarok(e: RagnarokEntry): MonsterType {
     viewRange: toTiles(e.skillRange),
     chaseRange: toTiles(e.chaseRange),
     attackCooldown: e.attackDelay / 1000,
-    attack: Math.round((e.attack + e.attack2) / 2),
-    defense: e.defense ?? 0,
     respawnDelay: e.respawnDelay,
   };
 }
@@ -512,3 +499,14 @@ export const MONSTER_TYPES: MonsterType[] = ENTRIES.map(fromRagnarok);
 export const MONSTER_TYPES_BY_ID: ReadonlyMap<MonsterTypeId, MonsterType> = new Map(
   MONSTER_TYPES.map((m) => [m.id, m]),
 );
+
+const STATS_CACHE = new Map<MonsterTypeId, MonsterStats>();
+
+/** Stats de combat d'un type de monstre (HIT, FLEE, DEF et MDEF douces dérivées de sa fiche, contrat 2.7). */
+export function monsterStats(type: MonsterType): MonsterStats {
+  const cached = STATS_CACHE.get(type.id);
+  if (cached) return cached;
+  const stats = computeMonsterStats(type);
+  STATS_CACHE.set(type.id, stats);
+  return stats;
+}

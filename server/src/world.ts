@@ -32,17 +32,21 @@ import {
   type RejectReason,
   type SelfState,
   type ServerMessage,
+  type Attribute,
   type SkillId,
-  type StatName,
+  type StatKey,
   type Vec2,
+  REGEN,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import {
   addItems,
   addXp,
-  assignPoints,
+  addBonus,
   canHold,
   computeStats,
+  raiseAttribute,
+  unspent,
   consumeOne,
   createItem,
   depositItem,
@@ -58,10 +62,22 @@ import { ITEMS_BY_ID, POTION_COOLDOWN_MS, type ConsumableDef } from "./content/i
 import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
-import { MONSTER_TYPES_BY_ID, type MonsterSkill, type MonsterType } from "./content/monsters.ts";
+import { MONSTER_TYPES_BY_ID, monsterStats, type MonsterSkill, type MonsterType } from "./content/monsters.ts";
 import { elementModifier, PLAYER_DEF_ELEMENT } from "./combat/element.ts";
-import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
-import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type Scale, type SkillDef } from "./content/skills.ts";
+import { xpFactor, xpToNext } from "./content/progression.ts";
+import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type DamageType, type SkillDef } from "./content/skills.ts";
+import {
+  fleeUnderPressure,
+  healAmount,
+  magicAttack,
+  physicalAttack,
+  regenAmount,
+  roll,
+  softDef,
+  type Defender,
+  type PhysicalAttacker,
+} from "./combat/damage.ts";
+import type { PlayerStats, StatBonus } from "./combat/stats.ts";
 import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
@@ -85,10 +101,11 @@ interface Hot {
   until: number;
 }
 
-/** Dégâts sur la durée subis par un monstre ; `perTick` avant la défense. */
+/** Dégâts sur la durée subis par un monstre ; `perTick` avant la défense (`type` dit laquelle). */
 interface Dot {
   skill: SkillId;
   source: EntityId;
+  type: DamageType;
   perTick: number;
   ticksLeft: number;
   nextTickAt: number;
@@ -105,7 +122,7 @@ interface Debuff {
 /** Renfort actif ; `until` en temps de simulation (s), converti en temps serveur dans `self`. */
 interface Buff {
   skill: SkillId;
-  stat: StatName;
+  stat: StatKey;
   amount: number;
   until: number;
 }
@@ -121,8 +138,14 @@ export interface Player {
   facing: number;
   /** PV, éventuellement fractionnaires (régénération) ; arrondis à l'envoi. */
   hp: number;
-  /** Statistiques dérivées hors renforts temporaires. */
-  stats: Record<StatName, number>;
+  /** Stats du build actif, équipement et renforts compris (recalculées par `refreshStats`). */
+  stats: PlayerStats;
+  /** Incantation en cours ; `until` en temps de simulation (s). */
+  casting: { skill: SkillDef; target: Player | Monster; until: number } | null;
+  /** Assis : régénération doublée. */
+  sitting: boolean;
+  /** Prochaine régénération naturelle (temps de simulation, s). */
+  nextRegenAt: number;
   buffs: Buff[];
   hots: Hot[];
   respawnAt: number | null;
@@ -150,7 +173,7 @@ export interface Player {
   autoTarget: EntityId | null;
   autoPath: Vec2[] | null;
   nextRepathAt: number;
-  /** L'auto-combat se repose (PV bas) : pas de nouvelle cible avant `restUntil`. */
+  /** L'auto-combat se repose (PV sous `restBelowPct`) : assis, pas de nouvelle cible avant tous les PV. */
   resting: boolean;
   /** Monstres jugés inaccessibles, ignorés jusqu'à l'instant donné. */
   unreachable: Map<EntityId, number>;
@@ -227,11 +250,6 @@ export interface WorldOptions {
 /** Membres du groupe d'un joueur, lui compris ; `null` s'il n'a pas de groupe. */
 export type PartyResolver = (id: EntityId) => readonly EntityId[] | null;
 
-/** Réduction des dégâts par la défense : `dégâts × 50 / (50 + défense)`, au moins 1. */
-export function mitigate(raw: number, defense: number): number {
-  return Math.max(1, Math.round((raw * 50) / (50 + Math.max(0, defense))));
-}
-
 export class World {
   readonly zone: Zone;
   /** Temps de simulation écoulé, en secondes. */
@@ -276,7 +294,7 @@ export class World {
     let hp = data.hp;
     if (!(hp > 0)) {
       // Personnage sauvegardé mort : il réapparaît directement.
-      hp = stats.maxHp;
+      hp = stats.derived.maxHp;
       pos = { ...this.zone.playerSpawn };
     }
     const player: Player = {
@@ -287,8 +305,11 @@ export class World {
       data,
       pos,
       facing: 0,
-      hp: Math.min(hp, stats.maxHp),
+      hp: Math.min(hp, stats.derived.maxHp),
       stats,
+      casting: null,
+      sitting: false,
+      nextRegenAt: REGEN.intervalMs / 1000,
       buffs: [],
       hots: [],
       respawnAt: null,
@@ -396,11 +417,9 @@ export class World {
     return p.data;
   }
 
-  /** Statistiques effectives : dérivées plus renforts en cours. */
-  effectiveStats(p: Player): Record<StatName, number> {
-    const out = { ...p.stats };
-    for (const b of p.buffs) out[b.stat] += b.amount;
-    return out;
+  /** PV max effectifs (équipement et renforts compris). */
+  maxHpOf(p: Player): number {
+    return p.stats.derived.maxHp;
   }
 
   /** Vrai si le joueur a frappé ou été frappé il y a moins de `combatWindow` secondes. */
@@ -429,9 +448,14 @@ export class World {
       huntCurrency: d.huntCurrency,
       role: BUILD_ROLE[d.build],
       build: d.build,
-      stats: this.effectiveStats(p),
-      assigned: { ...d.allocated },
-      unspentPoints: d.unspentPoints,
+      attributes: { ...d.attributes },
+      attributeBonus: { ...p.stats.attributeBonus },
+      derived: { ...p.stats.derived },
+      unspentPoints: unspent(d),
+      casting: p.casting
+        ? { skill: p.casting.skill.id, target: p.casting.target.id, until: toServerTime(p.casting.until) }
+        : null,
+      sitting: p.sitting,
       autoCombat: { ...structuredClone(d.autoCombat), target: p.autoTarget },
       equipment: structuredClone(d.equipment),
       wornElsewhere: d.wardrobe.map((item) => ({ item: structuredClone(item), builds: wornByInactive(d, item.uid) })),
@@ -707,12 +731,42 @@ export class World {
     return "ok";
   }
 
-  assignPoints(playerId: EntityId, stat: StatName, points: number): SkillResult {
+  raiseAttribute(playerId: EntityId, attribute: Attribute, amount: number): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "not_enough_points";
-    if (assignPoints(p.data, stat, points) !== "ok") return "not_enough_points";
+    const result = raiseAttribute(p.data, attribute, amount);
+    if (result !== "ok") return result;
     this.refreshStats(p);
     return "ok";
+  }
+
+  /** S'asseoir (régénération doublée) ou se lever. S'asseoir est refusé en combat. */
+  sit(playerId: EntityId, sitting: boolean): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    if (!sitting) {
+      this.standUp(p);
+      return "ok";
+    }
+    if (this.isInCombat(p)) return "in_combat";
+    this.sitDown(p);
+    return "ok";
+  }
+
+  private sitDown(p: Player): void {
+    if (p.sitting) return;
+    p.sitting = true;
+    p.casting = null;
+    // La prochaine régénération arrive au plus tard un intervalle assis plus tard.
+    p.nextRegenAt = Math.min(p.nextRegenAt, this.time + REGEN.sittingIntervalMs / 1000);
+    p.selfDirty = true;
+  }
+
+  private standUp(p: Player): void {
+    if (!p.sitting) return;
+    p.sitting = false;
+    p.selfDirty = true;
   }
 
   // -------------------------------------------------------------------------
@@ -757,10 +811,12 @@ export class World {
         pos: { x: round3(p.pos.x), y: round3(p.pos.y) },
         facing: round3(p.facing),
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
-        maxHp: this.effectiveStats(p).maxHp,
+        maxHp: this.maxHpOf(p),
         level: p.data.level,
         role: BUILD_ROLE[p.data.build],
         build: p.data.build,
+        ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
+        ...(p.sitting ? { sitting: true as const } : {}),
       });
     }
     for (const g of this.zone.gates) {
@@ -845,6 +901,9 @@ export class World {
         p.pos = stepMovement(this.zone.info, p.pos, move.dir);
         p.facing = Math.atan2(move.dir.y, move.dir.x);
         manualMoved = true;
+        // Se déplacer annule l'incantation et relève le joueur.
+        this.cancelCast(p);
+        this.standUp(p);
       }
       if (moving) {
         this.stopQuestAuto(p);
@@ -865,20 +924,28 @@ export class World {
     // Renforts expirés.
     const before = p.buffs.length;
     p.buffs = p.buffs.filter((b) => b.until > this.time);
-    if (p.buffs.length !== before) p.selfDirty = true;
+    if (p.buffs.length !== before) this.refreshStats(p);
     this.tickHots(p);
 
-    // Régénération hors combat.
-    const maxHp = this.effectiveStats(p).maxHp;
-    if (p.hp < maxHp && this.time - p.lastDamagedAt >= config.player.regenDelay) {
-      p.hp = Math.min(maxHp, p.hp + maxHp * config.player.regenPerSecond * dt);
+    // Régénération naturelle de Ragnarok : toutes les 6 s debout, 3 s assis, même en combat.
+    const maxHp = this.maxHpOf(p);
+    if (this.time >= p.nextRegenAt) {
+      if (p.hp < maxHp) p.hp = Math.min(maxHp, p.hp + regenAmount(p.stats.attributes.vit, maxHp));
+      p.nextRegenAt = this.time + (p.sitting ? REGEN.sittingIntervalMs : REGEN.intervalMs) / 1000;
     }
     if (p.hp > maxHp) p.hp = maxHp;
 
     this.autoPotion(p, maxHp);
 
+    // Incantation : rien d'autre tant qu'elle dure ; à son terme, la compétence part.
+    if (p.casting) {
+      if (this.time >= p.casting.until) this.finishCast(p);
+      return;
+    }
+
     if (manualMoved) return;
     if (p.moveToPath) {
+      this.standUp(p);
       this.followPath(p, p.moveToPath, PLAYER_SPEED, dt);
       if (p.moveToPath.length === 0) p.moveToPath = null;
       return;
@@ -958,6 +1025,7 @@ export class World {
   /** Marche automatique vers un point (chemin recalculé périodiquement). */
   private walkTo(p: Player, goal: Vec2, dt: number): void {
     p.autoTarget = null;
+    this.standUp(p);
     if (!p.autoPath || p.autoPath.length === 0 || this.time >= p.nextRepathAt) {
       p.autoPath = findPath(this.zone.info, p.pos, goal);
       p.nextRepathAt = this.time + config.auto.repathInterval;
@@ -988,7 +1056,7 @@ export class World {
   }
 
   private drinkPotion(p: Player, uid: string, def: ConsumableDef): void {
-    const maxHp = this.effectiveStats(p).maxHp;
+    const maxHp = this.maxHpOf(p);
     const amount = Math.min(def.heal, Math.max(0, Math.floor(maxHp - p.hp)));
     p.hp = Math.min(maxHp, p.hp + amount);
     p.itemCooldownUntil = this.time + POTION_COOLDOWN_MS / 1000;
@@ -1000,7 +1068,7 @@ export class World {
 
   private respawnPlayer(p: Player): void {
     p.respawnAt = null;
-    p.hp = this.effectiveStats(p).maxHp;
+    p.hp = this.maxHpOf(p);
     p.pos = { ...this.zone.playerSpawn };
     p.moveToPath = null;
     p.autoTarget = null;
@@ -1013,6 +1081,9 @@ export class World {
     p.respawnAt = this.time + config.player.respawnDelay;
     p.buffs = [];
     p.hots = [];
+    p.casting = null;
+    p.sitting = false;
+    this.refreshStats(p);
     p.moveToPath = null;
     p.autoPath = null;
     p.autoTarget = null;
@@ -1023,9 +1094,12 @@ export class World {
     }
   }
 
+  /** Recalcule les stats (équipement, attributs, renforts en cours). */
   private refreshStats(p: Player): void {
-    p.stats = computeStats(p.data);
-    const maxHp = this.effectiveStats(p).maxHp;
+    const buffs: StatBonus = {};
+    for (const b of p.buffs) addBonus(buffs, { [b.stat]: b.amount });
+    p.stats = computeStats(p.data, buffs);
+    const maxHp = this.maxHpOf(p);
     if (p.hp > maxHp) p.hp = maxHp;
     p.selfDirty = true;
   }
@@ -1049,11 +1123,14 @@ export class World {
     return this.time >= p.globalCooldownUntil && this.time >= (p.cooldowns.get(skill.id) ?? 0);
   }
 
-  /** Lance une compétence après toutes les vérifications. Commun au manuel et à l'automatique. */
+  /**
+   * Lance une compétence après toutes les vérifications. Commun au manuel et à l'automatique.
+   * Avec une incantation, l'effet part à la fin (`finishCast`) ; sinon tout de suite.
+   */
   private castSkill(p: Player, skill: SkillDef, target: Player | Monster | null): SkillResult {
     if (p.respawnAt !== null) return "dead";
     if (!skillUsableBy(skill, p.data.build) || skill.unlockLevel > p.data.level) return "not_unlocked";
-    if (!this.skillReady(p, skill)) return "cooldown";
+    if (p.casting || !this.skillReady(p, skill)) return "cooldown";
 
     let resolved: Player | Monster;
     if (skill.target === "self") {
@@ -1070,12 +1147,117 @@ export class World {
     }
     if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
 
-    p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
-    p.globalCooldownUntil = this.time + GLOBAL_COOLDOWN_MS / 1000;
+    this.standUp(p);
+    if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
+    // Monstres sensibles aux sorts : alertés dès qu'une compétence (hors attaque normale) est lancée.
+    if (!skill.basic) this.alertCastSensors(p);
+    const castMs = Math.round((skill.castMs * p.stats.derived.castPct) / 100);
+    if (castMs > 0) {
+      p.casting = { skill, target: resolved, until: this.time + castMs / 1000 };
+      p.selfDirty = true;
+      this.events.push({
+        t: "event",
+        kind: "cast",
+        source: p.id,
+        target: resolved.id,
+        skill: skill.id,
+        until: Math.round(this.now() + castMs),
+      });
+      return "ok";
+    }
+    this.applySkill(p, skill, resolved);
+    return "ok";
+  }
+
+  /** Fin d'incantation : la compétence part si la cible est encore valable, sinon elle est perdue sans recharge. */
+  private finishCast(p: Player): void {
+    const c = p.casting;
+    p.casting = null;
+    p.selfDirty = true;
+    if (!c) return;
+    const t = c.target;
+    const valid = t.kind === "player" ? t.respawnAt === null : t.respawnAt === null && !t.returning && t.hp > 0;
+    if (valid) this.applySkill(p, c.skill, t);
+  }
+
+  /** Annule l'incantation en cours (déplacement). */
+  private cancelCast(p: Player): void {
+    if (!p.casting) return;
+    p.casting = null;
+    p.selfDirty = true;
+  }
+
+  /** Attaquant physique : un joueur, d'après ses stats. */
+  private playerAttacker(p: Player): PhysicalAttacker {
+    const d = p.stats.derived;
+    return {
+      kind: "player",
+      atk: d.atk,
+      weaponAtk: d.weaponAtk,
+      weaponLevel: 1,
+      ranged: p.stats.weapon === "bow",
+      dex: p.stats.attributes.dex,
+      hit: d.hit,
+      crit: d.crit,
+    };
+  }
+
+  /** Défenseur : un joueur. */
+  private playerDefender(p: Player): Defender {
+    const d = p.stats.derived;
+    return {
+      kind: "player",
+      def: d.def,
+      defSoft: d.defSoft,
+      mdef: d.mdef,
+      mdefSoft: d.mdefSoft,
+      flee: d.flee,
+      perfectDodge: d.perfectDodge,
+      attributes: p.stats.attributes,
+    };
+  }
+
+  /** Défenseur : un monstre, affaiblissement de défense compris. */
+  private monsterDefender(m: Monster): Defender {
+    const st = monsterStats(m.type);
+    const keep = 1 - this.monsterDebuffPct(m, "defense") / 100;
+    return {
+      kind: "monster",
+      def: Math.floor(st.def * keep),
+      defSoft: Math.floor(st.defSoft * keep),
+      mdef: st.mdef,
+      mdefSoft: st.mdefSoft,
+      flee: st.flee,
+      perfectDodge: 0,
+      attributes: keep < 1 ? { ...st.attributes, vit: Math.floor(st.attributes.vit * keep) } : st.attributes,
+    };
+  }
+
+  /**
+   * Modificateur d'élément d'une frappe de joueur sur ce monstre, en % (au moins 1 : le calcul de dégâts
+   * garde 1 dégât au minimum). Les attaques des joueurs sont neutres jusqu'aux métiers (2.10) et armes (2.9).
+   */
+  private elementPctOn(m: Monster): number {
+    return Math.max(1, elementModifier("neutral", m.type.element, m.type.elementLevel));
+  }
+
+  /** Garde de monstre active : bloque une part des frappes physiques (comptées comme ratées). */
+  private guardBlocks(m: Monster): boolean {
+    return this.time < m.guardUntil && this.rng() * 100 < m.guardBlockPct;
+  }
+
+  /** Effet d'une compétence (après l'incantation éventuelle). */
+  private applySkill(p: Player, skill: SkillDef, resolved: Player | Monster): void {
+    // Attaque normale : recharge = délai d'ASPD, sans recharge globale.
+    if (skill.basic) {
+      p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
+    } else {
+      p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
+      p.globalCooldownUntil = this.time + GLOBAL_COOLDOWN_MS / 1000;
+    }
     p.selfDirty = true;
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     this.events.push({ t: "event", kind: "skill", source: p.id, target: resolved.id, skill: skill.id });
-    this.alertCastSensors(p);
 
     // Destinataires : monstres touchés (compétence offensive) et joueurs touchés (soins, renforts).
     const center = skill.area?.center === "self" ? p.pos : resolved.pos;
@@ -1087,23 +1269,36 @@ export class World {
       allies = skill.area ? this.playersAround(center, skill.area.radius) : [resolved as Player];
     }
 
-    const stats = this.effectiveStats(p);
-    const amountOf = (base: number, scale: Scale) => {
-      let v = base;
-      for (const [stat, ratio] of Object.entries(scale) as Array<[StatName, number]>) v += stats[stat] * ratio;
-      return v;
-    };
+    const d = p.stats.derived;
     const alive = (m: Monster) => m.respawnAt === null && m.hp > 0;
     const ticksOf = (durationMs: number) => Math.max(1, Math.round(durationMs / EFFECT_TICK_MS));
+    const heal = (factor: number) => healAmount(p.data.level, p.stats.attributes.int, factor);
 
     for (const effect of skill.effects) {
       switch (effect.kind) {
         case "damage": {
-          const raw = amountOf(effect.base, effect.scale);
           let dealt = 0;
           for (const m of monsters) {
             if (!alive(m)) continue;
-            dealt += this.damageMonster(m, p, mitigate(raw, this.monsterDefense(m)), skill.id);
+            if (effect.type === "magic") {
+              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m) }, this.rng);
+              dealt += this.damageMonster(m, p, amount, skill.id);
+              continue;
+            }
+            const out = this.guardBlocks(m)
+              ? ({ result: "miss", perfect: false } as const)
+              : physicalAttack(
+                  this.playerAttacker(p),
+                  this.monsterDefender(m),
+                  { ratioPct: effect.pct, basic: !!skill.basic, multiplierPct: this.elementPctOn(m) },
+                  this.rng,
+                );
+            if (out.result === "miss") {
+              this.engage(m, p);
+              this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+            } else {
+              dealt += this.damageMonster(m, p, out.amount, skill.id, out.crit);
+            }
           }
           if (effect.lifesteal && dealt > 0) {
             const amount = Math.round((dealt * effect.lifesteal.pct) / 100);
@@ -1114,34 +1309,40 @@ export class World {
         }
         case "dot": {
           const ticks = ticksOf(effect.durationMs);
-          const perTick = amountOf(effect.base, effect.scale) / ticks;
+          // Total avant défense : ATK de statut + ATK d'arme moyenne, ou MATK moyenne, × ratio.
+          const base = effect.type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
+          const perTick = (base * effect.pct) / 100 / ticks;
           for (const m of monsters) {
             if (!alive(m)) continue;
             // Le lanceur l'engage comme une frappe (attribution, riposte).
-            if (m.taggedBy === null) m.taggedBy = p.id;
-            m.aggroTarget = p.id;
-            m.returning = false;
-            p.lastAttackAt = this.time;
-            m.dots = m.dots.filter((d) => !(d.skill === skill.id && d.source === p.id));
-            m.dots.push({ skill: skill.id, source: p.id, perTick, ticksLeft: ticks, nextTickAt: this.time + EFFECT_TICK_MS / 1000 });
+            this.engage(m, p);
+            m.dots = m.dots.filter((x) => !(x.skill === skill.id && x.source === p.id));
+            m.dots.push({
+              skill: skill.id,
+              source: p.id,
+              type: effect.type,
+              perTick,
+              ticksLeft: ticks,
+              nextTickAt: this.time + EFFECT_TICK_MS / 1000,
+            });
           }
           break;
         }
         case "debuff":
           for (const m of monsters) {
             if (!alive(m)) continue;
-            m.debuffs = m.debuffs.filter((d) => d.skill !== skill.id);
+            m.debuffs = m.debuffs.filter((x) => x.skill !== skill.id);
             m.debuffs.push({ skill: skill.id, stat: effect.stat, pct: effect.pct, until: this.time + effect.durationMs / 1000 });
           }
           break;
         case "heal": {
-          const amount = Math.round(amountOf(effect.base, effect.scale));
+          const amount = heal(effect.factor);
           for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
           break;
         }
         case "hot": {
           const ticks = ticksOf(effect.durationMs);
-          const perTick = amountOf(effect.base, effect.scale) / ticks;
+          const perTick = heal(effect.factor) / ticks;
           for (const a of allies) {
             if (a.respawnAt !== null) continue;
             a.hots = a.hots.filter((h) => h.skill !== skill.id);
@@ -1158,18 +1359,26 @@ export class World {
           break;
         }
         case "buff": {
-          const amount = Math.round(amountOf(effect.base, effect.scale));
           for (const a of allies) {
             if (a.respawnAt !== null) continue;
             a.buffs = a.buffs.filter((b) => !(b.skill === skill.id && b.stat === effect.stat));
-            a.buffs.push({ skill: skill.id, stat: effect.stat, amount, until: this.time + effect.durationMs / 1000 });
-            a.selfDirty = true;
+            a.buffs.push({ skill: skill.id, stat: effect.stat, amount: effect.amount, until: this.time + effect.durationMs / 1000 });
+            this.refreshStats(a);
           }
           break;
         }
       }
     }
-    return "ok";
+  }
+
+  /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
+  private engage(m: Monster, p: Player): void {
+    if (m.taggedBy === null) m.taggedBy = p.id;
+    // Ragnarok : un monstre qui « change de cible » suit son dernier agresseur, les autres gardent le premier.
+    if (m.aggroTarget === null || m.type.ai.changeTarget || !this.players.has(m.aggroTarget)) m.aggroTarget = p.id;
+    m.returning = false;
+    p.lastAttackAt = this.time;
+    this.callAssist(m, p);
   }
 
   /**
@@ -1195,25 +1404,18 @@ export class World {
   /** Soigne un joueur, sans dépasser ses PV max. `always` : annonce même un soin nul (soin direct). */
   private healPlayer(a: Player, amount: number, source: EntityId, skill: SkillId, always = false): void {
     if (a.respawnAt !== null) return;
-    const max = this.effectiveStats(a).maxHp;
+    const max = this.maxHpOf(a);
     const healed = Math.max(0, Math.min(amount, Math.floor(max - a.hp)));
     if (healed === 0 && !always) return;
     a.hp = Math.min(max, a.hp + healed);
     this.events.push({ t: "event", kind: "heal", target: a.id, source, amount: healed, skill });
   }
 
-  /** Défense d'un monstre, affaiblissements compris. */
-  private monsterDefense(m: Monster): number {
+  /** Affaiblissement le plus fort d'une stat du monstre, en %. */
+  private monsterDebuffPct(m: Monster, stat: "attack" | "defense"): number {
     let pct = 0;
-    for (const d of m.debuffs) if (d.stat === "defense") pct = Math.max(pct, d.pct);
-    return m.type.defense * (1 - pct / 100);
-  }
-
-  /** Attaque d'un monstre, affaiblissements compris. */
-  private monsterAttack(m: Monster): number {
-    let pct = 0;
-    for (const d of m.debuffs) if (d.stat === "attack") pct = Math.max(pct, d.pct);
-    return m.type.attack * (1 - pct / 100);
+    for (const d of m.debuffs) if (d.stat === stat) pct = Math.max(pct, d.pct);
+    return pct;
   }
 
   /** Soins sur la durée d'un joueur : un intervalle écoulé = un soin. */
@@ -1245,24 +1447,25 @@ export class World {
           d.ticksLeft = 0;
           break;
         }
-        this.damageMonster(m, source, mitigate(d.perTick, this.monsterDefense(m)), d.skill);
+        const def = this.monsterDefender(m);
+        const perTick = (d.perTick * this.elementPctOn(m)) / 100;
+        const raw =
+          d.type === "magic"
+            ? Math.floor((perTick * (100 - def.mdef)) / 100) - def.mdefSoft
+            : Math.floor((perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
+        this.damageMonster(m, source, Math.max(1, raw), d.skill);
       }
     }
     m.dots = m.dots.filter((d) => d.ticksLeft > 0);
   }
 
   /** Inflige des dégâts ; renvoie les dégâts réellement infligés. */
-  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId): number {
+  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false): number {
     // Attribution au premier qui frappe ; les autres peuvent frapper sans rien gagner.
-    if (m.taggedBy === null) m.taggedBy = attacker.id;
-    // Ragnarok : un monstre qui « change de cible » suit son dernier agresseur, les autres gardent le premier.
-    if (m.aggroTarget === null || m.type.ai.changeTarget || !this.players.has(m.aggroTarget)) m.aggroTarget = attacker.id;
-    m.returning = false;
-    this.callAssist(m, attacker);
-    attacker.lastAttackAt = this.time;
+    this.engage(m, attacker);
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
-    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill });
+    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
     if (m.hp <= 0) this.killMonster(m, attacker.id);
     return dealt;
   }
@@ -1380,7 +1583,7 @@ export class World {
     p.selfDirty = true;
     if (levels.length === 0) return;
     this.refreshStats(p);
-    p.hp = this.effectiveStats(p).maxHp;
+    p.hp = this.maxHpOf(p);
     for (const level of levels) this.events.push({ t: "event", kind: "level_up", target: p.id, level });
   }
 
@@ -1462,7 +1665,7 @@ export class World {
     for (const ally of this.players.values()) {
       if (ally.respawnAt !== null || skip(ally)) continue;
       if (ally !== p && distance(p.pos, ally.pos) > range) continue;
-      const ratio = ally.hp / this.effectiveStats(ally).maxHp;
+      const ratio = ally.hp / this.maxHpOf(ally);
       if (ratio < bestRatio) {
         best = ally;
         bestRatio = ratio;
@@ -1475,11 +1678,24 @@ export class World {
     const order = this.autoSkillOrder(p);
     if (order.length === 0) return;
 
-    // Repos : PV bas et aucun combat en cours, on attend la régénération.
-    const hpRatio = p.hp / this.effectiveStats(p).maxHp;
-    if (hpRatio < config.auto.restBelow) p.resting = true;
-    else if (hpRatio >= config.auto.restUntil) p.resting = false;
+    // Repos (Ragnarok) : sous `restBelowPct` des PV et sans monstre engagé, s'asseoir jusqu'à tous les PV.
+    const restPct = p.data.autoCombat.config.restBelowPct;
+    const hpPct = (p.hp / this.maxHpOf(p)) * 100;
+    if (restPct === null) p.resting = false;
+    else if (hpPct < restPct) p.resting = true;
+    else if (hpPct >= 100) p.resting = false;
     const engaged = p.focus !== null || [...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id);
+    if (p.resting && !engaged) {
+      if (p.autoTarget !== null) {
+        p.autoTarget = null;
+        p.autoPath = null;
+      }
+      if (!this.isInCombat(p)) this.sitDown(p);
+      // En attendant de pouvoir s'asseoir, les soins restent permis (soins de l'ordre plus bas).
+      if (p.sitting) return;
+    } else if (!p.resting && p.sitting) {
+      this.standUp(p);
+    }
 
     const target = p.resting && !engaged ? null : this.chooseTarget(p);
     if (target?.id !== p.autoTarget) {
@@ -1502,7 +1718,7 @@ export class World {
         const hasHot = (a: Player) => kinds.includes("hot") && a.hots.some((h) => h.skill === skill.id);
         let ally: Player | null;
         if (skill.target === "self" && !skill.area) {
-          ally = p.hp / this.effectiveStats(p).maxHp < config.auto.healBelow && !hasHot(p) ? p : null;
+          ally = p.hp / this.maxHpOf(p) < config.auto.healBelow && !hasHot(p) ? p : null;
         } else if (skill.target === "self") {
           ally = this.woundedAlly(p, skill.area!.radius, hasHot) ? p : null;
         } else {
@@ -1785,18 +2001,40 @@ export class World {
     }
   }
 
-  /** Frappe un joueur : attaque normale (`skill` nul) ou frappe d'une compétence de monstre. */
+  /**
+   * Frappe d'un monstre sur un joueur. Attaque normale (`skill` nul) : HIT contre FLEE (moins de FLEE à plus
+   * de 2 assaillants), esquive parfaite, élément neutre. Compétence : touche toujours, à son ratio et son élément.
+   */
   private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {
     // Attaquer révèle un monstre camouflé.
     m.hidden = false;
-    // Ragnarok : les attaques normales des monstres sont neutres ; les frappes élémentaires prennent leur élément.
-    const element = skill?.element ?? "neutral";
-    const elementPct = elementModifier(element, PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
-    const raw = (this.monsterAttack(m) * (skill?.ratioPct ?? 100) * elementPct) / 10000;
-    if (raw <= 0) return;
-    const amount = Math.min(mitigate(raw, this.effectiveStats(p).defense), Math.ceil(p.hp));
-    p.hp -= amount;
+    const elementPct = elementModifier(skill?.element ?? "neutral", PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
+    if (elementPct <= 0) return;
+    const st = monsterStats(m.type);
+    const keep = 1 - this.monsterDebuffPct(m, "attack") / 100;
+    const attacker: PhysicalAttacker = {
+      kind: "monster",
+      atkMin: Math.floor(st.atkMin * keep),
+      atkMax: Math.floor(st.atkMax * keep),
+      hit: st.hit,
+    };
+    let attackers = 0;
+    for (const o of this.monsters.values()) if (o.respawnAt === null && o.aggroTarget === p.id) attackers++;
+    const defender = this.playerDefender(p);
+    const out = physicalAttack(
+      attacker,
+      defender,
+      { ratioPct: skill?.ratioPct ?? 100, basic: skill === null, multiplierPct: elementPct, flee: fleeUnderPressure(defender.flee, attackers) },
+      this.rng,
+    );
     p.lastDamagedAt = this.time;
+    this.standUp(p);
+    if (out.result === "miss") {
+      this.events.push({ t: "event", kind: "miss", target: p.id, source: m.id, ...(out.perfect ? { perfect: true as const } : {}) });
+      return;
+    }
+    const amount = Math.min(out.amount, Math.ceil(p.hp));
+    p.hp -= amount;
     this.events.push({ t: "event", kind: "damage", target: p.id, source: m.id, amount });
     if (p.hp <= 0) this.killPlayer(p, m.id);
   }
