@@ -1,6 +1,7 @@
 /**
  * État du jeu côté client et traitement des messages serveur, sans rendu ni DOM.
  */
+import { PARTY } from "../../../shared/protocol";
 import type {
   ChatChannel,
   ClientMessage,
@@ -9,6 +10,7 @@ import type {
   ItemInstance,
   MonsterTypeId,
   MonsterTypeInfo,
+  PartyState,
   RejectReason,
   SelfState,
   ServerMessage,
@@ -86,6 +88,12 @@ export interface GameStateHooks {
 
 export type { MonsterTypeInfo };
 
+/** Invitation de groupe reçue (`party_invite`), avec son expiration en temps local. */
+export interface PartyInvite {
+  from: string;
+  expiresAt: number;
+}
+
 export class GameState {
   you: EntityId | null = null;
   zone: ZoneInfo | null = null;
@@ -125,6 +133,10 @@ export class GameState {
   moveTarget: Vec2 | null = null;
   /** Jusqu'à quand le joueur est affiché à sa position prédite après un déplacement manuel. */
   manualUntil = -Infinity;
+  /** Son groupe (`party`), `null` = aucun. */
+  party: PartyState | null = null;
+  /** Invitations reçues en attente de réponse, la plus récente en dernier. */
+  invites: PartyInvite[] = [];
 
   private floaterSeq = 0;
   private noticeSeq = 0;
@@ -169,6 +181,17 @@ export class GameState {
         break;
       case "hunt_reward":
         this.onHuntReward(msg, now);
+        break;
+      case "party_invite":
+        this.invites = this.invites.filter((i) => i.from !== msg.from);
+        this.invites.push({ from: msg.from, expiresAt: now + PARTY.inviteTtlMs });
+        this.pushChat({ channel: "system", from: "Groupe", text: `${msg.from} vous invite dans son groupe.` });
+        break;
+      case "party_declined":
+        this.pushChat({ channel: "system", from: "Groupe", text: `${msg.name} n'a pas rejoint le groupe.` });
+        break;
+      case "party":
+        this.onParty(msg.party);
         break;
       case "rejected":
         this.onRejected(msg.action, msg.reason, now);
@@ -216,9 +239,47 @@ export class GameState {
     return this.dead.has(id) || (e !== undefined && e.hp <= 0);
   }
 
-  /** Monstre attribué à un autre joueur (XP et butin pour lui seul). */
+  /** Monstre attribué à un joueur hors de son groupe (XP et butin pour ce joueur et son groupe). */
   isTaggedByOther(e: EntityState): boolean {
-    return e.kind === "monster" && e.taggedBy !== undefined && e.taggedBy !== null && e.taggedBy !== this.you;
+    return e.kind === "monster" && e.taggedBy !== undefined && e.taggedBy !== null && !this.isPartyMember(e.taggedBy);
+  }
+
+  /** Soi-même ou un membre de son groupe. */
+  isPartyMember(id: EntityId): boolean {
+    return id === this.you || (this.party?.members.some((m) => m.id === id) ?? false);
+  }
+
+  /** Vrai si l'on est chef de son groupe (ou sans groupe : on peut inviter). */
+  get canInvite(): boolean {
+    return !this.party || this.party.leader === this.you;
+  }
+
+  /** Retire une invitation (réponse donnée ou expirée). */
+  dropInvite(from: string): void {
+    this.invites = this.invites.filter((i) => i.from !== from);
+  }
+
+  private onParty(party: PartyState | null): void {
+    const before = new Set(this.party?.members.map((m) => m.name) ?? []);
+    const after = new Set(party?.members.map((m) => m.name) ?? []);
+    const me = this.you ? (party?.members.find((m) => m.id === this.you)?.name ?? null) : null;
+    if (this.party && !party) this.pushChat({ channel: "system", from: "Groupe", text: "Vous n'êtes plus dans un groupe." });
+    for (const name of after) {
+      if (!before.has(name) && name !== me) this.pushChat({ channel: "system", from: "Groupe", text: `${name} rejoint le groupe.` });
+    }
+    if (party) {
+      for (const name of before) {
+        if (!after.has(name)) this.pushChat({ channel: "system", from: "Groupe", text: `${name} quitte le groupe.` });
+      }
+      const oldLeader = this.party?.leader;
+      if (oldLeader && oldLeader !== party.leader) {
+        const leader = party.members.find((m) => m.id === party.leader);
+        if (leader) this.pushChat({ channel: "system", from: "Groupe", text: `${leader.name} devient chef du groupe.` });
+      }
+      // Entrer dans un groupe fait tomber les autres invitations.
+      if (!this.party) this.invites = [];
+    }
+    this.party = party;
   }
 
   /** Le joueur peut-il se déplacer (zone connue, position connue, vivant) ? */
@@ -252,6 +313,7 @@ export class GameState {
   /** Retire les textes flottants et notifications expirés. */
   prune(now: number): void {
     this.floaters = this.floaters.filter((f) => now - f.born < FLOATER_LIFETIME_MS);
+    if (this.invites.length > 0) this.invites = this.invites.filter((i) => i.expiresAt > now);
     this.notices = this.notices.filter((n) => now - n.born < NOTICE_LIFETIME_MS[n.kind]);
     this.auto.expire(now);
   }
@@ -275,6 +337,9 @@ export class GameState {
     this.auto.clearPending();
     this.moveTarget = null;
     this.lastTick = -1;
+    // La déconnexion fait quitter le groupe côté serveur.
+    this.party = null;
+    this.invites = [];
   }
 
   private applySelf(self: SelfState): void {

@@ -4,6 +4,7 @@
  */
 import {
   LIMITS,
+  PARTY,
   type AutoCombatConfig,
   type ChatChannel,
   type ClientMessage,
@@ -19,6 +20,7 @@ import {
 import { isBlockedTile } from "../../../shared/simulation";
 import { PING_INTERVAL_MS, TICK_MS } from "../config";
 import { clampPotionPct, cloneConfig, toggleTargetType } from "./autocombat";
+import { COMMAND_HELP, parseCommand } from "./commands";
 import { FocusController } from "./focus";
 import { bestPotion, checkBuy } from "./potions";
 import { REJECT_TEXT } from "./labels";
@@ -33,7 +35,7 @@ export interface Sender {
 }
 
 export type SkillUseResult = "sent" | "unknown" | "locked" | "cooldown" | "dead" | "no_target" | "offline";
-export type ChatResult = "sent" | "invalid" | "rate" | "offline";
+export type ChatResult = "sent" | "invalid" | "rate" | "offline" | "unknown_command";
 export type PotionResult = "sent" | "none" | "cooldown" | "dead" | "offline";
 export type BuyResult = "sent" | "invalid" | "currency" | "offline";
 
@@ -311,7 +313,7 @@ export class GameSession {
   }
 
   /** Refus décidé sans aller-retour : même texte que le refus du serveur. */
-  private localReject<R extends string>(reason: keyof typeof REJECT_TEXT, now: number, result: R): R {
+  private localReject<R extends string | boolean>(reason: keyof typeof REJECT_TEXT, now: number, result: R): R {
     this.state.notify("rejected", REJECT_TEXT[reason], now);
     return result;
   }
@@ -335,12 +337,77 @@ export class GameSession {
 
   // --- Chat ---------------------------------------------------------------------------
 
+  /**
+   * Message de chat, ou commande (`/inviter Nom`, `/quitter`, `/exclure Nom`, `/g texte`).
+   * Une commande de groupe traitée compte comme `sent`, même refusée localement.
+   */
   chat(channel: ChatChannel, raw: string, now = this.now): ChatResult {
+    const command = parseCommand(raw);
+    if (command) {
+      if (!this.sender.isOpen) return "offline";
+      switch (command.kind) {
+        // Un refus local est déjà signalé par une notification : la saisie est vidée quand même.
+        case "invite":
+          this.partyInvite(command.name, now);
+          return "sent";
+        case "leave":
+          this.partyLeave(now);
+          return "sent";
+        case "kick":
+          this.partyKick(command.name, now);
+          return "sent";
+        case "party":
+          return this.chat("party", command.text, now);
+        case "unknown":
+          this.state.pushChat({ channel: "system", from: "Jeu", text: COMMAND_HELP });
+          return "unknown_command";
+      }
+    }
     const text = cleanChat(raw);
     if (text === null) return "invalid";
     if (!this.sender.isOpen) return "offline";
     if (this.throttled || !this.chatBucket.take(now)) return "rate";
     return this.send({ t: "chat", channel, text }) ? "sent" : "offline";
+  }
+
+  // --- Groupe ---------------------------------------------------------------------------
+
+  /** Invite un joueur par son nom. Refus évidents (non-chef, groupe plein, soi-même) signalés localement. */
+  partyInvite(rawName: string, now = this.now): boolean {
+    const s = this.state;
+    const name = rawName.trim();
+    if (!name) return false;
+    if (!s.canInvite) return this.localReject("not_party_leader", now, false);
+    if (s.party && s.party.members.length >= PARTY.maxSize) return this.localReject("party_full", now, false);
+    const me = s.selfEntity?.name;
+    if (me && me.toLowerCase() === name.toLowerCase()) return this.localReject("invalid_target", now, false);
+    if (s.party?.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) return this.localReject("already_in_party", now, false);
+    if (!this.send({ t: "party_invite", name })) return false;
+    s.pushChat({ channel: "system", from: "Groupe", text: `Invitation envoyée à ${name}.` });
+    return true;
+  }
+
+  /** Répond à une invitation reçue. */
+  partyAnswer(from: string, accept: boolean): boolean {
+    this.state.dropInvite(from);
+    return this.send({ t: "party_answer", from, accept });
+  }
+
+  partyLeave(now = this.now): boolean {
+    if (!this.state.party) return this.localReject("no_party", now, false);
+    return this.send({ t: "party_leave" });
+  }
+
+  /** Exclut un membre (chef seulement). */
+  partyKick(rawName: string, now = this.now): boolean {
+    const s = this.state;
+    const name = rawName.trim();
+    if (!s.party) return this.localReject("no_party", now, false);
+    if (s.party.leader !== s.you) return this.localReject("not_party_leader", now, false);
+    if (!s.party.members.some((m) => m.id !== s.you && m.name.toLowerCase() === name.toLowerCase())) {
+      return this.localReject("player_not_found", now, false);
+    }
+    return this.send({ t: "party_kick", name });
   }
 
   /** Millisecondes avant de pouvoir reparler. */

@@ -1,5 +1,5 @@
 /**
- * Fenêtre de chat à onglets (zone, global). Entrée : ouvrir/envoyer ; Échap : quitter la saisie.
+ * Fenêtre de chat à onglets (zone, global, groupe). Les commandes (`/inviter Nom`…) passent par la saisie. Entrée : ouvrir/envoyer ; Échap : quitter la saisie.
  * Les lignes système s'affichent dans tous les onglets ; un onglet inactif signale les nouveaux messages.
  */
 import { LIMITS, type ChatChannel } from "../../../shared/protocol";
@@ -7,7 +7,8 @@ import type { ChatResult } from "../game/session";
 import type { ChatLine } from "../game/state";
 import { el } from "./dom";
 
-const TAB_LABELS: Record<ChatChannel, string> = { zone: "Zone", global: "Global" };
+const TAB_LABELS: Record<ChatChannel, string> = { zone: "Zone", global: "Global", party: "Groupe" };
+const CHANNELS: ChatChannel[] = ["zone", "global", "party"];
 
 export class ChatWindow {
   private readonly log: HTMLDivElement;
@@ -19,7 +20,7 @@ export class ChatWindow {
   private lastLength = -1;
   private lastRenderedChannel: ChatChannel | null = null;
   /** Nombre de lignes déjà vues par onglet (pour le signal « non lu »). */
-  private readonly seen: Record<ChatChannel, number> = { zone: 0, global: 0 };
+  private readonly seen: Record<ChatChannel, number> = { zone: 0, global: 0, party: 0 };
 
   constructor(
     root: HTMLElement,
@@ -27,7 +28,7 @@ export class ChatWindow {
     private readonly waitMs: () => number,
   ) {
     const tabBar = el("div", { className: "chat-tabs" });
-    for (const ch of ["zone", "global"] as ChatChannel[]) {
+    for (const ch of CHANNELS) {
       const b = el("button", { type: "button", className: "chat-tab" }, TAB_LABELS[ch]);
       b.addEventListener("click", () => this.select(ch));
       this.tabs.set(ch, b);
@@ -54,6 +55,8 @@ export class ChatWindow {
         this.input.blur();
       } else if (result === "rate") {
         this.hint.textContent = `Doucement : vous pourrez reparler dans ${Math.max(1, Math.ceil(this.waitMs() / 1000))} s.`;
+      } else if (result === "unknown_command") {
+        this.hint.textContent = "Commande inconnue ou incomplète (voir le chat).";
       } else if (result === "invalid") {
         this.hint.textContent = `Message vide ou trop long (${LIMITS.chatMax} caractères au plus).`;
       } else {
@@ -65,7 +68,7 @@ export class ChatWindow {
       // Tab bascule d'onglet pendant la saisie.
       if (e.key === "Tab") {
         e.preventDefault();
-        this.select(this.channel === "zone" ? "global" : "zone");
+        this.select(CHANNELS[(CHANNELS.indexOf(this.channel) + 1) % CHANNELS.length]!);
       }
     });
   }
@@ -101,7 +104,7 @@ export class ChatWindow {
     );
     this.log.scrollTop = this.log.scrollHeight;
     // Non lus : lignes de l'autre canal arrivées depuis sa dernière consultation.
-    for (const ch of ["zone", "global"] as ChatChannel[]) {
+    for (const ch of CHANNELS) {
       const count = lines.filter((l) => l.channel === ch).length;
       if (ch === this.channel) this.seen[ch] = count;
       this.tabs.get(ch)!.classList.toggle("unread", ch !== this.channel && count > this.seen[ch]);

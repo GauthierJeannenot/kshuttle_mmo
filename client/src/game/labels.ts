@@ -16,6 +16,12 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   inventory_full: "Inventaire plein",
   in_combat: "Impossible en combat",
   not_enough_currency: "Pas assez de monnaie",
+  player_not_found: "Joueur introuvable (hors ligne ?)",
+  already_in_party: "Déjà dans un groupe",
+  party_full: "Groupe complet",
+  not_party_leader: "Réservé au chef du groupe",
+  no_invite: "Invitation expirée",
+  no_party: "Vous n'êtes pas dans un groupe",
 };
 
 export const STAT_LABELS: Record<StatName, string> = {
@@ -77,4 +83,11 @@ export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {
   material: "Matériau",
   soul: "Âme",
   consumable: "Consommable",
+};
+
+/** Noms courts des zones connues, pour situer un coéquipier qui est ailleurs. */
+export const ZONE_SHORT_NAMES: Record<string, string> = {
+  jarnvidr: "Járnviðr",
+  hrimheidr: "Hrímheiðr",
+  nidafjoll: "Niðafjöll",
 };

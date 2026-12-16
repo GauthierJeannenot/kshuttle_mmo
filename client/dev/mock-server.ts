@@ -8,7 +8,8 @@
  * - MOCK_LATENCY_MS : latence simulée dans chaque sens ;
  * - MOCK_ROLE : rôle des nouveaux personnages (`guardian` par défaut, `striker`, `support`) ;
  * - MOCK_MAX_PLAYERS : joueurs simultanés au plus (30 par défaut) ;
- * - MOCK_BOT : `0` pour ne pas faire apparaître le compagnon factice qui chasse seul.
+ * - MOCK_BOT : `0` pour ne pas faire apparaître le compagnon factice qui chasse seul
+ *   (il accepte toute invitation de groupe : clic droit sur lui ou `/inviter Ylva`).
  *
  * Imite : un `move` = un tick (`shared/simulation.ts`), validation stricte (`bad_message`),
  * débits (`LIMITS`), codes de fermeture (`CLOSE_CODES`), entités mortes gardées à `hp = 0`.
@@ -24,6 +25,7 @@ import {
   type ServerMessage,
 } from "../../shared/protocol";
 import { SHOP } from "./mock/content";
+import { MockParties } from "./mock/party";
 import { validateClientMessage } from "./mock/validate";
 import { INVENTORY_SIZE, MockWorld, POINT_VALUE, type Character } from "./mock/world";
 
@@ -91,6 +93,16 @@ const world = new MockWorld((to, msg) => {
   }
 });
 
+let bot: Character | null = null;
+const parties = new MockParties(
+  () => [...[...clients].flatMap((c) => (c.character ? [c.character] : [])), ...(bot ? [bot] : [])],
+  (to, msg) => {
+    for (const c of clients) if (c.character?.id === to) sendRaw(c.ws, msg);
+  },
+  world.zone.id,
+);
+setInterval(() => parties.flush(), 250);
+
 function chatAll(from: string, text: string): void {
   for (const c of clients) if (c.character) sendRaw(c.ws, { t: "chat", channel: "zone", from, text });
 }
@@ -157,11 +169,23 @@ function handle(c: Client, msg: ClientMessage): void {
         sendRaw(c.ws, { t: "error", code: "rate_limited", message: "Chat trop rapide.", retryAfterMs: c.chatBucket.retryAfterMs() });
         return;
       }
+      const members = msg.channel === "party" ? parties.members(me.id) : null;
+      if (msg.channel === "party" && !members) {
+        sendRaw(c.ws, { t: "rejected", action: "chat", reason: "no_party" });
+        return;
+      }
       for (const o of clients) {
-        if (o.character) sendRaw(o.ws, { t: "chat", channel: msg.channel, from: me.name, text: msg.text.trim() });
+        if (!o.character || (members && !members.includes(o.character.id))) continue;
+        sendRaw(o.ws, { t: "chat", channel: msg.channel, from: me.name, text: msg.text.trim() });
       }
       break;
     }
+    case "party_invite":
+    case "party_answer":
+    case "party_leave":
+    case "party_kick":
+      parties.handle(me, msg);
+      break;
     case "ping":
       sendRaw(c.ws, { t: "pong", clientTime: msg.clientTime, serverTime: world.wall() });
       break;
@@ -232,6 +256,7 @@ wss.on("connection", (ws) => {
     const ch = c.character;
     if (ch) {
       world.leave(ch.id);
+      parties.remove(ch.id);
       chatAll("Serveur factice", `${ch.name} quitte la zone.`);
     }
   });
@@ -239,7 +264,7 @@ wss.on("connection", (ws) => {
 
 // Compagnon factice : un autre « joueur » qui chasse seul, pour voir des monstres attribués à quelqu'un d'autre.
 if (WITH_BOT) {
-  const bot = world.createCharacter("Ylva (compagnon factice)", "striker", true);
+  bot = world.createCharacter("Ylva", "striker", true);
   world.enter(bot);
 }
 

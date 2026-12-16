@@ -21,6 +21,7 @@ import { HuntWindow } from "./ui/hunts";
 import { ShopWindow } from "./ui/shop";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
+import { PartyPanel } from "./ui/party";
 import { PlayerFrame } from "./ui/player-frame";
 import "./style.css";
 
@@ -132,6 +133,15 @@ async function start(): Promise<void> {
     setRole: (role) => session.setRole(role),
   });
   const frame = new PlayerFrame(ui, () => charWin.open());
+  const partyPanel = new PartyPanel(
+    ui,
+    {
+      answer: (from, accept) => session.partyAnswer(from, accept),
+      leave: () => session.partyLeave(),
+      kick: (name) => session.partyKick(name),
+    },
+    () => ui.querySelector<HTMLElement>(".player-frame"),
+  );
   const maps = new ZoneMaps(ui, (pos) => session.moveTo(pos));
   const notices = new NoticeArea(ui);
   const autoWin = new AutoConfigWindow(ui, (config) => session.setAutoConfig(config));
@@ -238,6 +248,14 @@ async function start(): Promise<void> {
     }
     session.select(id);
   });
+  // Clic droit sur un autre joueur : l'inviter dans son groupe.
+  canvas.addEventListener("contextmenu", (e) => {
+    const id = notSelf(renderer.pick(e.clientX, e.clientY, (kind) => kind === "player"));
+    const picked = id ? state.latest.get(id) : undefined;
+    if (!picked || picked.kind !== "player") return;
+    e.preventDefault();
+    session.partyInvite(picked.name);
+  });
   canvas.addEventListener("mousemove", (e) => {
     const id = renderer.pick(e.clientX, e.clientY, (kind) => kind === "monster");
     session.hover(id);
@@ -279,6 +297,7 @@ async function start(): Promise<void> {
       moveTarget: state.moveTarget,
       isDead: (id) => state.isDead(id),
       taggedByOther,
+      isPartyMember: (id) => state.isPartyMember(id),
       floaters: state.floaters,
       now,
     });
@@ -287,6 +306,7 @@ async function start(): Promise<void> {
     const me = state.me;
     const serverNow = state.wallClock.serverNow(now);
     frame.update(me, state.selfEntity, playerName(), state.skills, serverNow);
+    partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
       const slots = skillBar(state.skills, me.role, me.level, me.cooldownsUntil, serverNow, me.globalCooldownUntil);
       combat.update({
