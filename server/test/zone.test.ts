@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { collides } from "../../shared/simulation.ts";
+import { TILE } from "../../shared/protocol.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { LOOT_TABLES } from "../src/content/loot.ts";
 import { ITEMS_BY_ID } from "../src/content/items.ts";
@@ -9,13 +10,19 @@ import { findPath } from "../src/pathfinding.ts";
 import { checkGateLinks, createAllZones, createDefaultZone, gateAt, zoneFromDef, zoneFromMap } from "../src/zone.ts";
 
 describe("zones et contenu", () => {
+  it("la grille dit la nature des obstacles : rocher, arbre, eau (contrat 2.10)", () => {
+    const z = zoneFromDef({ id: "t", name: "T", levels: [1, 1], spawns: {}, map: ["#T~", "#P#", "###"] });
+    assert.deepEqual(z.info.tiles[0], [TILE.rock, TILE.tree, TILE.water]);
+    assert.equal(z.info.tiles[1]![1], TILE.floor);
+  });
+
   it("chaque zone est rectangulaire, close, et ses points d'apparition sont libres et accessibles", () => {
     for (const def of ZONES) {
       const z = zoneFromDef(def);
       assert.equal(z.info.tiles.length, z.info.height);
       for (const row of z.info.tiles) assert.equal(row.length, z.info.width);
       // Bord fermé : on ne sort jamais de la carte, sauf par une porte (qui change de zone).
-      const closed = (x: number, y: number) => z.info.tiles[y]![x] === 1 || gateAt(z, { x: x + 0.5, y: y + 0.5 }) !== undefined;
+      const closed = (x: number, y: number) => z.info.tiles[y]![x] !== 0 || gateAt(z, { x: x + 0.5, y: y + 0.5 }) !== undefined;
       for (let x = 0; x < z.info.width; x++) {
         assert.ok(closed(x, 0), `${def.id} : bord nord ouvert en ${x}`);
         assert.ok(closed(x, z.info.height - 1), `${def.id} : bord sud ouvert en ${x}`);

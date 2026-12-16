@@ -1,5 +1,8 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.9 (`PROTOCOL_VERSION` 11).
+ * Contrat de protocole client <-> serveur — version 2.10 (`PROTOCOL_VERSION` 12).
+ *
+ * Nouveautés de la 2.10 : nature des obstacles dans la grille de zone (`ZoneInfo.tiles`, `TILE`),
+ * pour que le client place arbres, rochers et eau. Rétrocompatible : toute valeur ≠ 0 reste un obstacle.
  *
  * Nouveautés de la 2.9 : itémisation de Ragnarok pre-renewal. Dix emplacements (`EquipSlot`,
  * `EquipLocation`), objets fixes réservés par build avec niveau requis (`EquipInfo`, refus `wrong_build`),
@@ -64,7 +67,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -485,12 +488,24 @@ export interface HuntProgress {
   cycles: number;
 }
 
+/** Valeurs de `ZoneInfo.tiles`. */
+export const TILE = {
+  floor: 0,
+  /** Rocher, falaise ou mur (en ville : murs des maisons et enceinte). */
+  rock: 1,
+  tree: 2,
+  water: 3,
+} as const;
+
 export interface ZoneInfo {
   id: ZoneId;
   name: string;
   width: number;
   height: number;
-  /** Grille de tuiles, ligne par ligne : 0 = sol, 1 = obstacle. */
+  /**
+   * Grille de tuiles, ligne par ligne : 0 = sol, toute autre valeur = obstacle infranchissable.
+   * La valeur dit la nature de l'obstacle (`TILE`) ; une valeur inconnue se dessine comme un rocher.
+   */
   tiles: number[][];
   /** Tous les types de monstres de la zone, vivants ou non. */
   monsterTypes: MonsterTypeInfo[];
