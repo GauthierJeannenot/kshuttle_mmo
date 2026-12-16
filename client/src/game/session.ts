@@ -214,7 +214,7 @@ export class GameSession {
     if (!me) return null;
     let best: { id: EntityId; score: number } | null = null;
     for (const e of s.latest.values()) {
-      if (e.kind !== "monster" || s.isDead(e.id) || e.evading) continue;
+      if (e.kind !== "monster" || s.isDead(e.id) || e.evading || e.hidden) continue;
       const d = Math.hypot(e.pos.x - me.x, e.pos.y - me.y);
       if (d > range) continue;
       const score = d + (s.isTaggedByOther(e) ? 1000 : 0);

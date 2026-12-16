@@ -62,7 +62,8 @@ import { ITEMS_BY_ID, POTION_COOLDOWN_MS, type ConsumableDef } from "./content/i
 import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
-import { MONSTER_TYPES_BY_ID, monsterStats, type MonsterType } from "./content/monsters.ts";
+import { MONSTER_TYPES_BY_ID, monsterStats, type MonsterSkill, type MonsterType } from "./content/monsters.ts";
+import { elementModifier, PLAYER_DEF_ELEMENT } from "./combat/element.ts";
 import { xpFactor, xpToNext } from "./content/progression.ts";
 import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type DamageType, type SkillDef } from "./content/skills.ts";
 import {
@@ -214,6 +215,21 @@ export interface Monster {
   wanderUntil: number;
   debuffs: Debuff[];
   dots: Dot[];
+  /** Camouflé (compétence de monstre) jusqu'à sa prochaine attaque. */
+  hidden: boolean;
+  /** Garde active : une part des frappes reçues est bloquée jusqu'à ce temps de simulation (s). */
+  guardUntil: number;
+  guardBlockPct: number;
+  /** Accélération active jusqu'à ce temps de simulation (s) : AGI et vitesse en plus. */
+  hasteUntil: number;
+  hasteAgi: number;
+  hasteSpeedPct: number;
+  /** Prochaine tentative possible de chaque compétence de monstre (temps de simulation, s). */
+  skillReadyAt: Map<string, number>;
+  /** Prochain jet des compétences hors combat (poursuite, repos), une fois par seconde. */
+  nextSkillRollAt: number;
+  /** Compétence de monstre en cours d'incantation. */
+  casting: { skill: MonsterSkill; target: EntityId | null; until: number } | null;
 }
 
 export type SkillResult = "ok" | RejectReason;
@@ -366,6 +382,15 @@ export class World {
       wanderUntil: 0,
       debuffs: [],
       dots: [],
+      hidden: false,
+      guardUntil: 0,
+      guardBlockPct: 0,
+      hasteUntil: 0,
+      hasteAgi: 0,
+      hasteSpeedPct: 0,
+      skillReadyAt: new Map(),
+      nextSkillRollAt: 0,
+      casting: null,
     };
     this.monsters.set(monster.id, monster);
     return monster;
@@ -840,6 +865,7 @@ export class World {
         monsterType: m.type.id,
         taggedBy: m.taggedBy,
         ...(m.returning ? { evading: true } : {}),
+        ...(m.hidden ? { hidden: true as const } : {}),
         ...(m.debuffs.length > 0
           ? { debuffs: m.debuffs.map((d) => ({ skill: d.skill, stat: d.stat, pct: d.pct, until: toServerTime(d.until) })) }
           : {}),
@@ -1122,13 +1148,16 @@ export class World {
       resolved = ally;
     } else {
       // Un monstre qui rentre chez lui (poursuite abandonnée) ne peut pas être frappé.
-      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.returning) return "invalid_target";
+      // Un monstre camouflé non plus.
+      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.returning || target.hidden) return "invalid_target";
       resolved = target;
     }
     if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
 
     this.standUp(p);
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
+    // Monstres sensibles aux sorts : alertés dès qu'une compétence (hors attaque normale) est lancée.
+    if (!skill.basic) this.alertCastSensors(p);
     const castMs = Math.round((skill.castMs * p.stats.derived.castPct) / 100);
     if (castMs > 0) {
       p.casting = { skill, target: resolved, until: this.time + castMs / 1000 };
@@ -1205,10 +1234,24 @@ export class World {
       defSoft: Math.floor(st.defSoft * keep),
       mdef: st.mdef,
       mdefSoft: st.mdefSoft,
-      flee: st.flee,
+      // Accélération : l'AGI en plus donne autant de FLEE.
+      flee: st.flee + (this.time < m.hasteUntil ? m.hasteAgi : 0),
       perfectDodge: 0,
       attributes: keep < 1 ? { ...st.attributes, vit: Math.floor(st.attributes.vit * keep) } : st.attributes,
     };
+  }
+
+  /**
+   * Modificateur d'élément d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât).
+   * Les attaques des joueurs sont neutres jusqu'aux métiers (2.10) et armes (2.9).
+   */
+  private elementPctOn(m: Monster): number {
+    return elementModifier("neutral", m.type.element, m.type.elementLevel);
+  }
+
+  /** Garde de monstre active : bloque une part des frappes physiques (comptées comme ratées). */
+  private guardBlocks(m: Monster): boolean {
+    return this.time < m.guardUntil && this.rng() * 100 < m.guardBlockPct;
   }
 
   /** Effet d'une compétence (après l'incantation éventuelle). */
@@ -1247,11 +1290,18 @@ export class World {
           for (const m of monsters) {
             if (!alive(m)) continue;
             if (type === "magic") {
-              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct }, this.rng);
+              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m) }, this.rng);
               dealt += this.damageMonster(m, p, amount, skill.id);
               continue;
             }
-            const out = physicalAttack(this.playerAttacker(p), this.monsterDefender(m), { ratioPct: effect.pct, basic: !!skill.basic }, this.rng);
+            const out = this.guardBlocks(m)
+              ? ({ result: "miss", perfect: false } as const)
+              : physicalAttack(
+                  this.playerAttacker(p),
+                  this.monsterDefender(m),
+                  { ratioPct: effect.pct, basic: !!skill.basic, multiplierPct: this.elementPctOn(m) },
+                  this.rng,
+                );
             if (out.result === "miss") {
               this.engage(m, p);
               this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
@@ -1341,9 +1391,11 @@ export class World {
   /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
   private engage(m: Monster, p: Player): void {
     if (m.taggedBy === null) m.taggedBy = p.id;
-    m.aggroTarget = p.id;
+    // Ragnarok : un monstre qui « change de cible » suit son dernier agresseur, les autres gardent le premier.
+    if (m.aggroTarget === null || m.type.ai.changeTarget || !this.players.has(m.aggroTarget)) m.aggroTarget = p.id;
     m.returning = false;
     p.lastAttackAt = this.time;
+    this.callAssist(m, p);
   }
 
   /**
@@ -1354,7 +1406,7 @@ export class World {
   private monstersAround(p: Player, center: Vec2, radius: number, main: Monster): Monster[] {
     const out: Monster[] = [main];
     for (const m of this.monsters.values()) {
-      if (m === main || m.respawnAt !== null || m.returning || m.hp <= 0) continue;
+      if (m === main || m.respawnAt !== null || m.returning || m.hidden || m.hp <= 0) continue;
       if (!this.freeFor(m, p) || distance(center, m.pos) > radius) continue;
       out.push(m);
     }
@@ -1413,11 +1465,12 @@ export class World {
           break;
         }
         const def = this.monsterDefender(m);
+        const perTick = (d.perTick * this.elementPctOn(m)) / 100;
         const raw =
           d.type === "magic"
-            ? Math.floor((d.perTick * (100 - def.mdef)) / 100) - def.mdefSoft
-            : Math.floor((d.perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
-        this.damageMonster(m, source, Math.max(1, raw), d.skill);
+            ? Math.floor((perTick * (100 - def.mdef)) / 100) - def.mdefSoft
+            : Math.floor((perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
+        this.damageMonster(m, source, perTick <= 0 ? 0 : Math.max(1, raw), d.skill);
       }
     }
     m.dots = m.dots.filter((d) => d.ticksLeft > 0);
@@ -1435,6 +1488,7 @@ export class World {
   }
 
   private killMonster(m: Monster, source: EntityId): void {
+    this.clearMonsterState(m);
     m.hp = 0;
     m.debuffs = [];
     m.dots = [];
@@ -1577,7 +1631,7 @@ export class World {
 
   /** Vivant et attaquable (pas en train de rentrer à son point d'apparition). */
   private isAlive(m: Monster | undefined): m is Monster {
-    return !!m && m.respawnAt === null && !m.returning;
+    return !!m && m.respawnAt === null && !m.returning && !m.hidden;
   }
 
   /**
@@ -1764,6 +1818,7 @@ export class World {
 
   /** Le monstre abandonne : PV rendus, attribution levée, retour au point d'apparition. */
   private resetMonster(m: Monster): void {
+    this.clearMonsterState(m);
     m.debuffs = [];
     m.dots = [];
     m.aggroTarget = null;
@@ -1774,6 +1829,7 @@ export class World {
   }
 
   private respawnMonster(m: Monster): void {
+    this.clearMonsterState(m);
     m.hp = m.maxHp;
     m.pos = { ...m.spawn };
     m.respawnAt = null;
@@ -1785,28 +1841,99 @@ export class World {
     this.events.push({ t: "event", kind: "respawn", target: m.id });
   }
 
+  /** Vitesse de déplacement, accélération comprise (tuiles/s). */
+  private monsterSpeed(m: Monster): number {
+    return this.time < m.hasteUntil ? m.type.speed * (1 + m.hasteSpeedPct / 100) : m.type.speed;
+  }
+
+  /** Oublie camouflage, garde, accélération et incantation (abandon, mort, réapparition). */
+  private clearMonsterState(m: Monster): void {
+    m.hidden = false;
+    m.guardUntil = 0;
+    m.hasteUntil = 0;
+    m.casting = null;
+  }
+
+  /** Joueur vivant le plus proche à `range` tuiles au plus de `pos`. */
+  private nearestPlayer(pos: Vec2, range: number): Player | null {
+    let best: Player | null = null;
+    let bestDist = range;
+    for (const p of this.players.values()) {
+      if (p.respawnAt !== null) continue;
+      const d = distance(pos, p.pos);
+      if (d <= bestDist) {
+        best = p;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  /** Entraide : les congénères `assist` sans cible, à portée de vue, viennent frapper l'agresseur. */
+  private callAssist(m: Monster, attacker: Player): void {
+    for (const o of this.monsters.values()) {
+      if (o === m || o.type.id !== m.type.id || !o.type.ai.assist) continue;
+      if (o.respawnAt !== null || o.returning || o.aggroTarget !== null) continue;
+      if (distance(o.pos, m.pos) > o.type.viewRange) continue;
+      o.aggroTarget = attacker.id;
+    }
+  }
+
+  /** Sensibles aux incantations : un monstre au repos se jette sur le joueur qui lance une compétence près de lui. */
+  private alertCastSensors(p: Player): void {
+    for (const m of this.monsters.values()) {
+      if (!m.type.ai.castSensor || m.respawnAt !== null || m.returning || m.aggroTarget !== null) continue;
+      if (distance(m.pos, p.pos) <= m.type.viewRange) m.aggroTarget = p.id;
+    }
+  }
+
   private updateMonster(m: Monster, dt: number): void {
     const radius = config.monster.radius;
     this.tickMonsterEffects(m);
     if (m.respawnAt !== null) return;
 
-    // Riposte : poursuivre et frapper le dernier agresseur, sans trop s'éloigner.
+    // Incantation d'une compétence en cours : le monstre attend, puis la déclenche.
+    if (m.casting) {
+      if (this.time < m.casting.until) return;
+      const { skill, target } = m.casting;
+      m.casting = null;
+      this.applyMonsterSkill(m, skill, target ? (this.players.get(target) ?? null) : null);
+      return;
+    }
+
+    // Agressif : prend pour cible le joueur vivant le plus proche à portée de vue.
+    if (m.aggroTarget === null && !m.returning && m.type.ai.aggressive) {
+      const prey = this.nearestPlayer(m.pos, m.type.viewRange);
+      if (prey) m.aggroTarget = prey.id;
+    }
+
+    // Combat : poursuivre et frapper la cible, sans la perdre de vue ni trop s'éloigner.
     if (m.aggroTarget !== null) {
       const target = this.players.get(m.aggroTarget);
-      if (!target || target.respawnAt !== null || distance(m.pos, m.spawn) > config.monster.leashDistance) {
+      const lost =
+        !target ||
+        target.respawnAt !== null ||
+        distance(m.pos, target.pos) > m.type.chaseRange ||
+        distance(m.pos, m.spawn) > config.monster.leashDistance;
+      if (lost) {
         this.resetMonster(m);
       } else {
         const d = distance(m.pos, target.pos);
         if (d <= m.type.attackRange) {
           m.path = null;
           m.facing = Math.atan2(target.pos.y - m.pos.y, target.pos.x - m.pos.x);
-          if (this.time >= m.nextAttackAt) this.strikePlayer(m, target);
-        } else {
+          if (this.time >= m.nextAttackAt) {
+            m.nextAttackAt = this.time + m.type.attackCooldown;
+            if (!this.tryMonsterSkill(m, "attack", target)) this.strikePlayer(m, target, null);
+          }
+        } else if (!m.type.ai.immobile) {
+          this.rollMonsterSkills(m, "chase", target);
+          if (m.casting) return;
           if (!m.path || m.path.length === 0 || this.time >= m.nextRepathAt) {
             m.path = findPath(this.zone.info, m.pos, target.pos, radius);
             m.nextRepathAt = this.time + config.auto.repathInterval;
           }
-          if (m.path) this.followPath(m, m.path, m.type.speed, dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
+          if (m.path) this.followPath(m, m.path, this.monsterSpeed(m), dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
         }
         return;
       }
@@ -1815,10 +1942,13 @@ export class World {
     // Retour au point d'apparition après une poursuite abandonnée.
     if (m.returning) {
       if (!m.path || m.path.length === 0) m.path = findPath(this.zone.info, m.pos, m.spawn, radius) ?? [];
-      this.followPath(m, m.path, m.type.speed * 1.5, dt, undefined, radius);
+      this.followPath(m, m.path, Math.max(m.type.speed, 1) * 1.5, dt, undefined, radius);
       if (m.path.length === 0) m.returning = false;
       return;
     }
+
+    this.rollMonsterSkills(m, "idle", null);
+    if (m.casting || m.type.ai.immobile) return;
 
     // Errance : alterner marche au hasard et pause, sans trop s'éloigner.
     if (this.time >= m.wanderUntil) {
@@ -1840,9 +1970,75 @@ export class World {
     }
   }
 
-  /** Attaque normale d'un monstre : HIT contre FLEE (moins de FLEE à plus de 2 assaillants), esquive parfaite. */
-  private strikePlayer(m: Monster, p: Player): void {
-    m.nextAttackAt = this.time + m.type.attackCooldown;
+  /** Hors combat (poursuite, repos) : un jet par seconde sur les compétences de cet état. */
+  private rollMonsterSkills(m: Monster, state: "chase" | "idle", target: Player | null): void {
+    if (this.time < m.nextSkillRollAt) return;
+    m.nextSkillRollAt = this.time + 1;
+    this.tryMonsterSkill(m, state, target);
+  }
+
+  /**
+   * Tente les compétences de l'état, dans l'ordre de la fiche : la première prête dont le jet réussit
+   * est lancée (ou mise en incantation). Renvoie vrai si une compétence part.
+   */
+  private tryMonsterSkill(m: Monster, state: "attack" | "chase" | "idle", target: Player | null): boolean {
+    for (const skill of m.type.skills) {
+      if (!skill.states.includes(state)) continue;
+      if (this.time < (m.skillReadyAt.get(skill.id) ?? 0)) continue;
+      if (skill.effect.kind === "cloak" && m.hidden) continue;
+      if (skill.effect.kind === "guard" && this.time < m.guardUntil) continue;
+      if (skill.effect.kind === "haste" && this.time < m.hasteUntil) continue;
+      if (skill.effect.kind === "attack" && !target) continue;
+      if (this.rng() * 1000 >= skill.ratePermil) continue;
+      m.skillReadyAt.set(skill.id, this.time + skill.delayMs / 1000);
+      const targetId = skill.effect.kind === "attack" ? target!.id : null;
+      this.events.push({ t: "event", kind: "skill", source: m.id, target: targetId ?? m.id, skill: skill.id });
+      if (skill.castMs > 0) {
+        m.casting = { skill, target: targetId, until: this.time + skill.castMs / 1000 };
+      } else {
+        this.applyMonsterSkill(m, skill, target);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private applyMonsterSkill(m: Monster, skill: MonsterSkill, target: Player | null): void {
+    const effect = skill.effect;
+    switch (effect.kind) {
+      case "cloak":
+        m.hidden = true;
+        // Une cible qui ne le voit plus le perd ; l'auto-combat l'oublie.
+        for (const p of this.players.values()) {
+          if (p.focus === m.id) p.focus = null;
+          if (p.autoTarget === m.id) p.autoTarget = null;
+        }
+        return;
+      case "guard":
+        m.guardUntil = this.time + effect.durationMs / 1000;
+        m.guardBlockPct = effect.blockPct;
+        return;
+      case "haste":
+        m.hasteUntil = this.time + effect.durationMs / 1000;
+        m.hasteAgi = effect.agi;
+        m.hasteSpeedPct = effect.speedPct;
+        return;
+      case "attack":
+        if (!target || target.respawnAt !== null || distance(m.pos, target.pos) > m.type.attackRange + 0.5) return;
+        for (let i = 0; i < effect.hits && target.respawnAt === null; i++) this.strikePlayer(m, target, effect);
+        return;
+    }
+  }
+
+  /**
+   * Frappe d'un monstre sur un joueur. Attaque normale (`skill` nul) : HIT contre FLEE (moins de FLEE à plus
+   * de 2 assaillants), esquive parfaite, élément neutre. Compétence : touche toujours, à son ratio et son élément.
+   */
+  private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {
+    // Attaquer révèle un monstre camouflé.
+    m.hidden = false;
+    const elementPct = elementModifier(skill?.element ?? "neutral", PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
+    if (elementPct <= 0) return;
     const st = monsterStats(m.type);
     const keep = 1 - this.monsterDebuffPct(m, "attack") / 100;
     const attacker: PhysicalAttacker = {
@@ -1854,7 +2050,12 @@ export class World {
     let attackers = 0;
     for (const o of this.monsters.values()) if (o.respawnAt === null && o.aggroTarget === p.id) attackers++;
     const defender = this.playerDefender(p);
-    const out = physicalAttack(attacker, defender, { ratioPct: 100, basic: true, flee: fleeUnderPressure(defender.flee, attackers) }, this.rng);
+    const out = physicalAttack(
+      attacker,
+      defender,
+      { ratioPct: skill?.ratioPct ?? 100, basic: skill === null, multiplierPct: elementPct, flee: fleeUnderPressure(defender.flee, attackers) },
+      this.rng,
+    );
     p.lastDamagedAt = this.time;
     this.standUp(p);
     if (out.result === "miss") {

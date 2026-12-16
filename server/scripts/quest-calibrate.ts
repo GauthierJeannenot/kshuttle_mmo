@@ -34,8 +34,8 @@ function gearFor(level: number, role: Role): ItemDefId[] {
   return [role === "support" ? "seidr_wand" : "ash_blade"];
 }
 
-/** Dernier niveau calibré : celui des monstres les plus forts des zones actuelles. */
-const LAST_LEVEL = Math.max(...MONSTER_TYPES.map((t) => t.level));
+/** Dernier niveau calibré : le plus haut des zones de chasse actuelles (leurs monstres peuvent être plus bas). */
+const LAST_LEVEL = Math.max(...ZONES.filter((z) => Object.keys(z.spawns).length > 0).map((z) => z.levels[1]));
 
 /** Victoires d'un joueur parti du niveau `level` sur `type` en `minutes` de jeu (il peut monter de niveau, comme en vrai). */
 function killsIn(level: number, type: MonsterTypeId, role: Role, minutes: number, seed: number): number {

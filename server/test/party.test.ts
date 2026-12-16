@@ -111,7 +111,7 @@ const zone = zoneFromMap("t", "Test", MAP, { w: "moss_wight" });
 describe("partage d'une victoire en groupe", () => {
   function setup(rng: () => number) {
     const pm = new PartyManager();
-    // Tirages forcés avant ceux de `rng` : le coup qui achève touche à coup sûr (critique).
+    // Tirages forcés avant ceux de `rng` : le coup qui achève touche à coup sûr (jets de critique et de toucher à 0).
     const forced: number[] = [];
     const world = new World(zone, { rng: () => forced.shift() ?? rng(), partyOf: (id) => pm.partyOf(id)?.members ?? null });
     const add = (id: number) =>
@@ -126,7 +126,7 @@ describe("partage d'une victoire en groupe", () => {
     };
     const kill = () => {
       wight.hp = 1;
-      forced.push(0);
+      forced.push(0, 0);
       assert.equal(world.useSkill(a.id, "ash_arrow", wight.id), "ok");
       assert.equal(wight.hp, 0);
     };
@@ -165,9 +165,15 @@ describe("partage d'une victoire en groupe", () => {
     // Aléa cyclique : tout tombe (valeurs basses) et les destinataires alternent.
     const seq = [0.001, 0.001, 0.001, 0.4, 0.001, 0.001, 0.7, 0.001, 0.001, 0.001];
     let i = 0;
-    const { world, a, b, group, kill } = setup(() => seq[i++ % seq.length]!);
+    const { world, a, b, wight, group, kill } = setup(() => seq[i++ % seq.length]!);
     group(b.id);
-    kill();
+    // Plusieurs victoires : le tirage du destinataire ne dépend pas de l'ordre exact des jets.
+    for (let k = 0; k < 4; k++) {
+      kill();
+      wight.respawnAt = null;
+      wight.hp = wight.maxHp;
+      for (let t = 0; t < 60; t++) world.step();
+    }
     const loot = world.drainOutbox().filter((o) => o.msg.t === "loot");
     const total = loot.reduce((n, o) => n + o.msg.items.length, 0);
     assert.ok(total > 0);

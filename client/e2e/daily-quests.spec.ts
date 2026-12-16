@@ -11,8 +11,8 @@ import { E2E_GAME_URL, E2E_QUEST_KILLS } from "../playwright.config";
 
 const TOWN_NAME = "Askheimr, le Foyer du frêne";
 const GIVER_NAME = "Sigrún, la messagère";
-/** Aux niveaux 1-2, seules deux quêtes sont proposées (les monstres trop forts seuls sont écartés). */
-const LEVEL_1_QUESTS = 2;
+/** Au niveau 1, une seule quête est proposée : seul le vættelin (modèle Poring) est à la portée d'un niveau 1. */
+const LEVEL_1_QUESTS = 1;
 
 /** Clique sur le corps d'un PNJ, juste sous son étiquette (ancrée au-dessus de sa tête). */
 async function clickNpc(page: Page, name: string): Promise<void> {

@@ -1,5 +1,11 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.7 (`PROTOCOL_VERSION` 9).
+ * Contrat de protocole client <-> serveur — version 2.8 (`PROTOCOL_VERSION` 10).
+ *
+ * Nouveautés de la 2.8 : monstres de Ragnarok pre-renewal. Éléments, races et tailles (`Element`,
+ * `ELEMENTS`, `ElementLevel`, `Race`, `Size`), table des éléments (`ELEMENT_TABLE`), informations de
+ * monstre (`MonsterTypeInfo.level`, `element`, `elementLevel`, `race`, `size`, `aggressive`, `assist`,
+ * `immobile`, `boss`), monstres camouflés (`EntityState.hidden`), compétences de monstre vues par
+ * l'événement `skill` (`MONSTER_SKILL_NAMES`, identifiants `mob_…`).
  *
  * Nouveautés de la 2.7 : système de stats de Ragnarok pre-renewal. Niveau max 99 (`MAX_LEVEL`),
  * six attributs (`Attribute`, `attributeCost`, `attributePointsAt`, `raise_attribute` qui remplace
@@ -48,7 +54,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -150,6 +156,94 @@ export const GLOBAL_COOLDOWN_MS = 500;
 export const SERVER_TICK_HZ = 20;
 /** Fréquence d'envoi des instantanés de zone aux clients. */
 export const SNAPSHOT_HZ = 10;
+
+// ---------------------------------------------------------------------------
+// Éléments, races, tailles (contrat 2.8, repris de Ragnarok pre-renewal)
+// ---------------------------------------------------------------------------
+
+/** Les dix éléments. Un joueur se défend en `neutral` niveau 1 ; ses attaques sont `neutral` sauf mention. */
+export type Element = "neutral" | "water" | "earth" | "fire" | "wind" | "poison" | "holy" | "dark" | "ghost" | "undead";
+export const ELEMENTS: readonly Element[] = ["neutral", "water", "earth", "fire", "wind", "poison", "holy", "dark", "ghost", "undead"];
+/** Niveau d'élément d'un défenseur, 1 à 4. */
+export type ElementLevel = 1 | 2 | 3 | 4;
+export type Race = "formless" | "undead" | "brute" | "plant" | "insect" | "fish" | "demon" | "demihuman" | "angel" | "dragon";
+export type Size = "small" | "medium" | "large";
+
+/**
+ * Table des éléments : `ELEMENT_TABLE[niveau du défenseur − 1][élément de l'attaque][élément du défenseur]`,
+ * en % des dégâts (négatif = la frappe soigne la cible, 0 = aucun dégât). Appliquée avant les défenses.
+ */
+export const ELEMENT_TABLE: ReadonlyArray<Readonly<Record<Element, Readonly<Record<Element, number>>>>> = [
+  // Niveau 1 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 25, undead: 100 },
+    water: { neutral: 100, water: 25, earth: 100, fire: 150, wind: 50, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 100 },
+    earth: { neutral: 100, water: 100, earth: 100, fire: 50, wind: 150, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 100 },
+    fire: { neutral: 100, water: 50, earth: 150, fire: 25, wind: 100, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 125 },
+    wind: { neutral: 100, water: 175, earth: 50, fire: 100, wind: 25, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 100, earth: 125, fire: 125, wind: 125, poison: 0, holy: 75, dark: 50, ghost: 100, undead: -25 },
+    holy: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 0, dark: 125, ghost: 100, undead: 150 },
+    dark: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 50, holy: 125, dark: 0, ghost: 100, undead: -25 },
+    ghost: { neutral: 25, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 75, dark: 75, ghost: 125, undead: 100 },
+    undead: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 50, holy: 100, dark: 0, ghost: 100, undead: 0 },
+  },
+  // Niveau 2 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 25, undead: 100 },
+    water: { neutral: 100, water: 0, earth: 100, fire: 175, wind: 25, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 100 },
+    earth: { neutral: 100, water: 100, earth: 50, fire: 25, wind: 175, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 100 },
+    fire: { neutral: 100, water: 25, earth: 175, fire: 0, wind: 100, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 150 },
+    wind: { neutral: 100, water: 175, earth: 25, fire: 100, wind: 0, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 75, earth: 125, fire: 125, wind: 125, poison: 0, holy: 50, dark: 25, ghost: 75, undead: -50 },
+    holy: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: -25, dark: 150, ghost: 100, undead: 175 },
+    dark: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 25, holy: 150, dark: -25, ghost: 100, undead: -50 },
+    ghost: { neutral: 0, water: 75, earth: 75, fire: 75, wind: 75, poison: 75, holy: 50, dark: 50, ghost: 150, undead: 125 },
+    undead: { neutral: 100, water: 75, earth: 75, fire: 75, wind: 75, poison: 25, holy: 125, dark: 0, ghost: 100, undead: 0 },
+  },
+  // Niveau 3 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 0, undead: 100 },
+    water: { neutral: 100, water: -25, earth: 100, fire: 200, wind: 0, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 125 },
+    earth: { neutral: 100, water: 100, earth: 0, fire: 0, wind: 200, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 75 },
+    fire: { neutral: 100, water: 0, earth: 200, fire: -25, wind: 100, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 175 },
+    wind: { neutral: 100, water: 200, earth: 0, fire: 100, wind: -25, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 50, earth: 100, fire: 100, wind: 100, poison: 0, holy: 25, dark: 0, ghost: 50, undead: -75 },
+    holy: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 125, holy: -50, dark: 175, ghost: 100, undead: 200 },
+    dark: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 0, holy: 175, dark: -50, ghost: 100, undead: -75 },
+    ghost: { neutral: 0, water: 50, earth: 50, fire: 50, wind: 50, poison: 50, holy: 25, dark: 25, ghost: 175, undead: 150 },
+    undead: { neutral: 100, water: 50, earth: 50, fire: 50, wind: 50, poison: 0, holy: 150, dark: 0, ghost: 100, undead: 0 },
+  },
+  // Niveau 4 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 0, undead: 100 },
+    water: { neutral: 100, water: -50, earth: 100, fire: 200, wind: 0, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 150 },
+    earth: { neutral: 100, water: 100, earth: -25, fire: 0, wind: 200, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 50 },
+    fire: { neutral: 100, water: 0, earth: 200, fire: -50, wind: 100, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 200 },
+    wind: { neutral: 100, water: 200, earth: 0, fire: 100, wind: -50, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 25, earth: 75, fire: 75, wind: 75, poison: 0, holy: 0, dark: -25, ghost: 25, undead: -100 },
+    holy: { neutral: 100, water: 75, earth: 75, fire: 75, wind: 75, poison: 125, holy: -100, dark: 200, ghost: 100, undead: 200 },
+    dark: { neutral: 100, water: 75, earth: 75, fire: 75, wind: 75, poison: -25, holy: 200, dark: -100, ghost: 100, undead: -100 },
+    ghost: { neutral: 0, water: 25, earth: 25, fire: 25, wind: 25, poison: 25, holy: 0, dark: 0, ghost: 200, undead: 175 },
+    undead: { neutral: 100, water: 25, earth: 25, fire: 25, wind: 25, poison: -25, holy: 175, dark: 0, ghost: 100, undead: 0 },
+  },
+];
+
+/** Noms affichés des compétences de monstre (`SkillId` préfixés `mob_`, vus dans l'événement `skill`). */
+export const MONSTER_SKILL_NAMES: Readonly<Record<string, string>> = {
+  mob_water_attack: "Frappe d'eau",
+  mob_earth_attack: "Frappe de terre",
+  mob_fire_attack: "Frappe de feu",
+  mob_wind_attack: "Frappe de vent",
+  mob_undead_attack: "Frappe des morts",
+  mob_poison_attack: "Frappe de poison",
+  mob_envenom: "Morsure venimeuse",
+  mob_silence_attack: "Frappe muette",
+  mob_stun_attack: "Frappe assommante",
+  mob_combo_attack: "Rafale",
+  mob_cloak: "Camouflage",
+  mob_guard: "Garde",
+  mob_haste: "Accélération",
+};
 
 // ---------------------------------------------------------------------------
 // Limites publiées
@@ -313,6 +407,11 @@ export interface EntityState {
    * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
    */
   evading?: boolean;
+  /**
+   * Monstres seulement : camouflé, jusqu'à sa prochaine attaque. Inattaquable (`rejected` `invalid_target`),
+   * ignoré par l'auto-combat ; le client le dessine presque transparent.
+   */
+  hidden?: true;
   /** Joueurs seulement : incantation en cours (`until` = fin, temps serveur). */
   casting?: { skill: SkillId; until: number };
   /** Joueurs seulement : assis (régénération doublée). */
@@ -329,6 +428,20 @@ export interface MonsterTypeInfo {
   name: string;
   minLevel: number;
   maxLevel: number;
+  /** Niveau du type (2.8 : un seul niveau par type, `minLevel = maxLevel = level`). */
+  level: number;
+  element: Element;
+  elementLevel: ElementLevel;
+  race: Race;
+  size: Size;
+  /** Attaque à vue (sinon ne riposte que si on le frappe). */
+  aggressive: boolean;
+  /** Vient aider un congénère du même type frappé près de lui. */
+  assist: boolean;
+  /** Ne se déplace pas. */
+  immobile: boolean;
+  /** Boss : immunisé aux effets d'état. */
+  boss: boolean;
   /** Paliers de chasse de ce monstre. */
   hunt: HuntInfo;
 }

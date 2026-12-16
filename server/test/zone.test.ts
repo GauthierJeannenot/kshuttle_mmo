@@ -96,7 +96,7 @@ describe("portes entre zones", () => {
       assert.equal(types.length, 3);
       for (const t of types) {
         const l = MONSTER_TYPES_BY_ID.get(t)!.level;
-        assert.ok(l > lo && l < hi, `${t} niveau ${l}`);
+        assert.ok(l >= lo && l <= hi, `${t} niveau ${l}`);
       }
     }
   });

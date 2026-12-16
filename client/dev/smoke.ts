@@ -74,7 +74,7 @@ async function main() {
 
   // Contrat 2.4 : quêtes du jour données d'office, coffre annoncé.
   console.log(`Quêtes du jour : ${s.me!.quests.map((q) => `${q.monsterType} ${q.kills}/${q.target}`).join(", ")} · coffre : ${s.storage.length}/${s.storageSize}`);
-  if (s.me!.quests.length < 2 || s.storageSize <= 0) {
+  if (s.me!.quests.length < 1 || s.storageSize <= 0) {
     console.error("ÉCHEC : quêtes du jour absentes ou coffre inconnu.");
     process.exit(1);
   }

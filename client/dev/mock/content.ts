@@ -8,6 +8,7 @@ import {
   type EquipSlot,
   type ItemInstance,
   type MonsterTypeId,
+  type MonsterTypeInfo,
   type Rarity,
   type HuntInfo,
   type Build,
@@ -38,7 +39,15 @@ export function makeZone(): ZoneInfo {
   for (let x = 8; x < 17; x++) tiles[8]![x] = 1;
   for (let y = 8; y < 15; y++) tiles[y]![8] = 1;
   for (let y = 18; y < 30; y++) tiles[y]![30] = 1;
-  const monsterTypes = MONSTER_TYPES.map((t) => ({ id: t.id, name: t.name, minLevel: t.minLevel, maxLevel: t.maxLevel, hunt: mockHunt(t) }));
+  const monsterTypes = MONSTER_TYPES.map((t) => ({
+    id: t.id,
+    name: t.name,
+    minLevel: t.minLevel,
+    maxLevel: t.maxLevel,
+    level: t.minLevel,
+    ...t.traits,
+    hunt: mockHunt(t),
+  }));
   return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles, monsterTypes };
 }
 
@@ -57,7 +66,11 @@ export interface MonsterType {
   /** Matériau lâché. */
   material: { def: string; name: string; rarity: Rarity };
   soul: { def: string; name: string; rarity: Rarity };
+  /** Élément, race, taille et comportement (contrat 2.8). */
+  traits: Pick<MonsterTypeInfo, "element" | "elementLevel" | "race" | "size" | "aggressive" | "assist" | "immobile" | "boss">;
 }
+
+const PASSIVE = { aggressive: false, assist: false, immobile: false, boss: false };
 
 export const MONSTER_TYPES: MonsterType[] = [
   {
@@ -69,6 +82,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 18, y: 22, r: 9 },
     material: { def: "mat_bark", name: "Écorce noueuse", rarity: "common" },
     soul: { def: "soul_moss_imp", name: "Âme de lutin des mousses", rarity: "rare" },
+    traits: { element: "earth", elementLevel: 1, race: "plant", size: "small", ...PASSIVE },
   },
   {
     id: "pale_draugr",
@@ -79,6 +93,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 36, y: 10, r: 8 },
     material: { def: "mat_grave_dust", name: "Poussière de tertre", rarity: "uncommon" },
     soul: { def: "soul_pale_draugr", name: "Âme de draugr pâle", rarity: "epic" },
+    traits: { element: "undead", elementLevel: 1, race: "undead", size: "medium", ...PASSIVE, aggressive: true },
   },
   {
     id: "ash_wolf",
@@ -89,6 +104,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 38, y: 27, r: 7 },
     material: { def: "mat_ash_fang", name: "Croc de cendre", rarity: "uncommon" },
     soul: { def: "soul_ash_wolf", name: "Âme de loup de cendre", rarity: "epic" },
+    traits: { element: "fire", elementLevel: 1, race: "brute", size: "medium", ...PASSIVE, assist: true },
   },
   {
     id: "rime_boar",
@@ -99,6 +115,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 10, y: 6, r: 5 },
     material: { def: "mat_rime_shard", name: "Éclat de givre", rarity: "rare" },
     soul: { def: "soul_rime_boar", name: "Âme de sanglier de givre", rarity: "legendary" },
+    traits: { element: "water", elementLevel: 2, race: "brute", size: "large", ...PASSIVE },
   },
 ];
 
