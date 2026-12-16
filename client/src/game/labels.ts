@@ -87,6 +87,7 @@ export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {
 
 /** Noms courts des zones connues, pour situer un coéquipier qui est ailleurs. */
 export const ZONE_SHORT_NAMES: Record<string, string> = {
+  town: "Askheimr",
   jarnvidr: "Járnviðr",
   hrimheidr: "Hrímheiðr",
   nidafjoll: "Niðafjöll",

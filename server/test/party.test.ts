@@ -213,7 +213,7 @@ describe("groupes par la passerelle", () => {
     assert.equal(state.party!.leader, alice.id);
     assert.deepEqual(state.party!.members.map((m) => m.name), ["Alice", "Bob"]);
     const bobView = state.party!.members[1]!;
-    assert.equal(bobView.zone, "jarnvidr");
+    assert.equal(bobView.zone, "town");
     assert.ok(bobView.hp > 0 && bobView.hp === bobView.maxHp);
     await bob.c.waitFor(partyWith(2));
 

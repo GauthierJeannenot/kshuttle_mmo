@@ -72,6 +72,25 @@ async function main() {
     process.exit(1);
   }
 
+  // Départ en ville (zone sûre, sans monstres) : on passe la porte vers Járnviðr pour chasser.
+  if (s.zone!.monsterTypes.length === 0) {
+    const from = s.zone!.id;
+    const gate = [...s.latest.values()].find((e) => e.kind === "npc" && e.name.startsWith("Vers Járnviðr"));
+    if (!gate) {
+      console.error("ÉCHEC : départ dans une zone sans monstres et sans porte vers Járnviðr.");
+      process.exit(1);
+    }
+    session.moveTo(gate.pos);
+    const t2 = performance.now();
+    while (s.zone!.id === from && performance.now() - t2 < 20000) await wait(200);
+    console.log(`Porte : ${from} → ${s.zone!.id}`);
+    if (s.zone!.id === from) {
+      console.error("ÉCHEC : la porte de la ville ne mène nulle part.");
+      process.exit(1);
+    }
+    while (!s.canMove()) await wait(50);
+  }
+
   // Combat automatique : on l'active et on attend de l'XP (ou un niveau) pendant 20 s au plus.
   const before = { level: s.me!.level, xp: s.me!.xp };
   if (!s.auto.enabled) session.toggleAuto(performance.now());

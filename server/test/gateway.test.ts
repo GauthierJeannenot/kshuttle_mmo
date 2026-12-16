@@ -42,7 +42,7 @@ describe("passerelle WebSocket", () => {
     assert.equal(welcome.protocol, PROTOCOL_VERSION);
     assert.match(welcome.you, /^p\d+$/);
     assert.ok(welcome.token.length >= 32);
-    assert.equal(welcome.zone.id, "jarnvidr");
+    assert.equal(welcome.zone.id, "town");
     assert.equal(welcome.zone.tiles.length, welcome.zone.height);
     assert.equal(welcome.skills.length, 12);
     for (const role of ["guardian", "striker", "support"]) {
@@ -58,8 +58,8 @@ describe("passerelle WebSocket", () => {
     });
     assert.deepEqual(welcome.inventory, []);
     // Contrat 2.1 : types de monstres, valeur des points, taille d'inventaire, descriptions.
-    assert.ok(welcome.zone.monsterTypes.length >= 3);
-    for (const t of welcome.zone.monsterTypes) assert.ok(t.name && t.minLevel <= t.maxLevel);
+    // On démarre en ville, zone sûre : aucun type de monstre.
+    assert.deepEqual(welcome.zone.monsterTypes, []);
     assert.equal(welcome.pointValues.maxHp, 8);
     assert.equal(welcome.pointValues.attack, 1);
     assert.equal(welcome.inventorySize, 100);
