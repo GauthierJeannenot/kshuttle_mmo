@@ -2666,7 +2666,11 @@ export class World {
         const maxHp = e.kind === "player" ? this.maxHpOf(e) : e.maxHp;
         const floor = ailmentHpFloor(ailment, maxHp);
         const hp = Math.ceil(e.hp);
-        const amount = Math.min(ailmentTickDamage(ailment, maxHp, e.kind === "player", this.rng), hp - floor);
+        // Saignement (2.13) : pertes fixes de Ragnarok (200 à 800 PV) prévues pour le niveau 99 ; celles d'un monstre
+        // sont ramenées à son niveau (Eldkló, niveau 30 : 60 à 242).
+        const src = ailment === "bleeding" && a.source ? this.monsters.get(a.source) : undefined;
+        const scale = src ? Math.min(1, src.type.level / 99) : 1;
+        const amount = Math.min(Math.floor(ailmentTickDamage(ailment, maxHp, e.kind === "player", this.rng) * scale), hp - floor);
         if (amount <= 0) continue;
         if (e.kind === "player") {
           e.hp -= amount;
@@ -3322,7 +3326,15 @@ export class World {
         if (distance(p.pos, m.pos) > BOSS_FOCUS_RANGE) continue;
         if (!boss || distance(p.pos, m.pos) < distance(p.pos, boss.pos)) boss = m;
       }
-      if (boss) return boss;
+      if (boss) {
+        // Légitime défense : un monstre ordinaire qui l'attaque passe avant le boss, puis il y revient.
+        let attacker: Monster | null = null;
+        for (const m of this.monsters.values()) {
+          if (!this.isAlive(m) || m.aggroTarget !== p.id || this.isBossKind(m) || !reachableBoss(m)) continue;
+          if (!attacker || distance(p.pos, m.pos) < distance(p.pos, attacker.pos)) attacker = m;
+        }
+        return attacker ?? boss;
+      }
     }
 
     const free = (m: Monster) => this.freeFor(m, p) && !this.isBossKind(m);
