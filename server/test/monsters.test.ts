@@ -7,7 +7,7 @@ import { ELEMENT_TABLE, ELEMENTS, MONSTER_SKILL_NAMES } from "../../shared/proto
 import { PLAYER_SPEED } from "../../shared/simulation.ts";
 import { newCharacterData } from "../src/character.ts";
 import { elementModifier } from "../src/combat/element.ts";
-import { MELEE_RANGE, MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
+import { MELEE_RANGE, MONSTER_TYPES, MONSTER_TYPES_BY_ID, type MonsterSkill } from "../src/content/monsters.ts";
 import { World, type Monster } from "../src/world.ts";
 import { zoneFromMap } from "../src/zone.ts";
 
@@ -134,20 +134,37 @@ describe("comportements", () => {
 
 describe("compétences de monstre", () => {
   it("camouflage : invisible à l'instantané, inattaquable, révélé par sa propre attaque", () => {
-    // rng 0 : toutes les compétences réussissent leur jet ; le camouflage passe en premier.
-    const { world, p, monsters } = arena("P....w", { w: "abyss_wyrmling" }, () => 0);
-    const m = monsters[0]!;
-    ticks(world, 30);
-    assert.equal(m.hidden, true);
-    assert.equal(world.snapshot().find((e) => e.id === m.id)!.hidden, true);
-    assert.equal(world.useSkill(p.id, "shield_bash", m.id), "invalid_target");
-    // Il finit par frapper (agressif) : la frappe le révèle.
-    let revealed = false;
-    for (let i = 0; i < 200 && !revealed; i++) {
-      world.step();
-      revealed = world.drainEvents().some((e) => e.kind === "damage" && e.source === m.id);
+    // Aucun des 9 monstres ne se camoufle : on prête la compétence à un Dvergr le temps du test.
+    const type = MONSTER_TYPES_BY_ID.get("fallen_dvergr")! as { skills: MonsterSkill[] };
+    const saved = type.skills;
+    type.skills = [{ id: "mob_cloak", effect: { kind: "cloak" }, states: ["attack", "chase", "idle"], ratePermil: 1000, delayMs: 5000, castMs: 200 }];
+    try {
+      const { world, p, monsters } = arena("P....w", { w: "fallen_dvergr" }, () => 0);
+      const m = monsters[0]!;
+      ticks(world, 10);
+      assert.equal(m.hidden, true);
+      assert.equal(world.snapshot().find((e) => e.id === m.id)!.hidden, true);
+      assert.equal(world.useSkill(p.id, "shield_bash", m.id), "invalid_target");
+      // Agressif, il finit par frapper : la frappe le révèle.
+      let revealed = false;
+      for (let i = 0; i < 400 && !revealed; i++) {
+        world.step();
+        revealed = world.drainEvents().some((e) => (e.kind === "damage" || e.kind === "miss") && e.source === m.id);
+      }
+      assert.ok(revealed);
+      assert.equal(m.hidden, false);
+    } finally {
+      type.skills = saved;
     }
-    assert.ok(revealed);
+  });
+
+  it("accélération : le Troll court plus vite pendant 60 s", () => {
+    const { world, p, monsters } = arena("P.....t", { t: "cave_troll" }, () => 0);
+    const m = monsters[0]!;
+    m.aggroTarget = p.id;
+    m.nextAttackAt = Infinity;
+    ticks(world, 40);
+    assert.ok(m.hasteUntil > world.time);
   });
 
   it("frappe élémentaire : annoncée par l'événement skill, puis des dégâts", () => {

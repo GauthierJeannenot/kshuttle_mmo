@@ -44,12 +44,14 @@ export interface MonsterSkill {
    * - `attack` : frappe physique à `ratioPct` % de l'attaque, `hits` fois, de l'élément `element`
    *   (absent = élément de l'attaque normale du monstre) ; `ailment` posé par le contrat 2.11 ;
    * - `cloak` : se camoufle jusqu'à sa prochaine attaque ;
-   * - `guard` : bloque `blockPct` % des frappes au contact pendant `durationMs`.
+   * - `guard` : bloque `blockPct` % des frappes au contact pendant `durationMs` ;
+   * - `haste` : +`agi` AGI (donc FLEE) et +`speedPct` % de vitesse pendant `durationMs`.
    */
   effect:
     | { kind: "attack"; ratioPct: number; hits: number; element?: Element; ailment?: { id: string; chancePct: number } }
     | { kind: "cloak" }
-    | { kind: "guard"; blockPct: number; durationMs: number };
+    | { kind: "guard"; blockPct: number; durationMs: number }
+    | { kind: "haste"; agi: number; speedPct: number; durationMs: number };
   /** Moments où le monstre tente la compétence : en combat (`attack`), en poursuite (`chase`), au repos (`idle`). */
   states: Array<"attack" | "chase" | "idle">;
   /** Chance de déclenchement à chaque tentative, en ‰ (10000 = 100 % dans Ragnarok → 1000 ici). */
@@ -354,7 +356,7 @@ const ENTRIES: RagnarokEntry[] = [
     walkSpeed: 400,
     attackDelay: 2612,
     ai: AI.aggressive,
-    skills: [ailmentAttack("mob_poison_attack", "poison", 1, 50, 800), elementalAttack("undead", 1, 200)],
+    skills: [ailmentAttack("mob_envenom", "poison", 1, 50, 800), elementalAttack("undead", 1, 200)],
     respawnDelay: 14,
   },
   {
@@ -389,107 +391,94 @@ const ENTRIES: RagnarokEntry[] = [
 
   // --- Niðafjöll, les Monts sombres (niveaux 20 à 30) ---------------------
   {
-    // Nain chassé des forges, armuré de fer noir, qui frappe tout intrus.
+    // Nain chassé des forges : la braise de son marteau ne s'est jamais éteinte, il frappe tout intrus.
     id: "fallen_dvergr",
     name: "Dvergr déchu",
-    model: "Orc Warrior",
-    level: 24,
-    hp: 1400,
-    baseExp: 408,
-    attack: 104,
-    attack2: 126,
-    defense: 10,
-    magicDefense: 5,
-    agi: 24,
-    vit: 48,
-    int: 25,
-    dex: 34,
-    luk: 10,
+    model: "Zerom",
+    level: 23,
+    hp: 1109,
+    baseExp: 240,
+    attack: 127,
+    attack2: 155,
+    magicDefense: 10,
+    agi: 23,
+    vit: 23,
+    int: 5,
+    dex: 42,
+    luk: 0,
     attackRange: 1,
     skillRange: 10,
     chaseRange: 12,
     size: "medium",
     race: "demihuman",
-    element: "earth",
+    element: "fire",
     elementLevel: 1,
     walkSpeed: 200,
-    attackDelay: 1864,
+    attackDelay: 1780,
     ai: AI.aggressive,
-    skills: [elementalAttack("earth", 2, 50, 500)],
+    skills: [elementalAttack("fire", 3, 50, 500)],
     respawnDelay: 14,
   },
   {
-    // Troll des cavernes à moitié changé en pierre : une montagne de PV, des coups qui assomment.
+    // Troll des cavernes : une montagne de poils et de PV ; il s'emporte quand on lance un sort près de lui.
     id: "cave_troll",
     name: "Troll des cavernes",
-    model: "Golem",
-    level: 25,
-    hp: 3900,
-    baseExp: 465,
-    attack: 175,
-    attack2: 187,
-    defense: 40,
-    agi: 15,
-    vit: 25,
-    int: 0,
-    dex: 15,
-    luk: 0,
+    model: "Savage",
+    level: 26,
+    hp: 2092,
+    baseExp: 521,
+    attack: 120,
+    attack2: 150,
+    defense: 10,
+    magicDefense: 5,
+    agi: 26,
+    vit: 54,
+    int: 10,
+    dex: 37,
+    luk: 15,
     attackRange: 1,
     skillRange: 10,
     chaseRange: 12,
     size: "large",
-    race: "formless",
-    element: "neutral",
-    elementLevel: 3,
-    walkSpeed: 300,
-    attackDelay: 1608,
+    race: "brute",
+    element: "earth",
+    elementLevel: 2,
+    walkSpeed: 150,
+    attackDelay: 1960,
     ai: AI.passiveCastSensor,
     skills: [
-      ailmentAttack("mob_stun_attack", "stun", 3, 50, 1500),
-      {
-        id: "mob_guard",
-        // Garde de niveau 2 : 10 % des frappes au contact bloquées pendant 5 min.
-        effect: { kind: "guard", blockPct: 10, durationMs: 300_000 },
-        states: ["attack", "chase"],
-        ratePermil: 50,
-        delayMs: 300_000,
-        castMs: 0,
-      },
+      // Accélération de niveau 1 : +3 AGI et +25 % de vitesse pendant 60 s.
+      { id: "mob_haste", effect: { kind: "haste", agi: 3, speedPct: 25, durationMs: 60_000 }, states: ["chase"], ratePermil: 50, delayMs: 60_000, castMs: 700 },
+      elementalAttack("earth", 3, 50, 500),
     ],
     respawnDelay: 16,
   },
   {
-    // Jeune wyrm des abîmes, lézard de braise à collerette : il se fond dans l'ombre des roches et frappe en rafale.
+    // Wyrmeau des abîmes : jeune serpent des profondeurs, dont la morsure empoisonne.
     id: "abyss_wyrmling",
     name: "Wyrmeau des abîmes",
-    model: "Frilldora",
-    level: 30,
-    hp: 2023,
-    baseExp: 529,
-    attack: 200,
-    attack2: 239,
-    magicDefense: 10,
-    str: 35,
-    agi: 30,
-    vit: 38,
-    int: 15,
-    dex: 53,
-    luk: 30,
+    model: "Anacondaq",
+    level: 23,
+    hp: 1109,
+    baseExp: 300,
+    attack: 124,
+    attack2: 157,
+    agi: 23,
+    vit: 28,
+    int: 10,
+    dex: 36,
+    luk: 5,
     attackRange: 1,
     skillRange: 10,
     chaseRange: 12,
     size: "medium",
     race: "brute",
-    element: "fire",
+    element: "poison",
     elementLevel: 1,
-    walkSpeed: 300,
-    attackDelay: 1540,
-    ai: AI.aggressive,
-    skills: [
-      { id: "mob_cloak", effect: { kind: "cloak" }, states: ["attack", "chase", "idle"], ratePermil: 200, delayMs: 5000, castMs: 200 },
-      { id: "mob_combo_attack", effect: { kind: "attack", ratioPct: 100, hits: 2 }, states: ["attack"], ratePermil: 50, delayMs: 5000, castMs: 700 },
-      elementalAttack("fire", 1, 200),
-    ],
+    walkSpeed: 200,
+    attackDelay: 1576,
+    ai: AI.passiveCastSensor,
+    skills: [ailmentAttack("mob_envenom", "poison", 3, 50, 800), elementalAttack("poison", 1, 200)],
     respawnDelay: 18,
   },
 ];

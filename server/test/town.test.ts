@@ -101,20 +101,20 @@ describe("quêtes journalières", () => {
   });
 
   it("les types de monstres au niveau le plus proche, faisables seul ; chacun a un matériau commun", () => {
-    // Niveaux 1 et 2 : la louve (niveau 8) est hors de portée seul, il ne reste que 2 quêtes.
-    assert.deepEqual(questMonsterTypes(1), ["moss_wight", "rime_boar"]);
-    assert.deepEqual(questMonsterTypes(5), ["moss_wight", "rime_boar", "iron_wolf"]);
-    assert.deepEqual(questMonsterTypes(15), ["myrljos", "cairn_haugbui", "hrimkind"]);
-    // Niveau 19 : le dvergr déchu (22) est écarté au profit du mýrljós (12).
-    assert.deepEqual(questMonsterTypes(19), ["myrljos", "cairn_haugbui", "hrimkind"]);
-    assert.deepEqual(questMonsterTypes(30), ["fallen_dvergr", "cave_troll", "abyss_wyrmling"]);
+    // Fiches de Ragnarok : au niveau 1, le Grisgivre (7) est hors de portée seul, il ne reste qu'une quête (allongée).
+    assert.deepEqual(questMonsterTypes(1), ["moss_wight"]);
+    assert.deepEqual(questMonsterTypes(5), ["moss_wight", "rime_boar"]);
+    // Le Hrímkind (17, très esquiveur) est écarté jusqu'au niveau 20 au profit de la louve (9).
+    assert.deepEqual(questMonsterTypes(15), ["iron_wolf", "myrljos", "cairn_haugbui"]);
+    assert.deepEqual(questMonsterTypes(19), ["iron_wolf", "myrljos", "cairn_haugbui"]);
+    assert.deepEqual(questMonsterTypes(30), ["cairn_haugbui", "hrimkind", "fallen_dvergr"]);
     for (const id of MONSTER_TYPES_BY_ID.keys()) assert.ok(commonMaterial(id));
   });
 
   it("victoires demandées calibrées pour environ 10 min par quête, à tous les niveaux", () => {
     for (let level = 1; level <= 30; level++) {
       const types = questMonsterTypes(level);
-      assert.ok(types.length >= 2 && types.length <= DAILY_QUESTS.perDay, `niveau ${level}`);
+      assert.ok(types.length >= 1 && types.length <= DAILY_QUESTS.perDay, `niveau ${level}`);
       for (const t of types) assert.ok(QUEST_TABLE[level]!.some(([x]) => x === t), `niveau ${level} : ${t} hors table`);
     }
     // Un monstre facile demande beaucoup plus de victoires qu'un monstre plus fort.
@@ -126,7 +126,7 @@ describe("quêtes journalières", () => {
     const c = newCharacterData("town", town.playerSpawn, "hunter");
     c.level = 5;
     assert.ok(ensureQuests(c, NOW));
-    assert.equal(c.quests.list.length, DAILY_QUESTS.perDay);
+    assert.equal(c.quests.list.length, questMonsterTypes(5).length);
     const target = questTarget("moss_wight", 5);
     assert.ok(!ensureQuests(c, NOW + 1000));
     // Tant que les quêtes ne sont pas prises chez Sigrún, rien ne compte.
@@ -148,7 +148,7 @@ describe("quêtes journalières", () => {
   it("rendre une quête : près du donneur, finie, une seule fois ; monnaie, XP et matériau", () => {
     const { world, p } = setup({ level: 4 });
     const self = world.selfState(p, NOW);
-    assert.equal(self.quests.length, 3);
+    assert.equal(self.quests.length, questMonsterTypes(4).length);
     assert.equal(self.questsResetAt, Date.UTC(2026, 11, 16, 23, 0));
     const q = self.quests[0]!;
     assert.equal(q.reward.currency, 60);

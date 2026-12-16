@@ -220,6 +220,10 @@ export interface Monster {
   /** Garde active : une part des frappes reçues est bloquée jusqu'à ce temps de simulation (s). */
   guardUntil: number;
   guardBlockPct: number;
+  /** Accélération active jusqu'à ce temps de simulation (s) : AGI et vitesse en plus. */
+  hasteUntil: number;
+  hasteAgi: number;
+  hasteSpeedPct: number;
   /** Prochaine tentative possible de chaque compétence de monstre (temps de simulation, s). */
   skillReadyAt: Map<string, number>;
   /** Prochain jet des compétences hors combat (poursuite, repos), une fois par seconde. */
@@ -381,6 +385,9 @@ export class World {
       hidden: false,
       guardUntil: 0,
       guardBlockPct: 0,
+      hasteUntil: 0,
+      hasteAgi: 0,
+      hasteSpeedPct: 0,
       skillReadyAt: new Map(),
       nextSkillRollAt: 0,
       casting: null,
@@ -1227,7 +1234,8 @@ export class World {
       defSoft: Math.floor(st.defSoft * keep),
       mdef: st.mdef,
       mdefSoft: st.mdefSoft,
-      flee: st.flee,
+      // Accélération : l'AGI en plus donne autant de FLEE.
+      flee: st.flee + (this.time < m.hasteUntil ? m.hasteAgi : 0),
       perfectDodge: 0,
       attributes: keep < 1 ? { ...st.attributes, vit: Math.floor(st.attributes.vit * keep) } : st.attributes,
     };
@@ -1833,10 +1841,16 @@ export class World {
     this.events.push({ t: "event", kind: "respawn", target: m.id });
   }
 
-  /** Oublie camouflage, garde et incantation (abandon, mort, réapparition). */
+  /** Vitesse de déplacement, accélération comprise (tuiles/s). */
+  private monsterSpeed(m: Monster): number {
+    return this.time < m.hasteUntil ? m.type.speed * (1 + m.hasteSpeedPct / 100) : m.type.speed;
+  }
+
+  /** Oublie camouflage, garde, accélération et incantation (abandon, mort, réapparition). */
   private clearMonsterState(m: Monster): void {
     m.hidden = false;
     m.guardUntil = 0;
+    m.hasteUntil = 0;
     m.casting = null;
   }
 
@@ -1919,7 +1933,7 @@ export class World {
             m.path = findPath(this.zone.info, m.pos, target.pos, radius);
             m.nextRepathAt = this.time + config.auto.repathInterval;
           }
-          if (m.path) this.followPath(m, m.path, m.type.speed, dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
+          if (m.path) this.followPath(m, m.path, this.monsterSpeed(m), dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
         }
         return;
       }
@@ -1973,6 +1987,7 @@ export class World {
       if (this.time < (m.skillReadyAt.get(skill.id) ?? 0)) continue;
       if (skill.effect.kind === "cloak" && m.hidden) continue;
       if (skill.effect.kind === "guard" && this.time < m.guardUntil) continue;
+      if (skill.effect.kind === "haste" && this.time < m.hasteUntil) continue;
       if (skill.effect.kind === "attack" && !target) continue;
       if (this.rng() * 1000 >= skill.ratePermil) continue;
       m.skillReadyAt.set(skill.id, this.time + skill.delayMs / 1000);
@@ -2002,6 +2017,11 @@ export class World {
       case "guard":
         m.guardUntil = this.time + effect.durationMs / 1000;
         m.guardBlockPct = effect.blockPct;
+        return;
+      case "haste":
+        m.hasteUntil = this.time + effect.durationMs / 1000;
+        m.hasteAgi = effect.agi;
+        m.hasteSpeedPct = effect.speedPct;
         return;
       case "attack":
         if (!target || target.respawnAt !== null || distance(m.pos, target.pos) > m.type.attackRange + 0.5) return;

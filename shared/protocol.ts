@@ -229,12 +229,14 @@ export const MONSTER_SKILL_NAMES: Readonly<Record<string, string>> = {
   mob_fire_attack: "Frappe de feu",
   mob_wind_attack: "Frappe de vent",
   mob_undead_attack: "Frappe des morts",
-  mob_poison_attack: "Frappe venimeuse",
+  mob_poison_attack: "Frappe de poison",
+  mob_envenom: "Morsure venimeuse",
   mob_silence_attack: "Frappe muette",
   mob_stun_attack: "Frappe assommante",
   mob_combo_attack: "Rafale",
   mob_cloak: "Camouflage",
   mob_guard: "Garde",
+  mob_haste: "Accélération",
 };
 
 // ---------------------------------------------------------------------------

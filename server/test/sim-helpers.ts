@@ -12,8 +12,9 @@ import { zoneFromDef } from "../src/zone.ts";
 
 /** Cibles choisies selon le niveau (et donc la zone). */
 export function targetsForLevel(level: number): MonsterTypeId[] {
-  if (level >= 27) return ["abyss_wyrmling"];
-  if (level >= 24) return ["cave_troll"];
+  // Monts sombres : Dvergr déchu (23) puis Wyrmeau (23) et Troll (26) ; Lande : Mýrljós (14), Haugbúi (15), Hrímkind (17).
+  if (level >= 26) return ["cave_troll"];
+  if (level >= 23) return ["abyss_wyrmling"];
   if (level >= 20) return ["fallen_dvergr"];
   if (level >= 17) return ["hrimkind"];
   if (level >= 14) return ["cairn_haugbui"];
