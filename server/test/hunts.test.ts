@@ -82,9 +82,9 @@ describe("progression des paliers", () => {
 
   it("tuer un monstre fait avancer la chasse de celui qui l'a attribué", () => {
     const z = zoneFromMap("t", "Test", ["######", "#P.w.#", "######"], { w: "moss_wight" });
-    // Premier tirage à 0 : le coup est critique (touche à coup sûr) ; ensuite 0,99, pas de butin.
-    let first = true;
-    const world = new World(z, { rng: () => (first ? ((first = false), 0) : 0.99), spawnMonsters: true });
+    // Deux premiers tirages à 0 (critique, puis toucher : la CHA du vættelin empêche le critique) ; ensuite 0,99, pas de butin.
+    let forced = 2;
+    const world = new World(z, { rng: () => (forced-- > 0 ? 0 : 0.99), spawnMonsters: true });
     const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", z.playerSpawn, "hunter") });
     const m = world.allMonsters()[0]!;
     m.hp = 1;

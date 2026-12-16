@@ -237,8 +237,9 @@ describe("intégration : auto-combat", () => {
     // Petite zone : un vættelin à quelques tuiles du point d'apparition.
     const zone = zoneFromMap("arena", "Arène", ["##########", "#P.....w.#", "#........#", "##########"], { w: "moss_wight" });
     const store = new MemoryCharacterStore();
-    // Aléa bas : le monstre ne bouge pas et lâche son butin.
-    const server = new GameServer({ port: 0, store, logger: silentLogger, zone, rng: () => 0.01, manualTicks: true });
+    // Aléa fixe à 0,3 : le monstre lâche son butin ; un aléa plus bas ferait toujours rater le joueur
+    // (attributs à 1) et toucher le monstre (fiche brute de Ragnarok).
+    const server = new GameServer({ port: 0, store, logger: silentLogger, zone, rng: () => 0.3, manualTicks: true });
     const p = await server.start();
     const c = await TestClient.connect(p);
     try {

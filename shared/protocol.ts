@@ -1,5 +1,11 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.7 (`PROTOCOL_VERSION` 9).
+ * Contrat de protocole client <-> serveur — version 2.8 (`PROTOCOL_VERSION` 10).
+ *
+ * Nouveautés de la 2.8 : monstres de Ragnarok pre-renewal. Éléments, races et tailles (`Element`,
+ * `ELEMENTS`, `ElementLevel`, `Race`, `Size`), table des éléments (`ELEMENT_TABLE`), informations de
+ * monstre (`MonsterTypeInfo.level`, `element`, `elementLevel`, `race`, `size`, `aggressive`, `assist`,
+ * `immobile`, `boss`), monstres camouflés (`EntityState.hidden`), compétences de monstre vues par
+ * l'événement `skill` (`MONSTER_SKILL_NAMES`, identifiants `mob_…`).
  *
  * Nouveautés de la 2.7 : système de stats de Ragnarok pre-renewal. Niveau max 99 (`MAX_LEVEL`),
  * six attributs (`Attribute`, `attributeCost`, `attributePointsAt`, `raise_attribute` qui remplace
@@ -48,7 +54,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)

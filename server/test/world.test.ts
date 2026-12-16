@@ -224,6 +224,8 @@ describe("combat automatique", () => {
 
   it("s'approche par le chemin, tire à portée, tue et gagne XP et butin sans autre commande", () => {
     const { world, p, boar } = setup({ rng: () => 0.01 });
+    // Fiche brute de Ragnarok : trop solide pour un niveau 1 en une minute ; on teste l'auto, pas l'équilibrage.
+    boar.hp = 30;
     world.setAutoEnabled(p.id, true);
     world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null });
     let killed = false;

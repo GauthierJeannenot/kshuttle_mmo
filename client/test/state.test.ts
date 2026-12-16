@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { GameState, FLOATER_LIFETIME_MS, NOTICE_LIFETIME_MS, errorText } from "../src/game/state";
 import { parseServerMessage } from "../src/net/messages";
-import { entity, HUNT, item, monster, openZone, selfState, snapshot, welcome } from "./helpers";
+import { entity, item, monster, openZone, selfState, snapshot, welcome } from "./helpers";
 
 function ready() {
   const onToken = vi.fn();

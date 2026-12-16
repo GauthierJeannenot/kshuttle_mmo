@@ -111,7 +111,7 @@ const zone = zoneFromMap("t", "Test", MAP, { w: "moss_wight" });
 describe("partage d'une victoire en groupe", () => {
   function setup(rng: () => number) {
     const pm = new PartyManager();
-    // Tirages forcés avant ceux de `rng` : le coup qui achève touche à coup sûr (critique).
+    // Tirages forcés avant ceux de `rng` : le coup qui achève touche à coup sûr (jets de critique et de toucher à 0).
     const forced: number[] = [];
     const world = new World(zone, { rng: () => forced.shift() ?? rng(), partyOf: (id) => pm.partyOf(id)?.members ?? null });
     const add = (id: number) =>
@@ -126,7 +126,7 @@ describe("partage d'une victoire en groupe", () => {
     };
     const kill = () => {
       wight.hp = 1;
-      forced.push(0);
+      forced.push(0, 0);
       assert.equal(world.useSkill(a.id, "ash_arrow", wight.id), "ok");
       assert.equal(wight.hp, 0);
     };
