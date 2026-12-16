@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier serveur, contrat 2.2)
+# Notes sur le protocole (chantier serveur, contrat 2.3)
 
 `shared/protocol.ts` et `shared/simulation.ts` n'ont pas été modifiés. Ce document liste ce
 que le serveur a dû interpréter faute de précision dans le contrat v2, et les changements
@@ -77,6 +77,17 @@ demandés à la session de pilotage.
 | Boutique | Prix 10, 40 et 90 ◉. Achat tout ou rien : monnaie puis place vérifiées avant (une pile existante ne prend pas de place). Refus : `invalid_item`, `not_enough_currency`, `inventory_full`, `dead`. Renvoie `self` et `inventory`. |
 | Paliers de chasse | Comptés à la mort du monstre, pour l'attributaire seul (comme l'XP). Cycle de 150 victoires (âme rare) ou 250 (âme épique), +25 % à chaque cycle ; paliers à 25, 50, 75 et 100 % : Alliage ou Renfort d'armure, 35 × niveau en ◉, monnaie de chasse, âme du monstre. `hunt_reward` envoyé au joueur seul ; inventaire plein : l'objet est perdu et listé dans `lost`. |
 | Persistance | `characters.hunts` (JSONB, migration 3). Monnaies et potions dans les colonnes et la table existantes. |
+
+### Groupes (contrat 2.3)
+
+| Sujet | Choix du serveur |
+|---|---|
+| Identité | Les membres sont désignés par leur identifiant d'entité `p<id du personnage>`, stable d'une zone à l'autre. Les groupes vivent dans la passerelle (`party.ts`), communs à toutes les zones ; chaque simulation les lit pour le partage. |
+| Noms | `party_invite`, `party_answer` : nom comparé sans la casse parmi les joueurs en ligne ; deux personnages du même nom : le premier trouvé. `party_kick` : nom cherché parmi les membres du groupe. |
+| Invitations | Plusieurs invitations reçues possibles, une par inviteur. Entrer dans un groupe fait tomber les autres (`party_declined` à leurs inviteurs), de même un groupe plein ou un chef qui part. Une invitation sans groupe crée le groupe à l'acceptation. |
+| État `party` | Envoyé aux membres touchés à chaque changement, puis vérifié 4 fois par seconde (PV, niveau, rôle, zone) et renvoyé seulement s'il a changé. Un membre mort a `hp = 0`. |
+| Partage | Membres proches : même zone, vivants, à `PARTY.shareRange` tuiles du monstre ; celui qui l'a attribué compte toujours, même mort ou loin. Un monstre attribué à un membre est libre pour tout le groupe (auto-combat, cible par défaut, `inCombat`). |
+| `chat` `party` | Hors groupe : `rejected` `no_party`. |
 
 ### Zones et portes
 

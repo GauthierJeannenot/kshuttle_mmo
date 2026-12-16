@@ -17,6 +17,7 @@
 import {
   GLOBAL_COOLDOWN_MS,
   LIMITS,
+  PARTY,
   type AutoCombatConfig,
   type EntityId,
   type EntityState,
@@ -163,7 +164,12 @@ export interface WorldOptions {
   rng?: () => number;
   /** Faire apparaître les monstres de la zone (désactivable dans les tests). */
   spawnMonsters?: boolean;
+  /** Membres du groupe d'un joueur, lui compris (toutes zones) ; absent = jamais de groupe. */
+  partyOf?: PartyResolver;
 }
+
+/** Membres du groupe d'un joueur, lui compris ; `null` s'il n'a pas de groupe. */
+export type PartyResolver = (id: EntityId) => readonly EntityId[] | null;
 
 /** Réduction des dégâts par la défense : `dégâts × 50 / (50 + défense)`, au moins 1. */
 export function mitigate(raw: number, defense: number): number {
@@ -183,10 +189,13 @@ export class World {
   private transfers: ZoneTransfer[] = [];
   private readonly rng: () => number;
   private nextMonsterId = 1;
+  /** Groupes (fournis par la passerelle, communs à toutes les zones). */
+  partyOf: PartyResolver;
 
   constructor(zone: Zone, options: WorldOptions = {}) {
     this.zone = zone;
     this.rng = options.rng ?? Math.random;
+    this.partyOf = options.partyOf ?? (() => null);
     if (options.spawnMonsters ?? true) {
       for (const spawn of zone.monsterSpawns) this.addMonster(spawn.type, spawn.pos);
     }
@@ -460,7 +469,7 @@ export class World {
     let bestDist = Infinity;
     for (const m of this.monsters.values()) {
       if (!this.isAlive(m) || !this.allowedByConfig(p, m)) continue;
-      if (m.taggedBy !== null && m.taggedBy !== p.id) continue;
+      if (!this.freeFor(m, p)) continue;
       const d = distance(p.pos, m.pos);
       if (d <= skill.range && d < bestDist) {
         best = m;
@@ -856,18 +865,53 @@ export class World {
       }
     }
     if (!owner) return;
-    this.grantXp(owner, Math.round(m.type.xp * xpFactor(owner.data.level, m.type.level)));
-    this.advanceHunt(owner, m.type.id);
-    const items = this.rollLoot(m.type.id);
-    if (items.length > 0) {
-      const { received, lost } = addItems(owner.data, items);
-      if (received.length > 0) owner.inventoryDirty = true;
+    const sharers = this.sharers(owner, m);
+    // XP : bonus de groupe puis parts égales, et le facteur de niveau de chacun.
+    const n = sharers.length;
+    const share = (m.type.xp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
+    for (const p of sharers) {
+      this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
+      this.advanceHunt(p, m.type.id);
+    }
+    // Butin : chaque objet va à un membre proche tiré au sort.
+    const byRecipient = new Map<Player, ItemInstance[]>();
+    for (const item of this.rollLoot(m.type.id)) {
+      const p = n === 1 ? owner : sharers[Math.floor(this.rng() * n)]!;
+      const list = byRecipient.get(p) ?? [];
+      list.push(item);
+      byRecipient.set(p, list);
+    }
+    for (const [p, items] of byRecipient) {
+      const { received, lost } = addItems(p.data, items);
+      if (received.length > 0) p.inventoryDirty = true;
       if (received.length > 0 || lost.length > 0) {
         const msg: PrivateMessage = { t: "loot", items: received, from: m.id };
         if (lost.length > 0) msg.lost = lost;
-        this.outbox.push({ to: owner.id, msg });
+        this.outbox.push({ to: p.id, msg });
       }
     }
+  }
+
+  /**
+   * Joueurs qui se partagent un monstre tué : celui qui l'a attribué, puis les membres de son
+   * groupe présents dans la zone, vivants et à `PARTY.shareRange` tuiles au plus du monstre.
+   */
+  sharers(owner: Player, m: Monster): Player[] {
+    const out = [owner];
+    for (const id of this.partyOf(owner.id) ?? []) {
+      if (id === owner.id) continue;
+      const p = this.players.get(id);
+      if (!p || p.respawnAt !== null || p.hp <= 0) continue;
+      if (distance(p.pos, m.pos) > PARTY.shareRange) continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  /** Vrai si le monstre est libre pour ce joueur : sans attribution, ou attribué à lui ou à son groupe. */
+  freeFor(m: Monster, p: Player): boolean {
+    if (m.taggedBy === null || m.taggedBy === p.id) return true;
+    return this.partyOf(p.id)?.includes(m.taggedBy) ?? false;
   }
 
   /**
@@ -953,7 +997,7 @@ export class World {
     const focus = p.focus ? this.monsters.get(p.focus) : undefined;
     if (this.isAlive(focus)) return focus;
 
-    const free = (m: Monster) => m.taggedBy === null || m.taggedBy === p.id;
+    const free = (m: Monster) => this.freeFor(m, p);
     const reachable = (m: Monster) => (p.unreachable.get(m.id) ?? 0) <= this.time;
 
     const current = p.autoTarget ? this.monsters.get(p.autoTarget) : undefined;
@@ -1016,7 +1060,7 @@ export class World {
       p.autoTarget = target?.id ?? null;
       p.autoPath = null;
     }
-    const inCombat = !!target && (target.aggroTarget === p.id || target.taggedBy === p.id);
+    const inCombat = !!target && (target.aggroTarget === p.id || (target.taggedBy !== null && this.freeFor(target, p)));
 
     // Première compétence disponible de l'ordre, dans les conditions où elle a un sens.
     for (const skill of order) {

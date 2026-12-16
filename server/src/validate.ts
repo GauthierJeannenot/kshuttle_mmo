@@ -32,6 +32,10 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   set_role: { required: ["t", "role"], optional: [] },
   use_item: { required: ["t", "item"], optional: [] },
   buy: { required: ["t", "item", "quantity"], optional: [] },
+  party_invite: { required: ["t", "name"], optional: [] },
+  party_answer: { required: ["t", "from", "accept"], optional: [] },
+  party_leave: { required: ["t"], optional: [] },
+  party_kick: { required: ["t", "name"], optional: [] },
   chat: { required: ["t", "channel", "text"], optional: [] },
   ping: { required: ["t", "clientTime"], optional: [] },
 };
@@ -238,8 +242,27 @@ export function parseClientMessage(raw: string): ParseResult {
       return { ok: true, msg: { t: "buy", item: data.item, quantity: data.quantity as number } };
     }
 
+    case "party_invite":
+    case "party_kick": {
+      const name = typeof data.name === "string" ? normalizeName(data.name) : null;
+      if (name === null) return fail(`name : ${LIMITS.nameMin} à ${LIMITS.nameMax} caractères, sans caractère de contrôle`);
+      return { ok: true, msg: { t: type, name } };
+    }
+
+    case "party_answer": {
+      const from = typeof data.from === "string" ? normalizeName(data.from) : null;
+      if (from === null) return fail(`from : ${LIMITS.nameMin} à ${LIMITS.nameMax} caractères, sans caractère de contrôle`);
+      if (typeof data.accept !== "boolean") return fail("accept doit être un booléen");
+      return { ok: true, msg: { t: "party_answer", from, accept: data.accept } };
+    }
+
+    case "party_leave":
+      return { ok: true, msg: { t: "party_leave" } };
+
     case "chat": {
-      if (data.channel !== "zone" && data.channel !== "global") return fail('channel : "zone" ou "global"');
+      if (data.channel !== "zone" && data.channel !== "global" && data.channel !== "party") {
+        return fail('channel : "zone", "global" ou "party"');
+      }
       if (typeof data.text !== "string") return fail("text doit être une chaîne");
       const text = normalizeText(data.text, 1, LIMITS.chatMax);
       if (text === null) return fail(`text : 1 à ${LIMITS.chatMax} caractères, sans caractère de contrôle`);
