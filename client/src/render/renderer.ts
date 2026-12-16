@@ -47,6 +47,8 @@ const COLORS = {
   evading: 0x9aa3b5,
   autoTarget: 0xff8a3d,
   npc: 0x6cc28a,
+  /** Porte vers une autre zone. */
+  gate: 0x7fb7d9,
   dead: 0x666666,
   target: 0xffe066,
   hover: 0xffffff,
@@ -90,6 +92,8 @@ export class Renderer {
     player: new THREE.CylinderGeometry(0.28, 0.32, 0.9, 16).translate(0, 0.45, 0),
     monster: new THREE.DodecahedronGeometry(0.36).translate(0, 0.36, 0),
     npc: new THREE.BoxGeometry(0.5, 0.8, 0.5).translate(0, 0.4, 0),
+    /** Arche : demi-anneau debout. */
+    gate: new THREE.TorusGeometry(0.42, 0.09, 8, 20, Math.PI),
     nose: new THREE.ConeGeometry(0.1, 0.25, 8).rotateZ(-Math.PI / 2),
   };
 
@@ -301,7 +305,7 @@ export class Renderer {
     v.group.position.set(e.pos.x, 0, e.pos.y);
     // facing en radians dans le plan monde : (cos f, sin f) → rotation.y = -f.
     v.group.rotation.set(0, -e.facing, dead ? Math.PI / 2.4 : 0);
-    v.nameEl.textContent = e.kind === "npc" ? e.name : `${e.name} · ${e.level}`;
+    v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" ? e.name : `${e.name} · ${e.level}`;
     const ratio = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 0;
     v.hpFill.style.width = `${ratio * 100}%`;
     v.hpFill.className = `hp-fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
@@ -313,6 +317,7 @@ export class Renderer {
     body.userData.entityId = e.id;
     const nose = new THREE.Mesh(this.geometries.nose, material);
     nose.position.set(0.38, 0.4, 0);
+    nose.visible = e.kind !== "gate";
     const group = new THREE.Group();
     group.add(body, nose);
     this.scene.add(group);
@@ -326,6 +331,8 @@ export class Renderer {
     const hpFill = document.createElement("div");
     hpFill.className = "hp-fill high";
     bar.appendChild(hpFill);
+    // PNJ et portes n'ont pas de PV à montrer.
+    bar.hidden = e.kind === "npc" || e.kind === "gate";
     const tagEl = document.createElement("span");
     tagEl.className = "label-tag";
     label.append(nameEl, bar, tagEl);

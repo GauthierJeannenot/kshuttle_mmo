@@ -312,6 +312,20 @@ export class GameSession {
     return this.send({ t: "buy", item, quantity }) ? "sent" : "offline";
   }
 
+  /** Coffre : déposer ou reprendre `quantity` unités d'un objet (près du gardien, vérifié par le serveur). */
+  storageDeposit(item: ItemUid, quantity: number): boolean {
+    return this.send({ t: "storage_deposit", item, quantity });
+  }
+
+  storageWithdraw(item: ItemUid, quantity: number): boolean {
+    return this.send({ t: "storage_withdraw", item, quantity });
+  }
+
+  /** Rendre une quête journalière terminée (près du donneur de quêtes). */
+  claimQuest(quest: string): boolean {
+    return this.send({ t: "quest_claim", quest });
+  }
+
   /** Refus décidé sans aller-retour : même texte que le refus du serveur. */
   private localReject<R extends string | boolean>(reason: keyof typeof REJECT_TEXT, now: number, result: R): R {
     this.state.notify("rejected", REJECT_TEXT[reason], now);

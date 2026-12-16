@@ -23,6 +23,7 @@ const COLORS = {
   monster: "#e5534b",
   tagged: "#9a86b8",
   npc: "#6cc28a",
+  gate: "#7fb7d9",
   dead: "#666",
   dest: "#ffffff",
 };

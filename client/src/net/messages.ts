@@ -12,6 +12,8 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "inventory",
   "loot",
   "hunt_reward",
+  "storage",
+  "quest_reward",
   "party_invite",
   "party_declined",
   "party",
@@ -86,6 +88,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (typeof data.you !== "string" || typeof data.token !== "string" || !isZone(data.zone)) return null;
       if (!Array.isArray(data.skills) || !isSelf(data.self) || !Array.isArray(data.inventory)) return null;
       if (!data.inventory.every(isItem)) return null;
+      // Contrat 2.4 : coffre (absent = vide, pour ne pas planter sur un serveur plus ancien).
+      if (data.storage !== undefined && (!Array.isArray(data.storage) || !data.storage.every(isItem))) return null;
       break;
     case "snapshot":
       if (
@@ -107,6 +111,13 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "loot":
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "storage":
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "quest_reward":
+      if (typeof data.quest !== "string" || typeof data.currency !== "number" || typeof data.xp !== "number") return null;
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "hunt_reward":

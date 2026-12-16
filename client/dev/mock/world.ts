@@ -15,7 +15,11 @@ import {
   type EntityId,
   type EntityState,
   type EquipSlot,
+  DAILY_QUESTS,
+  NPC,
+  type DailyQuest,
   type HuntProgress,
+  type NpcRole,
   type ItemInstance,
   type RejectReason,
   type Role,
@@ -114,7 +118,18 @@ export interface Character extends Entity {
   hunts: Record<string, HuntProgress>;
   /** Pilotée par le factice (compagnon) plutôt que par un client. */
   bot: boolean;
+  /** Coffre (contrat 2.4). */
+  storage: ItemInstance[];
+  /** Quêtes journalières (le factice ne les remet jamais à zéro). */
+  quests: DailyQuest[];
 }
+
+/** PNJ du factice, près du point d'apparition. */
+const MOCK_NPCS: { id: string; name: string; role: NpcRole; pos: Vec2 }[] = [
+  { id: "npc1", name: "Gardienne du coffre", role: "storage", pos: { x: SPAWN.x + 3, y: SPAWN.y } },
+  { id: "npc2", name: "Messagère", role: "quests", pos: { x: SPAWN.x - 3, y: SPAWN.y } },
+];
+export const STORAGE_SIZE = 100;
 
 export type Outbox = (to: EntityId | "zone", msg: ServerMessage) => void;
 
@@ -176,6 +191,15 @@ export class MockWorld {
       lastManualTick: -Infinity,
       hunts: {},
       bot,
+      storage: [],
+      quests: MONSTER_TYPES.slice(0, DAILY_QUESTS.perDay).map((t, i) => ({
+        id: `q${i + 1}`,
+        monsterType: t.id,
+        target: DAILY_QUESTS.kills,
+        kills: 0,
+        claimed: false,
+        reward: { currency: 15, xp: 50 * (i + 1), item: { item: t.material.def, name: t.material.name, rarity: t.material.rarity, quantity: 3 } },
+      })),
     };
     c.maxHp = this.stats(c).maxHp;
     c.hp = c.maxHp;
@@ -245,6 +269,8 @@ export class MockWorld {
       buffs: [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
       hunts: structuredClone(c.hunts),
+      quests: structuredClone(c.quests),
+      questsResetAt: this.wallBase + 24 * 3600_000,
     };
   }
 
@@ -362,9 +388,51 @@ export class MockWorld {
         this.dirtyInventory.add(c.id);
         break;
       }
+      case "storage_deposit":
+      case "storage_withdraw": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (!this.nearNpc(c, "storage")) return this.reject(c, msg.t, "too_far");
+        const [from, to, size, full] =
+          msg.t === "storage_deposit"
+            ? ([c.inventory, c.storage, STORAGE_SIZE, "storage_full"] as const)
+            : ([c.storage, c.inventory, INVENTORY_SIZE, "inventory_full"] as const);
+        const idx = from.findIndex((i) => i.uid === msg.item);
+        const item = from[idx];
+        if (!item || !Number.isInteger(msg.quantity) || msg.quantity < 1 || msg.quantity > item.quantity) return this.reject(c, msg.t, "invalid_item");
+        const stack = item.kind !== "equipment" ? to.find((i) => i.def === item.def && i.rarity === item.rarity) : undefined;
+        if (!stack && to.length >= size) return this.reject(c, msg.t, full);
+        const whole = msg.quantity === item.quantity;
+        const moved = { ...structuredClone(item), uid: whole ? item.uid : `${item.uid}-${this.tick}`, quantity: msg.quantity };
+        if (whole) from.splice(idx, 1);
+        else item.quantity -= msg.quantity;
+        if (stack) stack.quantity += msg.quantity;
+        else to.push(moved);
+        this.dirtyInventory.add(c.id);
+        this.out(c.id, { t: "storage", items: structuredClone(c.storage) });
+        break;
+      }
+      case "quest_claim": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (!this.nearNpc(c, "quests")) return this.reject(c, msg.t, "too_far");
+        const q = c.quests.find((x) => x.id === msg.quest);
+        if (!q || q.claimed || q.kills < q.target) return this.reject(c, msg.t, "quest_not_done");
+        q.claimed = true;
+        c.currency += q.reward.currency;
+        c.xp += q.reward.xp;
+        const r = q.reward.item;
+        const item = makeStack(r.item, r.name, "material", r.rarity, r.quantity);
+        this.addItem(c, item);
+        this.dirtyInventory.add(c.id);
+        this.out(c.id, { t: "quest_reward", quest: q.id, currency: q.reward.currency, xp: q.reward.xp, items: [item] });
+        break;
+      }
       default:
         break;
     }
+  }
+
+  private nearNpc(c: Character, role: NpcRole): boolean {
+    return MOCK_NPCS.some((n) => n.role === role && Math.hypot(n.pos.x - c.pos.x, n.pos.y - c.pos.y) <= NPC.range);
   }
 
   private reject(c: Character, action: ClientMessage["t"], reason: RejectReason): void {
@@ -423,7 +491,9 @@ export class MockWorld {
       }
       if (e.kind === "player") s.role = (e as Character).role;
       return s;
-    });
+    }).concat(
+      MOCK_NPCS.map((n) => ({ id: n.id, kind: "npc" as const, name: n.name, pos: { ...n.pos }, facing: 0, hp: 1, maxHp: 1, level: 0, npcRole: n.role })),
+    );
   }
 
   private stepPlayer(c: Character): void {
@@ -667,6 +737,7 @@ export class MockWorld {
       if (c.level >= MAX_LEVEL) c.xp = 0;
     }
     this.advanceHunt(c, m);
+    for (const q of c.quests) if (q.monsterType === m.type.id && !q.claimed && q.kills < q.target) q.kills++;
     // Butin individuel.
     const loot: ItemInstance[] = [];
     if (Math.random() < 0.6) loot.push(makeStack(m.type.material.def, m.type.material.name, "material", m.type.material.rarity, 1 + Math.floor(Math.random() * 2)));

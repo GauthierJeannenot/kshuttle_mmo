@@ -1,7 +1,7 @@
 /**
  * État du jeu côté client et traitement des messages serveur, sans rendu ni DOM.
  */
-import { PARTY } from "../../../shared/protocol";
+import { NPC, PARTY, type NpcRole } from "../../../shared/protocol";
 import type {
   ChatChannel,
   ClientMessage,
@@ -24,7 +24,7 @@ import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
 import { AutoCombatModel } from "./autocombat";
 import { WallClock } from "./clock";
 import { gainedItems } from "./inventory";
-import { REJECT_TEXT } from "./labels";
+import { MONSTER_NAMES, REJECT_TEXT } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
@@ -122,6 +122,11 @@ export class GameState {
   inventorySize = 0;
   /** Articles de la boutique (`welcome`). */
   shop: ShopOffer[] = [];
+  /** Coffre (`welcome` puis `storage`) et sa taille. */
+  storage: ItemInstance[] = [];
+  storageSize = 0;
+  /** PNJ vers lequel le joueur marche pour lui parler (sa fenêtre s'ouvre à l'arrivée). */
+  npcGoal: EntityId | null = null;
   /** Valeur d'un point d'attribut par statistique (`welcome`). */
   pointValues: Partial<Record<StatName, number>> = {};
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
@@ -155,6 +160,8 @@ export class GameState {
         this.inventory = msg.inventory;
         this.inventorySize = msg.inventorySize;
         this.shop = msg.shop ?? [];
+        this.storage = msg.storage ?? [];
+        this.storageSize = msg.storageSize ?? 0;
         this.pointValues = msg.pointValues;
         this.newItems.clear();
         this.auto.clearPending();
@@ -181,6 +188,12 @@ export class GameState {
         break;
       case "hunt_reward":
         this.onHuntReward(msg, now);
+        break;
+      case "storage":
+        this.storage = msg.items;
+        break;
+      case "quest_reward":
+        this.onQuestReward(msg, now);
         break;
       case "party_invite":
         this.invites = this.invites.filter((i) => i.from !== msg.from);
@@ -405,6 +418,25 @@ export class GameState {
     if (msg.lost && msg.lost.length > 0) {
       this.notify("rejected", `Inventaire plein, perdu : ${msg.lost.map((i) => i.name).join(", ")}`, now, msg.lost);
     }
+  }
+
+  private onQuestReward(msg: Extract<ServerMessage, { t: "quest_reward" }>, now: number): void {
+    const q = this.me?.quests?.find((x) => x.id === msg.quest);
+    const monster = q ? (this.monsterTypes.get(q.monsterType)?.name ?? MONSTER_NAMES[q.monsterType] ?? q.monsterType) : null;
+    const parts = [`+${msg.currency} ◉`, `+${msg.xp} XP`, ...msg.items.map((i) => `${i.name} ×${i.quantity}`)];
+    const text = `Quête rendue${monster ? ` (${monster})` : ""} : ${parts.join(", ")}`;
+    this.notify("loot", text, now, msg.items.length > 0 ? msg.items : undefined);
+    this.pushChat({ channel: "system", from: "Jeu", text });
+  }
+
+  /** PNJ du rôle donné à portée d'interaction (`NPC.range`), d'après le dernier instantané. */
+  npcInReach(role: NpcRole): boolean {
+    const me = this.selfEntity;
+    if (!me) return false;
+    for (const e of this.latest.values()) {
+      if (e.kind === "npc" && e.npcRole === role && Math.hypot(e.pos.x - me.pos.x, e.pos.y - me.pos.y) <= NPC.range) return true;
+    }
+    return false;
   }
 
   /** Monstre qui rentre à son point d'apparition : inattaquable. */

@@ -95,7 +95,10 @@ demandés à la session de pilotage.
 |---|---|
 | Zones | Une simulation par zone dans le même processus, toutes au même pas (compteurs de ticks égaux). Instantanés, événements et chat `zone` ne concernent que la zone du joueur ; `global` touche tout le monde. |
 | Portes | Tuiles de sol marquées d'un chiffre au bord des cartes. Entrer sur une porte (pas y rester) envoie `zone_change` puis `self`, et place le joueur à côté de la porte d'arrivée. Un joueur K.O. ne passe pas. La file des `move`, `ackSeq` et les recharges suivent le joueur. |
-| Affichage des portes | Faute de champ dédié, chaque porte est une entité `kind: "npc"` immobile (`id` `gate<n>`, nom « Vers *zone* », `hp` = `maxHp` = 1, niveau 0) dans les instantanés. |
+| Affichage des portes | Contrat 2.4 : chaque porte est une entité `kind: "gate"` immobile (`id` `gate<n>`, `gateTo`, nom « Vers *zone* », `hp` = `maxHp` = 1, niveau 0) dans les instantanés. |
+| Ville | Askheimr (`town`), zone sûre sans monstres, une porte vers chaque zone de chasse ; les nouveaux personnages y démarrent. PNJ (`kind: "npc"`, `npcRole`) placés par une majuscule du plan (`content/zones.ts`), sur une tuile de sol. |
+| Coffre | 100 entrées par personnage (`config.player.storageSlots`), mêmes règles d'empilement que l'inventaire. Dépôt partiel d'une pile : la partie déposée prend un nouvel uid (sauf fusion avec une pile du coffre). Sauvegardé dans `items` avec `in_storage = true` (migration 4). |
+| Quêtes journalières | Données au chargement du personnage et à la première victoire après minuit (heure de Paris), pour son niveau à ce moment ; la récompense en monnaie est fixée à ce niveau. XP de la récompense = 10 × XP de base du monstre, sans facteur de niveau. Sauvegardées en JSON dans `characters.quests`. |
 | Connexion | Le personnage revient dans la zone sauvegardée ; zone inconnue : zone de départ. |
 | Mort | Réapparition au point d'apparition de la zone où l'on est mort. |
 
@@ -108,11 +111,8 @@ renforts visibles (`buffs`), description des compétences. Satisfaites par le co
 
 Toujours ouvertes :
 
-1. **Portes** : un champ `ZoneInfo.exits: { id; pos; to: ZoneId; toName: string }[]` (ou
-   `EntityKind` `"gate"`) éviterait de faire passer les portes pour des PNJ.
-
-2. **Fréquence de `self`** : renvoyé à chaque compétence lancée, à chaque entrée ou sortie de
+1. **Fréquence de `self`** : renvoyé à chaque compétence lancée, à chaque entrée ou sortie de
    combat et à chaque changement de cible de l'auto. Suffisant à 30 joueurs ; plus tard, un
    message léger `{ t: "cooldown"; skill; until }` ou des deltas de `self`.
-3. **Instantanés complets** : chaque `snapshot` contient toutes les entités de la zone (~25
+2. **Instantanés complets** : chaque `snapshot` contient toutes les entités de la zone (~25
    monstres + joueurs). Suffisant pour l'instant ; un jour, deltas ou filtrage par distance.

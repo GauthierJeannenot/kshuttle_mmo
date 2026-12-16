@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier client, contrat 2.3)
+# Notes sur le protocole (chantier client, contrat 2.4)
 
 `shared/protocol.ts` et `shared/simulation.ts` font foi et n'ont pas été modifiés. Ce fichier dit
 comment le client interprète le contrat là où il laisse un choix, puis liste les demandes de
@@ -20,7 +20,11 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 | Recharges | La barre montre la recharge globale sur les compétences prêtes. `cooldownsUntil`, `globalCooldownUntil` et `buffs[].until` sont en temps serveur : le client estime l'horloge serveur par `pong.serverTime` (+ demi aller-retour), ou à défaut par `snapshot.serverTime`. |
 | `focus` | Monstre survolé, sinon monstre sélectionné (clic), sinon `null`. Envoyé seulement quand il change, au plus un toutes les 150 ms (le dernier état part toujours). Jamais un joueur ni un monstre mort. Un `rejected` sur `focus` n'est pas affiché. |
 | Sélection des monstres | Depuis « tous », un clic sur un type ne garde que ce type ; une sélection vidée revient à `"all"` (le contrat n'a pas de « aucun » : on coupe l'auto-combat). Les types proposés sont ceux de `ZoneInfo.monsterTypes`. |
-| Portes | Le serveur montre les portes comme des PNJ immobiles (« Vers *zone* »). Un clic sur un PNJ envoie `move_to` vers lui au lieu de le sélectionner ; `zone_change` remet l'affichage à zéro. |
+| Portes | Entités `kind: "gate"`, dessinées en arche bleue. Un clic envoie `move_to` vers la porte au lieu de la sélectionner ; `zone_change` remet l'affichage à zéro. |
+| PNJ | Un clic sur un PNJ (`npcRole`) l'atteint par `move_to` ; sa fenêtre s'ouvre dès qu'on est à `NPC.range` (d'après le dernier instantané). Un déplacement manuel annule. Pas de barre de PV pour PNJ et portes. |
+| Coffre | Fenêtre du gardien : sac et coffre côte à côte, clic = toute la pile, Maj + clic = une unité. Hors de portée, la fenêtre reste ouverte mais grisée. |
+| Quêtes | Fenêtre (touche K, bouton « Quêtes ») visible partout : progression, récompense, temps avant la remise à zéro. « Rendre » seulement sur une quête terminée, actif près de la messagère. Pastille sur le bouton = quêtes à rendre. Le contrat ne donne pas le nom du monstre d'une quête : le client le prend dans les types de la zone, sinon dans une table locale (`MONSTER_NAMES`). |
+| Barre de menus | Boutons Personnage, Inventaire, Boutique, Chasse, Quêtes en bas à droite (en plus des touches). |
 | Rôle | Choisi dans le panneau personnage (C) ; bouton désactivé et refus local tant que `inCombat`. |
 | Affichage 2.1 | Anneau orange sur la cible de l'auto-combat (`autoCombat.target`), monstre `evading` grisé avec la mention « rentre chez lui », renforts actifs sous le cadre du joueur, description dans l'infobulle des compétences, valeur d'un point (`pointValues`) et points répartis (`assigned`) dans le panneau personnage, `Sac (n / inventorySize)`, butin perdu (`loot.lost`) en notification. |
 | Modifications d'auto-combat | Affichées tout de suite (« optimistes »), confirmées par le `self` suivant, annulées sur `rejected` ou au bout de 3 s sans confirmation. |
@@ -45,3 +49,5 @@ satisfaites par le contrat 2.1 et intégrées.
 Toujours ouverte :
 
 1. **Comptes** (décision du propriétaire) : `hello` ne porte toujours qu'un nom et un jeton.
+2. **Nom du monstre d'une quête** : `DailyQuest` ne porte que `monsterType` ; un champ `monsterName`
+   éviterait la table locale `MONSTER_NAMES` (à reprendre à chaque nouveau monstre).

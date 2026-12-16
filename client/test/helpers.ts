@@ -62,6 +62,8 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     buffs: [],
     inCombat: false,
     hunts: {},
+    quests: [],
+    questsResetAt: 0,
     ...extra,
   };
 }
@@ -83,6 +85,8 @@ export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>>
     pointValues: { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 },
     inventorySize: 100,
     shop: [],
+    storage: [],
+    storageSize: 100,
     ...extra,
   };
 }

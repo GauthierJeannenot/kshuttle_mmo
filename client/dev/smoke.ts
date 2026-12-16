@@ -72,10 +72,17 @@ async function main() {
     process.exit(1);
   }
 
+  // Contrat 2.4 : quêtes du jour données d'office, coffre annoncé.
+  console.log(`Quêtes du jour : ${s.me!.quests.map((q) => `${q.monsterType} ${q.kills}/${q.target}`).join(", ")} · coffre : ${s.storage.length}/${s.storageSize}`);
+  if (s.me!.quests.length !== 3 || s.storageSize <= 0) {
+    console.error("ÉCHEC : quêtes du jour absentes ou coffre inconnu.");
+    process.exit(1);
+  }
+
   // Départ en ville (zone sûre, sans monstres) : on passe la porte vers Járnviðr pour chasser.
   if (s.zone!.monsterTypes.length === 0) {
     const from = s.zone!.id;
-    const gate = [...s.latest.values()].find((e) => e.kind === "npc" && e.name.startsWith("Vers Járnviðr"));
+    const gate = [...s.latest.values()].find((e) => e.kind === "gate" && e.gateTo === "jarnvidr");
     if (!gate) {
       console.error("ÉCHEC : départ dans une zone sans monstres et sans porte vers Járnviðr.");
       process.exit(1);
