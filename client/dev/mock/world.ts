@@ -34,6 +34,8 @@ import {
   monsterStats,
   POTION,
   rollRarity,
+  SHOP,
+  START_CURRENCY,
   SKILLS,
   skillInfo,
   SPAWN,
@@ -151,7 +153,7 @@ export class MockWorld {
       deadUntil: null,
       lastHitAt: -Infinity,
       xp: 0,
-      currency: 0,
+      currency: START_CURRENCY,
       huntCurrency: 0,
       assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
       unspentPoints: 0,
@@ -235,6 +237,7 @@ export class MockWorld {
       equipment: structuredClone(c.equipment),
       cooldownsUntil: { ...c.cooldownsUntil },
       globalCooldownUntil: c.globalCooldownUntil > this.wall() ? c.globalCooldownUntil : 0,
+      itemCooldownUntil: c.potionReadyAt > this.time ? this.wallBase + c.potionReadyAt : 0,
       // Le factice n'a pas de renforts.
       buffs: [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
@@ -330,6 +333,29 @@ export class MockWorld {
         // L'ordre d'auto-combat suit le rôle actif.
         c.auto.config.skillOrder = defaultSkillOrder(msg.role);
         this.refreshMaxHp(c);
+        break;
+      }
+      case "use_item": {
+        const potion = c.inventory.find((i) => i.uid === msg.item);
+        if (!potion || potion.kind !== "consumable") return this.reject(c, msg.t, "invalid_item");
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (this.time < c.potionReadyAt) return this.reject(c, msg.t, "cooldown");
+        this.drinkPotion(c, potion);
+        break;
+      }
+      case "buy": {
+        const offer = SHOP.find((o) => o.item === msg.item);
+        if (!offer || !Number.isInteger(msg.quantity) || msg.quantity < 1 || msg.quantity > LIMITS.buyMax) {
+          return this.reject(c, msg.t, "invalid_item");
+        }
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (offer.price * msg.quantity > c.currency) return this.reject(c, msg.t, "not_enough_currency");
+        const stack = c.inventory.find((i) => i.def === offer.item);
+        if (!stack && c.inventory.length >= INVENTORY_SIZE) return this.reject(c, msg.t, "inventory_full");
+        c.currency -= offer.price * msg.quantity;
+        if (stack) stack.quantity += msg.quantity;
+        else c.inventory.push(makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, msg.quantity));
+        this.dirtyInventory.add(c.id);
         break;
       }
       default:
@@ -512,12 +538,15 @@ export class MockWorld {
     const pct = c.auto.config.potionBelowPct;
     if (pct === null || this.time < c.potionReadyAt || (c.hp / c.maxHp) * 100 >= pct) return;
     const potion = c.inventory.find((i) => i.def === POTION.def);
-    if (!potion) return;
+    if (potion) this.drinkPotion(c, potion);
+  }
+
+  private drinkPotion(c: Character, potion: ItemInstance): void {
     potion.quantity--;
     if (potion.quantity <= 0) c.inventory.splice(c.inventory.indexOf(potion), 1);
     this.dirtyInventory.add(c.id);
     c.potionReadyAt = this.time + POTION.cooldownMs;
-    this.healEntity(c, c, Math.round(c.maxHp * POTION.healPct));
+    this.healEntity(c, c, Math.round(c.maxHp * POTION.healPct), POTION.def);
   }
 
   private inCombat(c: Character): boolean {
@@ -590,10 +619,10 @@ export class MockWorld {
     }
   }
 
-  private healEntity(source: Entity, target: Entity, amount: number): void {
+  private healEntity(source: Entity, target: Entity, amount: number, item?: string): void {
     const real = Math.min(amount, target.maxHp - target.hp);
     target.hp += real;
-    this.out("zone", { t: "event", kind: "heal", target: target.id, source: source.id, amount: real });
+    this.out("zone", { t: "event", kind: "heal", target: target.id, source: source.id, amount: real, ...(item ? { item } : {}) });
   }
 
   private damageMonster(c: Character, m: Monster, amount: number, skill: string): void {

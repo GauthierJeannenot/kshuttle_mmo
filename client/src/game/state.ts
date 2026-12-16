@@ -12,6 +12,7 @@ import type {
   RejectReason,
   SelfState,
   ServerMessage,
+  ShopOffer,
   SkillInfo,
   StatName,
   Vec2,
@@ -111,6 +112,8 @@ export class GameState {
   inventory: ItemInstance[] = [];
   /** Taille de l'inventaire, en emplacements (`welcome`). */
   inventorySize = 0;
+  /** Articles de la boutique (`welcome`). */
+  shop: ShopOffer[] = [];
   /** Valeur d'un point d'attribut par statistique (`welcome`). */
   pointValues: Partial<Record<StatName, number>> = {};
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
@@ -139,6 +142,7 @@ export class GameState {
         this.applySelf(msg.self);
         this.inventory = msg.inventory;
         this.inventorySize = msg.inventorySize;
+        this.shop = msg.shop ?? [];
         this.pointValues = msg.pointValues;
         this.newItems.clear();
         this.auto.clearPending();
@@ -161,7 +165,7 @@ export class GameState {
         for (const uid of this.newItems) if (!msg.items.some((i) => i.uid === uid)) this.newItems.delete(uid);
         break;
       case "loot":
-        this.onLoot(msg.items, now, msg.lost);
+        this.onLoot(msg.items, now, msg.lost, msg.currency);
         break;
       case "rejected":
         this.onRejected(msg.action, msg.reason, now);
@@ -315,9 +319,11 @@ export class GameState {
     }
   }
 
-  private onLoot(items: ItemInstance[], now: number, lost: ItemInstance[] = []): void {
+  private onLoot(items: ItemInstance[], now: number, lost: ItemInstance[] = [], currency = 0): void {
     const names = (list: ItemInstance[]) => list.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ");
-    if (items.length > 0) this.notify("loot", `Butin : ${names(items)}`, now, items);
+    const coins = currency > 0 ? `+${currency} ◉` : "";
+    if (items.length > 0) this.notify("loot", `Butin : ${[names(items), coins].filter(Boolean).join(", ")}`, now, items);
+    else if (coins) this.notify("loot", `Butin : ${coins}`, now);
     if (lost.length > 0) this.notify("rejected", `Inventaire plein, perdu : ${names(lost)}`, now, lost);
   }
 
@@ -348,6 +354,11 @@ export class GameState {
       }
       case "heal":
         this.addFloaterAt(msg.target, "heal", `+${msg.amount}`, now);
+        // Potion : son nom au-dessus de celui qui l'a bue.
+        if (msg.item) {
+          const name = this.inventory.find((i) => i.def === msg.item)?.name ?? this.shop.find((o) => o.item === msg.item)?.name;
+          if (name) this.addFloaterAt(msg.source, "skill", name, now);
+        }
         break;
       case "skill": {
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).

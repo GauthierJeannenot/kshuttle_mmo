@@ -46,6 +46,7 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     equipment: {},
     cooldownsUntil: {},
     globalCooldownUntil: 0,
+    itemCooldownUntil: 0,
     buffs: [],
     inCombat: false,
     ...extra,
@@ -68,6 +69,7 @@ export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>>
     inventory: [],
     pointValues: { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 },
     inventorySize: 100,
+    shop: [],
     ...extra,
   };
 }

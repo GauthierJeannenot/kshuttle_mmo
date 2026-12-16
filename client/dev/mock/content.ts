@@ -9,6 +9,7 @@ import type {
   MonsterTypeId,
   Rarity,
   Role,
+  ShopOffer,
   SkillInfo,
   StatName,
   ZoneInfo,
@@ -172,7 +173,20 @@ export const EQUIPMENT: EquipmentDef[] = [
   { def: "eq_rune_ring", name: "Anneau runique", slot: "accessory", base: { power: 2, heal: 2 } },
 ];
 
-export const POTION = { def: "cons_sap_potion", name: "Potion de sève", rarity: "common" as Rarity, healPct: 0.4, cooldownMs: 8000 };
+export const POTION = {
+  def: "cons_sap_potion",
+  name: "Potion de sève",
+  rarity: "common" as Rarity,
+  healPct: 0.4,
+  cooldownMs: 8000,
+  description: "Rend 40 % des PV max. Recharge des potions : 8 s.",
+};
+
+/** Boutique du factice : une seule potion, pour essayer l'achat. */
+export const SHOP: ShopOffer[] = [{ item: POTION.def, name: POTION.name, description: POTION.description, price: 15, minLevel: 1 }];
+
+/** Monnaie de départ d'un personnage du factice (pour essayer la boutique sans chasser). */
+export const START_CURRENCY = 120;
 
 const RARITY_WEIGHTS: [Rarity, number][] = [
   ["common", 55],
@@ -208,5 +222,7 @@ export function makeEquipment(def: EquipmentDef, rarity: Rarity, rand = Math.ran
 }
 
 export function makeStack(def: string, name: string, kind: ItemInstance["kind"], rarity: Rarity, quantity: number): ItemInstance {
-  return { uid: newUid(), def, name, kind, rarity, quantity };
+  const item: ItemInstance = { uid: newUid(), def, name, kind, rarity, quantity };
+  if (def === POTION.def) item.description = POTION.description;
+  return item;
 }

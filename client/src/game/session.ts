@@ -20,6 +20,7 @@ import { isBlockedTile } from "../../../shared/simulation";
 import { PING_INTERVAL_MS, TICK_MS } from "../config";
 import { clampPotionPct, cloneConfig, toggleTargetType } from "./autocombat";
 import { FocusController } from "./focus";
+import { bestPotion, checkBuy } from "./potions";
 import { REJECT_TEXT } from "./labels";
 import { barSkills, cooldownRemaining } from "./skills";
 import { GameState, type GameStateHooks } from "./state";
@@ -33,6 +34,8 @@ export interface Sender {
 
 export type SkillUseResult = "sent" | "unknown" | "locked" | "cooldown" | "dead" | "no_target" | "offline";
 export type ChatResult = "sent" | "invalid" | "rate" | "offline";
+export type PotionResult = "sent" | "none" | "cooldown" | "dead" | "offline";
+export type BuyResult = "sent" | "invalid" | "currency" | "offline";
 
 /** Délai par défaut quand le serveur demande de ralentir sans préciser `retryAfterMs`. */
 const DEFAULT_THROTTLE_MS = 2000;
@@ -271,6 +274,46 @@ export class GameSession {
 
   unequip(slot: EquipSlot): boolean {
     return this.send({ t: "unequip", slot });
+  }
+
+  /** Boit un consommable précis de l'inventaire. */
+  useItem(item: ItemUid): boolean {
+    return this.send({ t: "use_item", item });
+  }
+
+  /**
+   * Boit la meilleure potion utilisable (touche H). Refus locaux évidents (aucune potion,
+   * recharge, K.O.) signalés sans rien envoyer.
+   */
+  drinkPotion(now = this.now): PotionResult {
+    const s = this.state;
+    const me = s.me;
+    if (!me || !this.sender.isOpen) return "offline";
+    if (s.you && s.isDead(s.you)) return this.localReject("dead", now, "dead");
+    const potion = bestPotion(s.inventory, s.shop, me.level);
+    if (!potion) {
+      s.notify("rejected", "Aucune potion utilisable : passez à la boutique (B)", now);
+      return "none";
+    }
+    const serverNow = s.wallClock.serverNow(now);
+    if (serverNow !== null && me.itemCooldownUntil > serverNow) return this.localReject("cooldown", now, "cooldown");
+    return this.send({ t: "use_item", item: potion.uid }) ? "sent" : "offline";
+  }
+
+  /** Achat à la boutique ; refusé localement si la monnaie manque. */
+  buy(item: string, quantity: number, now = this.now): BuyResult {
+    const s = this.state;
+    if (!s.me || !this.sender.isOpen) return "offline";
+    const check = checkBuy(s.shop.find((o) => o.item === item), quantity, s.me.currency, LIMITS.buyMax);
+    if (check === "invalid") return "invalid";
+    if (check === "currency") return this.localReject("not_enough_currency", now, "currency");
+    return this.send({ t: "buy", item, quantity }) ? "sent" : "offline";
+  }
+
+  /** Refus décidé sans aller-retour : même texte que le refus du serveur. */
+  private localReject<R extends string>(reason: keyof typeof REJECT_TEXT, now: number, result: R): R {
+    this.state.notify("rejected", REJECT_TEXT[reason], now);
+    return result;
   }
 
   /** Change de rôle (préréglage simple). Refusé localement en combat. */
