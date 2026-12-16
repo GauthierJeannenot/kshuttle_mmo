@@ -1,6 +1,7 @@
-/** Cadre du joueur : nom, rôle, niveau, PV, XP, monnaies, points à répartir, renforts, incantation, assis. */
+/** Cadre du joueur : nom, classe, niveau, PV, XP, XP de métier, monnaies, points à répartir, renforts, incantation, assis. */
 import type { EntityState, SelfState, SkillInfo } from "../../../shared/protocol";
-import { BUILD_LABELS, formatStat } from "../game/labels";
+import { formatStat, JOB_LABELS } from "../game/labels";
+import { ELEMENT_NAMES } from "../game/monster-traits";
 import { el } from "./dom";
 import { Memo } from "./window";
 
@@ -11,6 +12,8 @@ export class PlayerFrame {
   private readonly hpText: HTMLSpanElement;
   private readonly xpFill: HTMLDivElement;
   private readonly xpText: HTMLSpanElement;
+  private readonly jobFill: HTMLDivElement;
+  private readonly jobText: HTMLSpanElement;
   private readonly money: HTMLDivElement;
   private readonly points: HTMLButtonElement;
   private readonly buffs: HTMLDivElement;
@@ -23,6 +26,8 @@ export class PlayerFrame {
     this.hpText = el("span", { className: "bar-text" });
     this.xpFill = el("div", { className: "bar-fill xp" });
     this.xpText = el("span", { className: "bar-text" });
+    this.jobFill = el("div", { className: "bar-fill xp job" });
+    this.jobText = el("span", { className: "bar-text" });
     this.money = el("div", { className: "pf-money" });
     this.buffs = el("div", { className: "pf-buffs" });
     this.points = el("button", { type: "button", className: "pf-points", title: "Répartir (C)" });
@@ -34,6 +39,7 @@ export class PlayerFrame {
         el("div", { className: "pf-head" }, this.level, this.name, this.points),
         el("div", { className: "bar", title: "Points de vie" }, this.hpFill, this.hpText),
         el("div", { className: "bar bar-xp", title: "Expérience" }, this.xpFill, this.xpText),
+        el("div", { className: "bar bar-xp", title: "Expérience de métier (1 point de compétence par niveau de métier)" }, this.jobFill, this.jobText),
         this.money,
         this.buffs,
       ),
@@ -53,7 +59,9 @@ export class PlayerFrame {
       ...(me?.sitting ? [el("span", { className: "buff sit", title: "Assis : régénération doublée (V pour se relever)" }, "Assis")] : []),
       ...active.map((b) => {
         const left = Math.ceil((b.until - serverNow!) / 1000);
-        return el("span", { className: "buff", title: `${skillName(b.skill)} : ${formatStat(b.stat, b.amount)}` }, `${formatStat(b.stat, b.amount)} · ${left} s`);
+        // Renfort sans stat (2.10) : élément d'arme, riposte, barrière… décrit par le nom de la compétence.
+        const what = b.stat ? formatStat(b.stat, b.amount) : b.element ? `Arme : ${ELEMENT_NAMES[b.element]}` : skillName(b.skill);
+        return el("span", { className: "buff", title: `${skillName(b.skill)} : ${what}` }, `${what} · ${left} s`);
       }),
       ...hots.map((h) => {
         const left = Math.ceil((h.until - serverNow!) / 1000);
@@ -66,9 +74,9 @@ export class PlayerFrame {
     this.updateBuffs(me, skills, serverNow);
     const hp = entity?.hp ?? 0;
     const maxHp = entity?.maxHp ?? me?.derived.maxHp ?? 0;
-    const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.build, hp, maxHp, name]);
+    const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.job, me?.jobLevel, me?.jobXp, me?.jobXpToNext, me?.skills, hp, maxHp, name]);
     if (!this.memo.changed(sig)) return;
-    this.name.textContent = me ? `${name} · ${BUILD_LABELS[me.build]}` : name;
+    this.name.textContent = me ? `${name} · ${JOB_LABELS[me.job]} ${me.jobLevel}` : name;
     this.level.textContent = me ? String(me.level) : "–";
     this.level.title = "Niveau";
     const ratio = maxHp > 0 ? hp / maxHp : 0;
@@ -78,6 +86,9 @@ export class PlayerFrame {
       const xpRatio = me.xpToNext > 0 ? me.xp / me.xpToNext : 1;
       this.xpFill.style.width = `${Math.max(0, Math.min(1, xpRatio)) * 100}%`;
       this.xpText.textContent = me.xpToNext > 0 ? `${me.xp} / ${me.xpToNext} XP` : "Niveau maximum";
+      const jobRatio = me.jobXpToNext > 0 ? me.jobXp / me.jobXpToNext : 1;
+      this.jobFill.style.width = `${Math.max(0, Math.min(1, jobRatio)) * 100}%`;
+      this.jobText.textContent = me.jobXpToNext > 0 ? `Métier ${me.jobLevel} · ${me.jobXp} / ${me.jobXpToNext}` : `Métier ${me.jobLevel} (maximum)`;
       this.money.replaceChildren(
         el("span", { className: "coin", title: "Monnaie courante" }, `◉ ${me.currency}`),
         el("span", { className: "coin hunt", title: "Monnaie de chasse" }, `✦ ${me.huntCurrency}`),

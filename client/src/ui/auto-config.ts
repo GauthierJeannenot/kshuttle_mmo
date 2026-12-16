@@ -3,7 +3,7 @@
  * « Ordre des compétences » (glisser-déposer ou flèches) et « Monstres ».
  * Chaque modification part aussitôt au serveur (`auto_config`).
  */
-import type { AutoCombatConfig, MonsterTypeId, SkillInfo } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
 import { cloneConfig, moveSkill, reorderSkill, skillOrderView, toggleSkillInOrder, toggleTargetType } from "../game/autocombat";
 import type { MonsterTypeInfo } from "../game/state";
 import { el } from "./dom";
@@ -18,7 +18,7 @@ export class AutoConfigWindow {
   private readonly tabBtns: Record<Tab, HTMLButtonElement>;
   private readonly content: HTMLDivElement;
   private dragFrom: number | null = null;
-  private view: { config: AutoCombatConfig; skills: SkillInfo[]; level: number; types: MonsterTypeInfo[] } | null = null;
+  private view: { config: AutoCombatConfig; skills: SkillInfo[]; types: MonsterTypeInfo[] } | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -49,12 +49,13 @@ export class AutoConfigWindow {
     if (this.view) this.render();
   }
 
-  update(config: AutoCombatConfig, roleSkills: SkillInfo[], level: number, types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
+  /** `skills` : compétences actives apprises par la classe active. */
+  update(config: AutoCombatConfig, skills: SkillInfo[], types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
     if (!this.win.visible) return;
     const list = [...types.values()].sort((a, b) => a.minLevel - b.minLevel);
-    const sig = JSON.stringify([this.tab, config, roleSkills.map((s) => s.id), level, list.map((t) => [t.id, t.minLevel, t.maxLevel])]);
+    const sig = JSON.stringify([this.tab, config, skills.map((s) => s.id), list.map((t) => [t.id, t.minLevel, t.maxLevel])]);
     if (!this.memo.changed(sig)) return;
-    this.view = { config, skills: roleSkills, level, types: list };
+    this.view = { config, skills, types: list };
     this.render();
   }
 
@@ -71,14 +72,20 @@ export class AutoConfigWindow {
   }
 
   private renderSkills(): HTMLElement {
-    const { config, skills, level } = this.view!;
+    const { config, skills } = this.view!;
     const byId = new Map(skills.map((s) => [s.id, s]));
     const rows = skillOrderView(config.skillOrder, skills.map((s) => s.id));
     const enabledCount = rows.filter((r) => r.enabled).length;
     const list = el("ol", { className: "order-list" });
     rows.forEach((row, i) => {
       const skill = byId.get(row.id)!;
-      const check = el("input", { type: "checkbox", checked: row.enabled, title: row.enabled ? "Retirer de la rotation" : "Ajouter à la rotation" });
+      const full = !row.enabled && enabledCount >= AUTO_SKILL_SLOTS;
+      const check = el("input", {
+        type: "checkbox",
+        checked: row.enabled,
+        disabled: full,
+        title: row.enabled ? "Retirer de la rotation" : full ? `Rotation pleine (${AUTO_SKILL_SLOTS} compétences au plus)` : "Ajouter à la rotation",
+      });
       check.addEventListener("change", () => this.send((c) => (c.skillOrder = toggleSkillInOrder(c.skillOrder, row.id))));
       const up = el("button", { type: "button", className: "arrow", title: "Monter", disabled: !row.enabled || i === 0 }, "▲");
       const down = el("button", { type: "button", className: "arrow", title: "Descendre", disabled: !row.enabled || i >= enabledCount - 1 }, "▼");
@@ -91,7 +98,6 @@ export class AutoConfigWindow {
         el("span", { className: "order-rank" }, row.enabled ? `${i + 1}.` : "–"),
         check,
         el("span", { className: "order-name" }, skill.name),
-        level < skill.unlockLevel ? el("span", { className: "order-lock" }, `Nv ${skill.unlockLevel}`) : "",
         up,
         down,
       );
@@ -131,8 +137,12 @@ export class AutoConfigWindow {
     return el(
       "div",
       {},
-      el("p", { className: "hint" }, "La première compétence prête de la liste est utilisée. Glissez les lignes ou utilisez les flèches."),
-      list,
+      el(
+        "p",
+        { className: "hint" },
+        `La première compétence prête de la liste est utilisée, l'attaque normale sinon. ${AUTO_SKILL_SLOTS} compétences au plus (${enabledCount}/${AUTO_SKILL_SLOTS}). Glissez les lignes ou utilisez les flèches.`,
+      ),
+      rows.length > 0 ? list : el("p", { className: "hint" }, "Aucune compétence active apprise : ouvrez les compétences (P)."),
       el("label", { className: "potion" }, potionOn, " Potion automatique sous ", potionPct, " % de PV"),
       el("label", { className: "potion", title: "Hors combat, le personnage s'assoit (régénération doublée) jusqu'à retrouver tous ses PV." }, restOn, " S'asseoir hors combat sous ", restPct, " % de PV"),
     );
@@ -156,9 +166,22 @@ export class AutoConfigWindow {
         return el("label", { className: "monster-row" }, box, ` ${t.name} `, el("small", {}, t.levels));
       },
     );
+    const hunt = config.hunt ?? { mode: "zone" };
+    const mkHunt = (mode: HuntArea["mode"]) => {
+      const r = el("input", { type: "radio", name: "auto-hunt", checked: hunt.mode === mode });
+      r.addEventListener("change", () => this.send((c) => (c.hunt = mode === "radius" ? { mode, tiles: Number(tiles.value) || 10 } : { mode })));
+      return r;
+    };
+    const tiles = el("input", { type: "number", min: "1", max: "30", value: String(hunt.mode === "radius" ? hunt.tiles : 10), disabled: hunt.mode !== "radius" });
+    tiles.addEventListener("change", () => this.send((c) => (c.hunt = { mode: "radius", tiles: Math.min(30, Math.max(1, Math.round(Number(tiles.value) || 10))) })));
     return el(
       "div",
       {},
+      el("p", { className: "chips-label" }, "Zone de chasse"),
+      el("label", { className: "radio", title: "Chasse partout dans la zone." }, mkHunt("zone"), " Toute la zone"),
+      el("label", { className: "radio", title: "Chasse autour de l'endroit où l'auto-combat a été lancé." }, mkHunt("radius"), " Autour du point de départ, rayon ", tiles, " tuiles"),
+      el("label", { className: "radio", title: "Ne se déplace pas : attaque seulement ce qui est à portée." }, mkHunt("in_place"), " Sur place"),
+      el("p", { className: "chips-label" }, "Monstres"),
       el("label", { className: "radio" }, all, " Tous les monstres de la zone"),
       el("label", { className: "radio" }, some, " Seulement les types cochés :"),
       el("div", { className: "monster-list" }, ...(rows.length > 0 ? rows : [el("p", { className: "hint" }, "Aucun monstre dans cette zone.")])),

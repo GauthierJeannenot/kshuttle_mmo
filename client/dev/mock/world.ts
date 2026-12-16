@@ -30,10 +30,15 @@ import {
   type NpcRole,
   type ItemInstance,
   type RejectReason,
-  type Build,
-  BUILD_ROLE,
+  type BaseClass,
+  type Job,
   AFFIXES,
-  BUILD_WEAPONS,
+  AUTO_SKILL_SLOTS,
+  EVOLUTION_BASE,
+  isEvolution,
+  JOB_WEAPONS,
+  jobXpToNext,
+  MAX_JOB_LEVEL,
   FORGE_ELEMENT_STONES,
   REFINE,
   TWO_HANDED,
@@ -43,7 +48,8 @@ import {
 } from "../../../shared/protocol";
 import { collides, isBlockedTile, normalize, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../../shared/simulation";
 import {
-  defaultSkillOrder,
+  skillLevel,
+  treeOf,
   usableBy,
   EQUIPMENT,
   makeEquipment,
@@ -130,10 +136,14 @@ interface Monster extends Entity {
 
 export interface Character extends Entity {
   kind: "player";
-  /** Build actif. Le factice garde points et ordre par build, mais un seul équipement commun. */
-  build: Build;
-  /** Points et ordre des builds inactifs. */
-  presets: Partial<Record<Build, { attributes: Record<Attribute, number>; skillOrder: string[] }>>;
+  /** Classe active. Le factice garde points, compétences et ordre par classe, mais un seul équipement commun. */
+  job: Job;
+  /** Classes jouées : niveau et XP de métier. */
+  jobs: Partial<Record<Job, { level: number; xp: number }>>;
+  /** Compétences apprises de la classe active, par arbre. */
+  skills: { base: Record<string, number>; evolution: Record<string, number> };
+  /** Points, compétences et ordre des classes inactives. */
+  presets: Partial<Record<Job, { attributes: Record<Attribute, number>; skills: Character["skills"]; skillOrder: string[] }>>;
   xp: number;
   currency: number;
   huntCurrency: number;
@@ -205,7 +215,7 @@ export class MockWorld {
 
   // --- Personnages -----------------------------------------------------------------
 
-  createCharacter(name: string, build: Build, bot = false): Character {
+  createCharacter(name: string, job: BaseClass, bot = false): Character {
     const pos = this.freeSpot(SPAWN, 3);
     const c: Character = {
       id: `p${this.nextId++}`,
@@ -216,7 +226,9 @@ export class MockWorld {
       hp: 1,
       maxHp: 1,
       level: 1,
-      build,
+      job,
+      jobs: { [job]: { level: bot ? 10 : 1, xp: 0 } },
+      skills: { base: {}, evolution: {} },
       presets: {},
       spawn: { ...SPAWN },
       deadUntil: null,
@@ -228,8 +240,8 @@ export class MockWorld {
       seated: false,
       cast: null,
       nextRegenAt: 0,
-      auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(build), targets: "all", potionBelowPct: 35, restBelowPct: 50 } },
-      equipment: { weapon: makeEquipment(starterWeapon(build), { refine: 0, affixes: [], souls: [null] }) },
+      auto: { enabled: bot, config: { skillOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" } } },
+      equipment: { weapon: makeEquipment(starterWeapon(job), { refine: 0, affixes: [], souls: [null] }) },
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
         // Composants et alliage pour essayer la forge et le raffinage tout de suite.
@@ -256,7 +268,7 @@ export class MockWorld {
         target: 20 + 10 * i,
         kills: 0,
         claimed: false,
-        reward: { currency: 15, xp: 50 * (i + 1), item: { item: t.material.def, name: t.material.name, rarity: t.material.rarity, quantity: 3 } },
+        reward: { currency: 15, xp: 50 * (i + 1), jobXp: 20 * (i + 1), item: { item: t.material.def, name: t.material.name, rarity: t.material.rarity, quantity: 3 } },
       })),
     };
     c.maxHp = this.stats(c).maxHp;
@@ -339,6 +351,12 @@ export class MockWorld {
       aspd: Math.floor((2000 - amotion) / 10),
       attackDelayMs: amotion * 2,
       castPct: Math.max(0, Math.round(100 - (a.dex * 100) / 150)),
+      delayPct: 0,
+      moveSpeedPct: 0,
+      damageReductionPct: 0,
+      rangedReductionPct: 0,
+      reflectPct: 0,
+      blockPct: 0,
     };
   }
 
@@ -353,8 +371,16 @@ export class MockWorld {
       xpToNext: this.xpToNext(c.level),
       currency: c.currency,
       huntCurrency: c.huntCurrency,
-      role: BUILD_ROLE[c.build],
-      build: c.build,
+      inventorySize: INVENTORY_SIZE,
+      job: c.job,
+      jobLevel: this.jobLevel(c),
+      jobXp: c.jobs[c.job]?.xp ?? 0,
+      jobXpToNext: jobXpToNext(c.job, this.jobLevel(c)),
+      jobs: Object.fromEntries(Object.entries(c.jobs).map(([j, p]) => [j, p!.level])),
+      skills: {
+        base: { levels: { ...c.skills.base }, points: this.treeTotal(c, "base") - this.spent(c.skills.base) },
+        evolution: isEvolution(c.job) ? { levels: { ...c.skills.evolution }, points: this.treeTotal(c, "evolution") - this.spent(c.skills.evolution) } : null,
+      },
       attributes: { ...c.attributes },
       attributeBonus: Object.fromEntries(ATTRIBUTES.map((k) => [k, this.bonus(c, k)])) as Record<Attribute, number>,
       derived: this.derived(c),
@@ -440,7 +466,7 @@ export class MockWorld {
         const item = c.inventory[idx];
         const e = item?.equip;
         if (!item || !e) return this.reject(c, msg.t, "invalid_item");
-        if (!e.builds.includes(c.build) || (e.weapon && !BUILD_WEAPONS[c.build].includes(e.weapon.type))) return this.reject(c, msg.t, "wrong_build");
+        if (!e.jobs.includes(c.job) || (e.weapon && !JOB_WEAPONS[c.job].includes(e.weapon.type))) return this.reject(c, msg.t, "wrong_job");
         if (e.minLevel > c.level) return this.reject(c, msg.t, "not_unlocked");
         const slots: EquipSlot[] = e.locations.map((l) => (l === "accessory" ? (c.equipment.accessory_1 ? "accessory_2" : "accessory_1") : l));
         if (e.weapon && TWO_HANDED.includes(e.weapon.type)) slots.push("shield");
@@ -486,17 +512,36 @@ export class MockWorld {
           c.cast = null;
         }
         break;
-      case "set_build": {
+      case "set_job": {
         if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
-        if (msg.build === c.build) break;
-        // Préréglage : on range celui du build quitté et on reprend celui du nouveau.
-        c.presets[c.build] = { attributes: { ...c.attributes }, skillOrder: [...c.auto.config.skillOrder] };
-        const next = c.presets[msg.build] ?? { attributes: baseAttributes(), skillOrder: defaultSkillOrder(msg.build) };
-        c.build = msg.build;
-        c.attributes = { ...next.attributes };
-        c.auto.config.skillOrder = [...next.skillOrder];
-        c.autoTarget = null;
-        this.refreshMaxHp(c);
+        if (isEvolution(msg.job) && !c.jobs[msg.job]) return this.reject(c, msg.t, "not_unlocked");
+        this.switchJob(c, msg.job);
+        break;
+      }
+      case "evolve": {
+        if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
+        if ((c.jobs[EVOLUTION_BASE[msg.job]]?.level ?? 0) < MAX_JOB_LEVEL && !c.jobs[msg.job]) return this.reject(c, msg.t, "not_unlocked");
+        this.switchJob(c, msg.job);
+        break;
+      }
+      case "learn_skill": {
+        const s = SKILLS.find((k) => k.id === msg.skill);
+        const tree = s ? treeOf(s, c.job) : null;
+        if (!s || !tree || s.basic) return this.reject(c, msg.t, "invalid_skill");
+        const lv = c.skills[tree][s.id] ?? 0;
+        if (lv >= s.maxLevel) return this.reject(c, msg.t, "skill_max");
+        if (this.treeTotal(c, tree) - this.spent(c.skills[tree]) < 1) return this.reject(c, msg.t, "not_enough_points");
+        if (!s.requires.every((r) => this.learned(c, r.skill) >= r.level)) return this.reject(c, msg.t, "requirements");
+        c.skills[tree][s.id] = lv + 1;
+        const order = c.auto.config.skillOrder;
+        if (lv === 0 && s.target !== "passive" && order.length < AUTO_SKILL_SLOTS) order.push(s.id);
+        break;
+      }
+      case "reset_skills": {
+        if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
+        if (msg.tree === "evolution" && !isEvolution(c.job)) return this.reject(c, msg.t, "invalid_skill");
+        c.skills[msg.tree] = {};
+        c.auto.config.skillOrder = c.auto.config.skillOrder.filter((id) => this.learned(c, id) > 0);
         break;
       }
       case "use_item": {
@@ -574,11 +619,12 @@ export class MockWorld {
         q.claimed = true;
         c.currency += q.reward.currency;
         c.xp += q.reward.xp;
+        this.addJobXp(c, q.reward.jobXp);
         const r = q.reward.item;
         const item = makeStack(r.item, r.name, "material", r.rarity, r.quantity);
         this.addItem(c, item);
         this.dirtyInventory.add(c.id);
-        this.out(c.id, { t: "quest_reward", quest: q.id, currency: q.reward.currency, xp: q.reward.xp, items: [item] });
+        this.out(c.id, { t: "quest_reward", quest: q.id, currency: q.reward.currency, xp: q.reward.xp, jobXp: q.reward.jobXp, items: [item] });
         break;
       }
       case "craft": {
@@ -787,8 +833,7 @@ export class MockWorld {
       }
       if (e.kind === "player") {
         const c = e as Character;
-        s.role = BUILD_ROLE[c.build];
-        s.build = c.build;
+        s.job = c.job;
         if (c.cast) s.casting = { skill: c.cast.skill, until: this.wallBase + c.cast.until };
         if (c.seated) s.sitting = true;
       }
@@ -902,7 +947,9 @@ export class MockWorld {
     if (!target) return;
     const order = c.auto.config.skillOrder
       .map((id) => SKILLS.find((s) => s.id === id))
-      .filter((s): s is SkillDef => !!s && usableBy(s, c.build) && s.unlockLevel <= c.level);
+      .filter((s): s is SkillDef => !!s && usableBy(s, c.job) && this.learned(c, s.id) > 0)
+      .slice(0, AUTO_SKILL_SLOTS)
+      .concat(SKILLS.filter((s) => s.basic));
     // Première compétence prête et applicable.
     for (const s of order) {
       if ((c.cooldownsUntil[s.id] ?? 0) > this.wall()) continue;
@@ -913,7 +960,7 @@ export class MockWorld {
         }
         continue;
       }
-      if (dist(c.pos, target.pos) <= s.range) {
+      if (dist(c.pos, target.pos) <= this.lv(c, s).range) {
         this.castSkill(c, s, target);
         return;
       }
@@ -921,7 +968,7 @@ export class MockWorld {
     // Rien à portée : on s'approche jusqu'à la portée de la plus courte compétence offensive.
     const enemySkills = order.filter((s) => s.target === "enemy");
     if (enemySkills.length === 0) return;
-    const range = Math.min(...enemySkills.map((s) => s.range));
+    const range = Math.min(...enemySkills.map((s) => this.lv(c, s).range));
     if (dist(c.pos, target.pos) > range * 0.9) {
       const dir = { x: target.pos.x - c.pos.x, y: target.pos.y - c.pos.y };
       const before = c.pos;
@@ -957,9 +1004,9 @@ export class MockWorld {
 
   private manualSkill(c: Character, skillId: string, targetId: EntityId | null): void {
     const s = SKILLS.find((k) => k.id === skillId);
-    if (!s || !usableBy(s, c.build)) return this.reject(c, "use_skill", "invalid_target");
+    if (!s || !usableBy(s, c.job)) return this.reject(c, "use_skill", "not_unlocked");
     if (this.isDead(c)) return this.reject(c, "use_skill", "dead");
-    if (s.unlockLevel > c.level) return this.reject(c, "use_skill", "not_unlocked");
+    if (this.learned(c, s.id) === 0 || s.target === "passive") return this.reject(c, "use_skill", "not_unlocked");
     if ((c.cooldownsUntil[s.id] ?? 0) > this.wall() || c.globalCooldownUntil > this.wall()) return this.reject(c, "use_skill", "cooldown");
     let target: Entity | undefined;
     if (s.target === "self") target = c;
@@ -968,13 +1015,13 @@ export class MockWorld {
     else {
       // Contrat 2.1 : cible de l'auto-combat, à défaut le monstre autorisé le plus proche à portée.
       const auto = c.autoTarget ? this.entities.get(c.autoTarget) : undefined;
-      target = auto && !this.isDead(auto) ? auto : this.nearestAllowed(c, s.range);
+      target = auto && !this.isDead(auto) ? auto : this.nearestAllowed(c, this.lv(c, s).range);
     }
     if (!target || this.isDead(target)) return this.reject(c, "use_skill", "invalid_target");
     if (target.kind === "monster" && (target as Monster).returning) return this.reject(c, "use_skill", "invalid_target");
     if (s.target === "enemy" && target.kind !== "monster") return this.reject(c, "use_skill", "invalid_target");
     if (s.target === "ally" && target.kind !== "player") return this.reject(c, "use_skill", "invalid_target");
-    if (target !== c && dist(c.pos, target.pos) > s.range + 0.05) return this.reject(c, "use_skill", "out_of_range");
+    if (target !== c && dist(c.pos, target.pos) > this.lv(c, s).range + 0.05) return this.reject(c, "use_skill", "out_of_range");
     this.castSkill(c, s, target);
   }
 
@@ -999,7 +1046,7 @@ export class MockWorld {
     c.seated = false;
     if (target !== c) c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
     // Incantation (contrat 2.7) : durée réduite par la DEX, la compétence part à la fin.
-    const castMs = Math.round((s.castMs * this.derived(c).castPct) / 100);
+    const castMs = Math.round((this.lv(c, s).castMs * this.derived(c).castPct) / 100);
     if (castMs > 0) {
       c.cast = { skill: s.id, target: target.id, until: this.time + castMs };
       this.out("zone", { t: "event", kind: "cast", source: c.id, target: target.id, skill: s.id, until: this.wallBase + c.cast.until });
@@ -1011,7 +1058,7 @@ export class MockWorld {
   private applySkill(c: Character, s: SkillDef, target: Entity): void {
     // Recharges publiées en temps serveur (horloge murale), comparées au même temps ici.
     // Attaque normale : au rythme de l'ASPD, sans recharge globale.
-    c.cooldownsUntil[s.id] = this.wall() + (s.basic ? this.derived(c).attackDelayMs : s.cooldownMs);
+    c.cooldownsUntil[s.id] = this.wall() + (s.basic ? this.derived(c).attackDelayMs : this.lv(c, s).cooldownMs);
     if (!s.basic) c.globalCooldownUntil = this.wall() + GLOBAL_COOLDOWN_MS;
     this.out("zone", { t: "event", kind: "skill", source: c.id, target: target.id, skill: s.id });
     const stats = this.stats(c);
@@ -1073,6 +1120,58 @@ export class MockWorld {
     }
   }
 
+  // --- Métiers (contrat 2.10) ------------------------------------------------------------
+
+  private jobLevel(c: Character): number {
+    return c.jobs[c.job]?.level ?? 1;
+  }
+
+  /** Points d'un arbre : métier − 1 (l'arbre de départ d'une évolution : métier maximal − 1). */
+  private treeTotal(c: Character, tree: "base" | "evolution"): number {
+    if (tree === "evolution") return isEvolution(c.job) ? this.jobLevel(c) - 1 : 0;
+    return (isEvolution(c.job) ? MAX_JOB_LEVEL : this.jobLevel(c)) - 1;
+  }
+
+  private spent(levels: Record<string, number>): number {
+    return Object.values(levels).reduce((a, b) => a + b, 0);
+  }
+
+  /** Niveau appris (l'attaque normale : 1). */
+  private learned(c: Character, id: string): number {
+    if (SKILLS.find((s) => s.id === id)?.basic) return 1;
+    return c.skills.base[id] ?? c.skills.evolution[id] ?? 0;
+  }
+
+  private lv(c: Character, s: SkillDef) {
+    return skillLevel(s, this.learned(c, s.id));
+  }
+
+  private addJobXp(c: Character, amount: number): void {
+    const p = (c.jobs[c.job] ??= { level: 1, xp: 0 });
+    if (p.level >= MAX_JOB_LEVEL) return;
+    p.xp += amount;
+    while (p.level < MAX_JOB_LEVEL && p.xp >= jobXpToNext(c.job, p.level)) {
+      p.xp -= jobXpToNext(c.job, p.level);
+      p.level++;
+      this.out("zone", { t: "event", kind: "job_level_up", target: c.id, job: c.job, level: p.level });
+    }
+    if (p.level >= MAX_JOB_LEVEL) p.xp = 0;
+  }
+
+  /** Change de classe : range le préréglage de la classe quittée, reprend celui de la nouvelle (vierge sinon). */
+  private switchJob(c: Character, job: Job): void {
+    if (job === c.job) return;
+    c.presets[c.job] = { attributes: { ...c.attributes }, skills: structuredClone(c.skills), skillOrder: [...c.auto.config.skillOrder] };
+    const next = c.presets[job] ?? { attributes: baseAttributes(), skills: { base: {}, evolution: {} }, skillOrder: [] };
+    c.job = job;
+    c.jobs[job] ??= { level: 1, xp: 0 };
+    c.attributes = { ...next.attributes };
+    c.skills = structuredClone(next.skills);
+    c.auto.config.skillOrder = [...next.skillOrder];
+    c.autoTarget = null;
+    this.refreshMaxHp(c);
+  }
+
   private reward(c: Character, m: Monster): void {
     // XP
     if (c.level < MAX_LEVEL) {
@@ -1086,6 +1185,8 @@ export class MockWorld {
       }
       if (c.level >= MAX_LEVEL) c.xp = 0;
     }
+    // XP de métier (contrat 2.10) : généreuse dans le factice pour voir les niveaux de métier monter.
+    this.addJobXp(c, 10 + m.level * 5);
     this.advanceHunt(c, m);
     if (c.questsTaken) for (const q of c.quests) if (q.monsterType === m.type.id && !q.claimed && q.kills < q.target) q.kills++;
     // Butin individuel.

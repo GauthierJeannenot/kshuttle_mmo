@@ -5,11 +5,11 @@
  * - `AutoCombatModel` : état affiché, avec modifications « optimistes » en attente de confirmation
  *   par le serveur (message `self`), pour que l'interface réagisse au clic sans attendre l'aller-retour.
  */
-import type { AutoCombatConfig, MonsterTypeId, SelfState, SkillId } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SelfState, type SkillId } from "../../../shared/protocol";
 import { PENDING_CONFIG_TIMEOUT_MS } from "../config";
 
 /** Le serveur propose 50 % pour s'asseoir (contrat 2.7). */
-export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50 };
+export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } };
 
 export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
   return {
@@ -17,11 +17,17 @@ export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
     targets: c.targets === "all" ? "all" : [...c.targets],
     potionBelowPct: c.potionBelowPct,
     restBelowPct: c.restBelowPct,
+    hunt: { ...c.hunt },
   };
+}
+
+function sameHunt(a: HuntArea, b: HuntArea): boolean {
+  return a.mode === b.mode && (a.mode !== "radius" || b.mode !== "radius" || a.tiles === b.tiles);
 }
 
 export function sameConfig(a: AutoCombatConfig, b: AutoCombatConfig): boolean {
   if (a.potionBelowPct !== b.potionBelowPct || a.restBelowPct !== b.restBelowPct) return false;
+  if (!sameHunt(a.hunt ?? { mode: "zone" }, b.hunt ?? { mode: "zone" })) return false;
   if (a.skillOrder.length !== b.skillOrder.length || a.skillOrder.some((s, i) => s !== b.skillOrder[i])) return false;
   if (a.targets === "all" || b.targets === "all") return a.targets === b.targets;
   // L'ordre des types sélectionnés n'a pas de sens : on compare des ensembles.
@@ -49,9 +55,13 @@ export function moveSkill(order: readonly SkillId[], skill: SkillId, delta: -1 |
   return reorderSkill(order, i, i + delta);
 }
 
-/** Active ou retire une compétence de la rotation (ajoutée en fin de liste). */
+/**
+ * Active ou retire une compétence de la rotation (ajoutée en fin de liste). Au plus `AUTO_SKILL_SLOTS`
+ * compétences (contrat 2.10) : une de plus est ignorée.
+ */
 export function toggleSkillInOrder(order: readonly SkillId[], skill: SkillId): SkillId[] {
-  return order.includes(skill) ? order.filter((s) => s !== skill) : [...order, skill];
+  if (order.includes(skill)) return order.filter((s) => s !== skill);
+  return order.length >= AUTO_SKILL_SLOTS ? [...order] : [...order, skill];
 }
 
 /**

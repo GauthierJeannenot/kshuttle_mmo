@@ -12,7 +12,7 @@ function quest(extra: Partial<DailyQuest> = {}): DailyQuest {
     target: 30,
     kills: 12,
     claimed: false,
-    reward: { currency: 60, xp: 420, item: { item: "rime_tusk", name: "Défense givrée", rarity: "common", quantity: 3 } },
+    reward: { currency: 60, xp: 420, jobXp: 40, item: { item: "rime_tusk", name: "Défense givrée", rarity: "common", quantity: 3 } },
     ...extra,
   };
 }

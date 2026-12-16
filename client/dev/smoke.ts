@@ -117,11 +117,11 @@ async function main() {
     while (!s.canMove()) await wait(50);
   }
 
-  // Contrat 2.7 : répartition des 48 points de départ (attribut principal du build à 15 = 32 points,
+  // Contrat 2.7 : répartition des 48 points de départ (attribut principal de la classe à 15 = 32 points,
   // VIT 9 = 16 points). Attribut principal : DEX à l'arc, INT pour les lanceurs de sorts, FOR sinon.
   const points = s.me!.unspentPoints;
-  const build = s.me!.build;
-  const main = build === "hunter" ? "dex" : build === "runecaster" || build === "volva" ? "int" : "str";
+  const build = s.me!.job;
+  const main = build === "archer" ? "dex" : build === "mage" || build === "support" ? "int" : "str";
   session.raiseAttribute(main, 14);
   session.raiseAttribute("vit", 8);
   const tPoints = performance.now();

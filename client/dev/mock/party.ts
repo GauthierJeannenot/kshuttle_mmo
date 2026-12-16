@@ -3,7 +3,7 @@
  * état `party` envoyé 4 fois par seconde s'il a changé. Le compagnon factice accepte toute
  * invitation au bout d'une seconde. Pas de partage d'XP ni de butin ici (c'est le vrai serveur).
  */
-import { BUILD_ROLE, PARTY, type ClientMessage, type EntityId, type PartyState, type RejectReason, type ServerMessage } from "../../../shared/protocol";
+import { PARTY, type ClientMessage, type EntityId, type PartyState, type RejectReason, type ServerMessage } from "../../../shared/protocol";
 import type { Character } from "./world";
 
 interface Party {
@@ -117,7 +117,7 @@ export class MockParties {
             members: party.members
               .map((id) => chars.get(id))
               .filter((m): m is Character => m !== undefined)
-              .map((m) => ({ id: m.id, name: m.name, level: m.level, role: BUILD_ROLE[m.build], build: m.build, zone: this.zoneId, hp: Math.ceil(m.hp), maxHp: m.maxHp })),
+              .map((m) => ({ id: m.id, name: m.name, level: m.level, job: m.job, zone: this.zoneId, hp: Math.ceil(m.hp), maxHp: m.maxHp })),
           }
         : null;
       const json = JSON.stringify(state);

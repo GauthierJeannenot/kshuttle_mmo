@@ -5,7 +5,8 @@
  */
 import {
   AFFIXES,
-  BUILD_ROLE,
+  baseClassOf,
+  JOBS,
   FORGE_STAR_ATK,
   REFINE,
   type Affix,
@@ -19,7 +20,8 @@ import {
   type MonsterTypeInfo,
   type Rarity,
   type HuntInfo,
-  type Build,
+  type Job,
+  type SkillLevelInfo,
   type ShopOffer,
   type SkillInfo,
   type StatKey,
@@ -144,67 +146,85 @@ export interface SkillEffect {
   area?: number;
 }
 
+type MockSkill = Omit<SkillInfo, "levels" | "requires" | "maxLevel"> & {
+  range: number;
+  cooldownMs: number;
+  castMs?: number;
+  area?: SkillLevelInfo["area"];
+  effect: SkillEffect;
+  requires?: SkillInfo["requires"];
+};
+
 /**
- * Compétences du factice : un tronc commun par rôle (`build: null`) et quelques compétences par build.
- * Plus court que le vrai contenu du serveur, mais même règle : un build utilise les siennes et le
- * tronc commun de son rôle.
+ * Compétences du factice (contrat 2.10) : l'attaque normale, puis quelques compétences par arbre (classes de
+ * départ et quelques évolutions), à 5 niveaux. Plus court que le vrai contenu du serveur, même règle : une classe
+ * utilise l'arbre de sa classe de départ et, pour une évolution, le sien.
  */
-const SKILL_SOURCES: (Omit<SkillInfo, "description" | "castMs"> & { effect: SkillEffect })[] = [
-  // Gardien : tronc commun
-  { id: "guard_strike", name: "Coup de hache", role: "guardian", build: null, unlockLevel: 1, range: 1.6, cooldownMs: 900, target: "enemy", effect: { damage: 1, scales: "attack" } },
-  { id: "guard_oak", name: "Endurance du chêne", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
-  // Rempart
-  { id: "guard_bash", name: "Coup de bouclier", role: "guardian", build: "bulwark", unlockLevel: 1, range: 1.6, cooldownMs: 5000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
-  { id: "guard_rune", name: "Rune de garde", role: "guardian", build: "bulwark", unlockLevel: 8, range: 0, cooldownMs: 25000, target: "self", effect: { heal: 8 } },
-  // Fils du tonnerre
-  { id: "guard_whirl", name: "Tourbillon", role: "guardian", build: "thunder", unlockLevel: 1, range: 2, cooldownMs: 8000, target: "enemy", area: { radius: 2.5, center: "self" }, effect: { damage: 1.2, scales: "attack", area: 2.5 } },
-  { id: "guard_leap", name: "Bond du bélier", role: "guardian", build: "thunder", unlockLevel: 8, range: 5, cooldownMs: 10000, target: "enemy", effect: { damage: 2, scales: "attack" } },
-  // Attaquant : tronc commun
-  { id: "strike_arrow", name: "Flèche de frêne", role: "striker", build: null, unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", effect: { damage: 1, scales: "attack" } },
-  // Chasseur d'Ullr
-  { id: "strike_pierce", name: "Tir perçant", role: "striker", build: "hunter", unlockLevel: 1, range: 7, cooldownMs: 6000, target: "enemy", effect: { damage: 2.2, scales: "attack" } },
-  // Runiste
-  { id: "strike_rain", name: "Pluie de runes", role: "striker", build: "runecaster", unlockLevel: 1, range: 6, cooldownMs: 9000, target: "enemy", area: { radius: 2.5, center: "target" }, effect: { damage: 1.1, scales: "power", area: 2.5 } },
-  // Soutien : tronc commun
-  { id: "support_spark", name: "Étincelle", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 1100, target: "enemy", effect: { damage: 1, scales: "power" } },
-  { id: "support_mend", name: "Sève guérisseuse", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 3500, target: "ally", effect: { heal: 3 } },
-  // Völva
-  { id: "support_ward", name: "Bénédiction d'Eir", role: "support", build: "volva", unlockLevel: 4, range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
-  // Valkyrie
-  { id: "support_skogul", name: "Frappe de Skögul", role: "support", build: "valkyrie", unlockLevel: 1, range: 1.6, cooldownMs: 1000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
+const SKILL_SOURCES: MockSkill[] = [
+  { id: "attack", name: "Attaque", tree: null, range: 1.6, cooldownMs: 0, target: "enemy", basic: true, effect: { damage: 1, scales: "attack" } },
+  // Gardien, Rempart, Fils du tonnerre
+  { id: "guard_bash", name: "Coup de bouclier", tree: "guardian", range: 1.6, cooldownMs: 2000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
+  { id: "guard_oak", name: "Endurance du chêne", tree: "guardian", range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
+  { id: "guard_rune", name: "Rune de garde", tree: "bulwark", range: 0, cooldownMs: 25000, target: "self", effect: { heal: 8 }, requires: [{ skill: "guard_bash", level: 3 }] },
+  { id: "guard_whirl", name: "Tourbillon", tree: "thunder", range: 2, cooldownMs: 8000, target: "enemy", area: { radius: 2.5, center: "self" }, effect: { damage: 1.2, scales: "attack", area: 2.5 } },
+  // Archer, Chasseur
+  { id: "strike_arrow", name: "Flèche de frêne", tree: "archer", range: 6, cooldownMs: 2000, target: "enemy", effect: { damage: 1.5, scales: "attack" } },
+  { id: "strike_pierce", name: "Tir perçant", tree: "hunter", range: 7, cooldownMs: 6000, target: "enemy", effect: { damage: 2.2, scales: "attack" } },
+  // Mage, Runiste
+  { id: "mage_bolt", name: "Rune de feu", tree: "mage", range: 6, cooldownMs: 1000, castMs: 700, target: "enemy", damage: "magic", element: "fire", effect: { damage: 1, scales: "power" } },
+  { id: "strike_rain", name: "Pluie de runes", tree: "runecaster", range: 6, cooldownMs: 9000, castMs: 1500, target: "enemy", area: { radius: 2.5, center: "target" }, effect: { damage: 1.1, scales: "power", area: 2.5 } },
+  // Acolyte, Völva, Valkyrie
+  { id: "support_spark", name: "Étincelle", tree: "support", range: 5, cooldownMs: 1100, target: "enemy", damage: "magic", effect: { damage: 1, scales: "power" } },
+  { id: "support_mend", name: "Sève guérisseuse", tree: "support", range: 5, cooldownMs: 3500, castMs: 1000, target: "ally", effect: { heal: 3 } },
+  { id: "support_ward", name: "Bénédiction d'Eir", tree: "volva", range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
+  { id: "support_skogul", name: "Frappe de Skögul", tree: "valkyrie", range: 1.6, cooldownMs: 1000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
+  // Voleur, Marchand
+  { id: "thief_bite", name: "Morsure de vipère", tree: "thief", range: 1.6, cooldownMs: 1500, target: "enemy", effect: { damage: 1.4, scales: "attack" } },
+  { id: "merchant_coin", name: "Coup de pièces", tree: "merchant", range: 1.6, cooldownMs: 3000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
+  { id: "merchant_mule", name: "Dos de mule", tree: "merchant", range: 0, cooldownMs: 0, target: "passive", effect: {} },
 ];
 
-/** Description chiffrée générée depuis l'effet (contrat 2.1). */
-function describe(e: SkillEffect): string {
+/** Description chiffrée générée depuis l'effet, au niveau `lv`. */
+function describe(e: SkillEffect, lv: number): string {
   const parts: string[] = [];
-  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * 100)} % ${e.scales === "power" ? "de la MATK" : "de l'ATK"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
-  if (e.heal) parts.push(`Rend ${e.heal} × le soin de base (niveau et INT) en PV.`);
+  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * (90 + 10 * lv))} % ${e.scales === "power" ? "de la MATK" : "de l'ATK"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
+  if (e.heal) parts.push(`Rend ${e.heal + lv - 1} × le soin de base (niveau et INT) en PV.`);
+  if (parts.length === 0) parts.push(`Effet passif (niveau ${lv}).`);
   return parts.join(" ");
 }
 
-/** Attaques normales (au rythme de l'ASPD) et incantations du factice (contrat 2.7). */
-const BASIC = new Set(["guard_strike", "strike_arrow", "support_spark"]);
-const CAST_MS: Record<string, number> = { strike_rain: 1500, support_mend: 1000 };
+export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map(({ range, cooldownMs, castMs, area, effect, requires, ...s }) => {
+  const maxLevel = s.basic ? 1 : 5;
+  const levels: SkillLevelInfo[] = Array.from({ length: maxLevel }, (_, i) => ({
+    description: s.basic ? "Attaque normale, au rythme de l'ASPD." : describe(effect, i + 1),
+    range,
+    cooldownMs,
+    castMs: castMs ?? 0,
+    afterCastMs: s.basic || s.target === "passive" ? 0 : 500,
+    ...(area ? { area } : {}),
+  }));
+  return { ...s, maxLevel, requires: requires ?? [], levels, effect };
+});
 
-export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map((s) => ({
-  ...s,
-  castMs: CAST_MS[s.id] ?? 0,
-  ...(BASIC.has(s.id) ? { basic: true } : {}),
-  description: describe(s.effect),
-}));
+/** Données d'un niveau d'une compétence du factice (niveau 1 au minimum). */
+export function skillLevel(s: SkillInfo, level: number): SkillLevelInfo {
+  return s.levels[Math.min(s.levels.length, Math.max(1, level)) - 1]!;
+}
 
 export function skillInfo(s: (typeof SKILLS)[number]): SkillInfo {
   const { effect: _effect, ...info } = s;
   return info;
 }
 
-/** Vrai si la compétence sert au build (la sienne ou le tronc commun de son rôle). */
-export function usableBy(s: SkillInfo, build: Build): boolean {
-  return s.build === null ? s.role === BUILD_ROLE[build] : s.build === build;
+/** Arbre (`base`/`evolution`) d'une compétence pour une classe, ou `null` si elle ne lui sert pas. */
+export function treeOf(s: SkillInfo, job: Job): "base" | "evolution" | null {
+  if (s.tree === null) return null;
+  if (s.tree === baseClassOf(job)) return "base";
+  return s.tree === job && job !== baseClassOf(job) ? "evolution" : null;
 }
 
-export function defaultSkillOrder(build: Build): string[] {
-  return SKILLS.filter((s) => usableBy(s, build)).map((s) => s.id);
+export function usableBy(s: SkillInfo, job: Job): boolean {
+  return !!s.basic || treeOf(s, job) !== null;
 }
 
 /** Paliers de chasse du factice : cycles courts (20 victoires, +25 %) pour les voir tomber vite. */
@@ -229,7 +249,7 @@ export interface EquipmentDef {
   def: string;
   name: string;
   locations: EquipLocation[];
-  builds: Build[];
+  jobs: Job[];
   minLevel: number;
   tier: number;
   bonus: Partial<Record<StatKey, number>>;
@@ -239,25 +259,25 @@ export interface EquipmentDef {
   value: number;
 }
 
-const ALL: Build[] = ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"];
+const ALL: Job[] = [...JOBS];
 
 export const EQUIPMENT: EquipmentDef[] = [
-  { def: "eq_ash_sword", name: "Épée de frêne", locations: ["weapon"], builds: ["bulwark", "valkyrie"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "sword_1h", level: 1, atk: 25 }, slots: 3, value: 50 },
-  { def: "eq_ash_axe", name: "Hache de frêne", locations: ["weapon"], builds: ["thunder"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "axe_2h", level: 1, atk: 60 }, slots: 2, value: 80 },
-  { def: "eq_yew_bow", name: "Arc d'if", locations: ["weapon"], builds: ["hunter"], minLevel: 1, tier: 1, bonus: { dex: 1 }, weapon: { type: "bow", level: 1, atk: 20 }, slots: 2, value: 60 },
-  { def: "eq_rowan_staff", name: "Bâton de sorbier", locations: ["weapon"], builds: ["runecaster", "volva"], minLevel: 1, tier: 1, bonus: { matkPct: 15 }, weapon: { type: "staff", level: 1, atk: 15 }, slots: 3, value: 40 },
-  { def: "eq_linden_buckler", name: "Rondache de tilleul", locations: ["shield"], builds: ["bulwark", "valkyrie", "volva"], minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 30 },
-  { def: "eq_hide_cap", name: "Casque de cuir", locations: ["head_top"], builds: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 40 },
-  { def: "eq_bone_mask", name: "Masque d'os", locations: ["head_mid", "head_low"], builds: ALL, minLevel: 1, tier: 1, bonus: { int: 1 }, slots: 0, value: 30 },
-  { def: "eq_ring_mail", name: "Broigne d'anneaux", locations: ["armor"], builds: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 4, slots: 1, value: 90 },
-  { def: "eq_wool_cloak", name: "Cape de laine", locations: ["garment"], builds: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 1, slots: 1, value: 30 },
-  { def: "eq_heath_boots", name: "Bottes de lande", locations: ["shoes"], builds: ALL, minLevel: 1, tier: 1, bonus: { agi: 1 }, def_: 1, slots: 1, value: 35 },
-  { def: "eq_rune_ring", name: "Anneau runique", locations: ["accessory"], builds: ALL, minLevel: 1, tier: 1, bonus: { int: 1, dex: 1 }, slots: 1, value: 60 },
+  { def: "eq_ash_sword", name: "Épée de frêne", locations: ["weapon"], jobs: ["guardian", "bulwark", "thunder", "valkyrie", "thief", "vargr", "merchant"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "sword_1h", level: 1, atk: 25 }, slots: 3, value: 50 },
+  { def: "eq_ash_axe", name: "Hache de frêne", locations: ["weapon"], jobs: ["guardian", "thunder", "merchant", "smith"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "axe_2h", level: 1, atk: 60 }, slots: 2, value: 80 },
+  { def: "eq_yew_bow", name: "Arc d'if", locations: ["weapon"], jobs: ["archer", "hunter", "skald", "thief", "vargr"], minLevel: 1, tier: 1, bonus: { dex: 1 }, weapon: { type: "bow", level: 1, atk: 20 }, slots: 2, value: 60 },
+  { def: "eq_rowan_staff", name: "Bâton de sorbier", locations: ["weapon"], jobs: ["mage", "runecaster", "vitki", "support", "volva"], minLevel: 1, tier: 1, bonus: { matkPct: 15 }, weapon: { type: "staff", level: 1, atk: 15 }, slots: 3, value: 40 },
+  { def: "eq_linden_buckler", name: "Rondache de tilleul", locations: ["shield"], jobs: ["guardian", "bulwark", "valkyrie", "volva", "support", "thief", "merchant"], minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 30 },
+  { def: "eq_hide_cap", name: "Casque de cuir", locations: ["head_top"], jobs: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 40 },
+  { def: "eq_bone_mask", name: "Masque d'os", locations: ["head_mid", "head_low"], jobs: ALL, minLevel: 1, tier: 1, bonus: { int: 1 }, slots: 0, value: 30 },
+  { def: "eq_ring_mail", name: "Broigne d'anneaux", locations: ["armor"], jobs: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 4, slots: 1, value: 90 },
+  { def: "eq_wool_cloak", name: "Cape de laine", locations: ["garment"], jobs: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 1, slots: 1, value: 30 },
+  { def: "eq_heath_boots", name: "Bottes de lande", locations: ["shoes"], jobs: ALL, minLevel: 1, tier: 1, bonus: { agi: 1 }, def_: 1, slots: 1, value: 35 },
+  { def: "eq_rune_ring", name: "Anneau runique", locations: ["accessory"], jobs: ALL, minLevel: 1, tier: 1, bonus: { int: 1, dex: 1 }, slots: 1, value: 60 },
 ];
 
-/** Arme de départ de chaque build dans le factice. */
-export function starterWeapon(build: Build): EquipmentDef {
-  return EQUIPMENT.find((e) => e.weapon && e.builds.includes(build))!;
+/** Arme de départ de chaque classe dans le factice. */
+export function starterWeapon(job: Job): EquipmentDef {
+  return EQUIPMENT.find((e) => e.weapon && e.jobs.includes(job))!;
 }
 
 /** Âmes du factice : emplacement, description, bonus. */
@@ -317,7 +337,7 @@ export function makeEquipment(def: EquipmentDef, state: MockEquipState = { refin
   for (const a of state.affixes) best = Math.max(best, ranks.indexOf(a.rarity));
   const equip: EquipInfo = {
     locations: [...def.locations],
-    builds: [...def.builds],
+    jobs: [...def.jobs],
     minLevel: def.minLevel,
     tier: def.tier,
     bonus: { ...def.bonus },

@@ -2,7 +2,7 @@
  * Libellés français des valeurs du contrat (raisons de refus, statistiques, emplacements…).
  * Gardés hors de l'interface pour être testables et réutilisés partout.
  */
-import type { Attribute, Build, EquipLocation, EquipSlot, ItemInstance, WeaponType, MonsterDebuff, Rarity, RejectReason, Role, StatKey } from "../../../shared/protocol";
+import type { Attribute, BaseClass, EquipLocation, EquipSlot, Evolution, ItemInstance, Job, WeaponType, MonsterDebuff, Rarity, RejectReason, StatKey } from "../../../shared/protocol";
 
 export const REJECT_TEXT: Record<RejectReason, string> = {
   out_of_range: "Hors de portée",
@@ -28,7 +28,12 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   quest_not_done: "Quête pas encore terminée",
   quests_not_taken: "Prenez d'abord les quêtes auprès de la messagère, en ville",
   not_enough_materials: "Composants manquants",
-  wrong_build: "Ce build ne peut pas porter cet objet",
+  wrong_job: "Cette classe ne peut pas porter cet objet",
+  invalid_skill: "Compétence hors des arbres de la classe",
+  skill_max: "Compétence déjà au niveau maximal",
+  requirements: "Prérequis manquants",
+  wrong_weapon: "Cette compétence exige une autre arme",
+  conditions: "Conditions non remplies",
 };
 
 /** Abréviations des six attributs, à la façon de Ragnarok (CHA = chance). */
@@ -71,6 +76,12 @@ export const STAT_LABELS: Record<StatKey, string> = {
   aspdPct: "Vitesse d'attaque",
   castPct: "Incantation",
   healPct: "Soins",
+  delayPct: "Délai après lancer",
+  moveSpeedPct: "Vitesse de marche",
+  damageReductionPct: "Dégâts subis",
+  rangedReductionPct: "Dégâts à distance subis",
+  reflectPct: "Dégâts renvoyés",
+  blockPct: "Blocage",
 };
 
 /** Ordre d'affichage des statistiques d'un objet ou d'un renfort. */
@@ -99,6 +110,12 @@ export const STAT_ORDER: StatKey[] = [
   "aspdPct",
   "castPct",
   "healPct",
+  "delayPct",
+  "moveSpeedPct",
+  "damageReductionPct",
+  "rangedReductionPct",
+  "reflectPct",
+  "blockPct",
 ];
 
 /** Unité d'affichage d'une statistique : en %, en dixièmes de % (critique, esquive parfaite) ou brute. */
@@ -111,8 +128,9 @@ function statUnit(key: StatKey): "pct" | "tenth" | "raw" {
 /** « ATK +15 », « PV max +20 % », « Critique +1 % », « Incantation −10 % » (réduction). */
 export function formatStat(key: StatKey, amount: number): string {
   const unit = statUnit(key);
-  // castPct est une réduction de la durée : on l'affiche en négatif, plus parlant.
-  const shown = key === "castPct" ? -amount : unit === "tenth" ? amount / 10 : amount;
+  // Réductions (incantation, délai, dégâts subis) : on les affiche en négatif, plus parlant.
+  const reduction = key === "castPct" || key === "delayPct" || key === "damageReductionPct" || key === "rangedReductionPct";
+  const shown = reduction ? -amount : unit === "tenth" ? amount / 10 : amount;
   const sign = shown > 0 ? "+" : shown < 0 ? "−" : "";
   return `${STAT_LABELS[key]} ${sign}${Math.abs(shown)}${unit === "raw" ? "" : " %"}`;
 }
@@ -152,6 +170,11 @@ export const WEAPON_TYPE_LABELS: Record<WeaponType, string> = {
   axe_2h: "Hache à deux mains",
   staff: "Bâton",
   bow: "Arc",
+  axe_1h: "Hache à une main",
+  dagger: "Dague",
+  katar: "Katar",
+  instrument: "Instrument",
+  book: "Livre",
 };
 
 export const RARITY_LABELS: Record<Rarity, string> = {
@@ -179,41 +202,74 @@ export const RARITY_RANK: Record<Rarity, number> = {
   legendary: 4,
 };
 
-export const ROLE_LABELS: Record<Role, string> = {
+export const JOB_LABELS: Record<Job, string> = {
   guardian: "Gardien",
-  striker: "Frappeur",
-  support: "Soutien",
-};
-
-export const BUILD_LABELS: Record<Build, string> = {
   bulwark: "Rempart",
   thunder: "Fils du tonnerre",
+  archer: "Archer",
   hunter: "Chasseur d'Ullr",
+  skald: "Skald",
+  mage: "Mage",
   runecaster: "Runiste",
+  vitki: "Vitki",
+  support: "Acolyte",
   volva: "Völva",
   valkyrie: "Valkyrie",
+  thief: "Voleur",
+  shadowblade: "Ombrelame",
+  vargr: "Vargr",
+  merchant: "Marchand",
+  smith: "Forgeron",
+  alchemist: "Alchimiste",
 };
 
-/** Résumé d'une ligne de chaque build, pour le panneau personnage. */
-export const BUILD_HINTS: Record<Build, string> = {
-  bulwark: "Tank pur : défense, soins sur soi, affaiblit l'attaque des monstres.",
-  thunder: "Tank de zone : foudre autour de soi, vol de vie, tient plusieurs monstres.",
-  hunter: "Arc et attaque physique : tirs précis, saignements, très gros tirs.",
-  runecaster: "Runes et puissance : zones, brûlures, affaiblit la défense.",
-  volva: "Soigneuse : soins sur la durée et en zone, chants qui renforcent le groupe.",
-  valkyrie: "Mêlée, arme et bouclier : se renforce, se soigne, frappes sacrées en zone.",
+/** Résumé d'une ligne de chaque classe, pour le panneau personnage et la création. */
+export const JOB_HINTS: Record<Job, string> = {
+  guardian: "Mêlée robuste : épée, lance, masse ou hache, coups de bouclier, provocation.",
+  bulwark: "Tank pur : bouclier, défense, soins, se dévoue pour ses alliés.",
+  thunder: "Mêlée lourde : hache ou masse à deux mains, frappes de zone, vitesse d'attaque.",
+  archer: "Arc : tirs à distance, précision, double flèche.",
+  hunter: "Arc et pièges : faucon (corbeau), pièges qui immobilisent, tirs puissants.",
+  skald: "Arc ou instrument : chants et danses qui renforcent le groupe.",
+  mage: "Runes : sorts élémentaires de feu, glace, foudre et terre.",
+  runecaster: "Sorts de zone : tempêtes, brûlures, bourbiers qui ralentissent.",
+  vitki: "Livre ou bâton : runes gravées sur les armes alliées, sorts doubles, dissipation.",
+  support: "Soins, renforts du groupe, lumière sacrée.",
+  volva: "Soigneuse de groupe : grands soins, barrières, résurrection, jugement sacré.",
+  valkyrie: "Mêlée sacrée : plumes de cygne, combos à mains nues ou à l'arme, frappe ultime.",
+  thief: "Dague : esquive, poison, vol, se dissimule.",
+  shadowblade: "Katar ou deux dagues : coups critiques, poison mortel, frappes dans l'ombre.",
+  vargr: "Dague, épée ou arc : brise armes et armures, pillage, copie des coups.",
+  merchant: "Hache ou masse : coups de pièces, sac à dos, meilleurs prix.",
+  smith: "Forge : coups d'armes lourdes, renforts de force, meilleure fabrication.",
+  alchemist: "Potions et créatures : bombes, golem d'argile, plante carnivore.",
 };
 
-/** Les deux builds de chaque rôle, dans l'ordre d'affichage. */
-export const ROLE_BUILDS: Record<Role, [Build, Build]> = {
+/** Classes de départ, dans l'ordre d'affichage (création, panneau personnage). */
+export const BASE_CLASS_ORDER: BaseClass[] = ["guardian", "archer", "mage", "support", "thief", "merchant"];
+
+/** Les deux évolutions de chaque classe de départ. */
+export const CLASS_EVOLUTIONS: Record<BaseClass, [Evolution, Evolution]> = {
   guardian: ["bulwark", "thunder"],
-  striker: ["hunter", "runecaster"],
+  archer: ["hunter", "skald"],
+  mage: ["runecaster", "vitki"],
   support: ["volva", "valkyrie"],
+  thief: ["shadowblade", "vargr"],
+  merchant: ["smith", "alchemist"],
 };
+
+/** « Rempart (Gardien) » pour une évolution, « Gardien » pour une classe de départ. */
+export function jobTitle(job: Job): string {
+  for (const [base, evos] of Object.entries(CLASS_EVOLUTIONS) as Array<[BaseClass, Evolution[]]>) {
+    if (evos.includes(job as Evolution)) return `${JOB_LABELS[job]} (${JOB_LABELS[base]})`;
+  }
+  return JOB_LABELS[job];
+}
 
 /** Affaiblissements d'un monstre, en texte court : « −30 % attaque ». Vide s'il n'y en a pas. */
 export function debuffText(debuffs: readonly MonsterDebuff[] | undefined): string {
-  return (debuffs ?? []).map((d) => `−${d.pct} % ${d.stat === "attack" ? "attaque" : "défense"}`).join(" · ");
+  const names: Record<MonsterDebuff["stat"], string> = { attack: "attaque", defense: "défense", speed: "vitesse" };
+  return (debuffs ?? []).map((d) => `${d.pct < 0 ? "+" : "−"}${Math.abs(d.pct)} % ${names[d.stat]}`).join(" · ");
 }
 
 export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {

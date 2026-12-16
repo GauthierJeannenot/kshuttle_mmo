@@ -40,4 +40,4 @@ export const FOCUS_MIN_INTERVAL_MS = 150;
 export const PENDING_CONFIG_TIMEOUT_MS = 3000;
 
 /** Nombre d'emplacements de la barre de compétences. */
-export const SKILL_BAR_SLOTS = 6;
+export const SKILL_BAR_SLOTS = 9;

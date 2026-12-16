@@ -7,7 +7,7 @@ import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
 import { isTargetSelected } from "../game/autocombat";
 import type { PotionSlot } from "../game/potions";
 import type { SkillSlot } from "../game/skills";
-import { formatCooldown } from "../game/skills";
+import { formatCooldown, levelInfo } from "../game/skills";
 import type { MonsterTypeInfo } from "../../../shared/protocol";
 import { el } from "./dom";
 import { Memo } from "./window";
@@ -21,7 +21,7 @@ export interface CombatBarActions {
   drinkPotion(): void;
 }
 
-const TARGET_TEXT: Record<"self" | "enemy" | "ally", string> = { self: "sur soi", enemy: "sur un monstre", ally: "sur un allié" };
+const TARGET_TEXT: Record<"self" | "enemy" | "ally" | "passive", string> = { self: "sur soi", enemy: "sur un monstre", ally: "sur un allié", passive: "passive" };
 
 interface SlotEls {
   root: HTMLButtonElement;
@@ -88,7 +88,7 @@ export class CombatBar {
       this.autoBtn.replaceChildren(el("span", { className: "auto-label" }, "Auto"), el("span", { className: "auto-state" }, view.autoEnabled ? "activé" : "coupé"));
     }
 
-    const sig = JSON.stringify(view.slots.map((s) => [s.skill.id, s.locked]));
+    const sig = JSON.stringify(view.slots.map((s) => [s.skill.id, s.level]));
     if (this.slotsMemo.changed(sig)) this.buildSlots(view.slots);
     view.slots.forEach((s, i) => {
       const e = this.slotEls[i];
@@ -122,6 +122,7 @@ export class CombatBar {
 
   private buildSlots(slots: SkillSlot[]): void {
     this.slotEls = slots.map((s) => {
+      const info = levelInfo(s.skill, s.level);
       const shade = el("div", { className: "slot-shade" });
       const timer = el("span", { className: "slot-timer" });
       const root = el(
@@ -129,11 +130,11 @@ export class CombatBar {
         {
           type: "button",
           className: `skill-slot${s.locked ? " locked" : ""}`,
-          title: `${s.skill.name} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${s.skill.range > 0 ? ` · portée ${s.skill.range}` : ""} · recharge ${s.skill.cooldownMs / 1000} s${s.locked ? ` · niveau ${s.skill.unlockLevel} requis` : ""}\n${s.skill.description}`,
+          title: `${s.skill.name} ${s.level} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${info.range > 0 ? ` · portée ${info.range}` : ""} · recharge ${info.cooldownMs / 1000} s\n${info.description}`,
         },
         el("span", { className: "slot-key" }, String(s.key)),
         el("span", { className: "slot-name" }, s.skill.name),
-        s.locked ? el("span", { className: "slot-lock" }, `Nv ${s.skill.unlockLevel}`) : "",
+        el("span", { className: "slot-lock" }, `Nv ${s.level}`),
         shade,
         timer,
       );

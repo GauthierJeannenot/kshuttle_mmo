@@ -1,5 +1,5 @@
 import type { EntityState, EquipInfo, HuntInfo, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
-import { PROTOCOL_VERSION } from "../../shared/protocol";
+import { JOBS, PROTOCOL_VERSION } from "../../shared/protocol";
 
 /** Paliers de chasse de test : cycle de 20 victoires, +25 % par cycle. */
 export const HUNT: HuntInfo = {
@@ -35,13 +35,19 @@ export function monster(id: string, x: number, y: number, type = "imp", extra: P
   return entity(id, x, y, { kind: "monster", name: `Monstre ${type}`, monsterType: type, taggedBy: null, ...extra });
 }
 
+/** Compétence de test à un niveau (contrat 2.10 : données par niveau). */
+function skill(id: string, name: string, tree: SkillInfo["tree"], target: SkillInfo["target"], range: number, cooldownMs: number, extra: Partial<SkillInfo> = {}): SkillInfo {
+  return { id, name, tree, target, maxLevel: 5, requires: [], levels: [{ description: "", range, cooldownMs, castMs: 0, afterCastMs: 500 }], ...extra };
+}
+
 export const SKILLS: SkillInfo[] = [
-  { id: "strike", name: "Frappe", role: "guardian", build: null, unlockLevel: 1, range: 1.5, cooldownMs: 1000, target: "enemy", castMs: 0, basic: true, description: "" },
-  { id: "bash", name: "Coup de bouclier", role: "guardian", build: "bulwark", unlockLevel: 1, range: 1.5, cooldownMs: 5000, target: "enemy", castMs: 0, description: "" },
-  { id: "oak", name: "Endurance", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", castMs: 0, description: "" },
-  { id: "arrow", name: "Flèche", role: "striker", build: null, unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", castMs: 0, description: "" },
-  { id: "mend", name: "Soin", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 3000, target: "ally", castMs: 0, description: "" },
-  { id: "thunder", name: "Marteau", role: "guardian", build: "thunder", unlockLevel: 1, range: 1.5, cooldownMs: 6000, target: "enemy", castMs: 0, description: "" },
+  skill("strike", "Frappe", null, "enemy", 1.5, 0, { basic: true, maxLevel: 1 }),
+  skill("bash", "Coup de bouclier", "guardian", "enemy", 1.5, 5000),
+  skill("oak", "Endurance", "guardian", "self", 0, 15000),
+  skill("arrow", "Flèche", "archer", "enemy", 6, 1000),
+  skill("mend", "Soin", "support", "ally", 5, 3000),
+  skill("thunder", "Marteau", "thunder", "enemy", 1.5, 6000),
+  skill("mastery", "Maîtrise", "guardian", "passive", 0, 0),
 ];
 
 export function selfState(extra: Partial<SelfState> = {}): SelfState {
@@ -51,8 +57,13 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     xpToNext: 25,
     currency: 0,
     huntCurrency: 0,
-    role: "guardian",
-    build: "bulwark",
+    inventorySize: 100,
+    job: "guardian",
+    jobLevel: 10,
+    jobXp: 0,
+    jobXpToNext: 100,
+    jobs: { guardian: 10 },
+    skills: { base: { levels: { bash: 1, oak: 1, mastery: 2 }, points: 5 }, evolution: null },
     questsTaken: false,
     questAuto: false,
     attributes: { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 },
@@ -74,11 +85,17 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
       aspd: 150,
       attackDelayMs: 1000,
       castPct: 99,
+      delayPct: 0,
+      moveSpeedPct: 0,
+      damageReductionPct: 0,
+      rangedReductionPct: 0,
+      reflectPct: 0,
+      blockPct: 0,
     },
     unspentPoints: 0,
     casting: null,
     sitting: false,
-    autoCombat: { enabled: false, config: { skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null, restBelowPct: 50 }, target: null },
+    autoCombat: { enabled: false, config: { skillOrder: ["bash"], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } }, target: null },
     equipment: {},
     wornElsewhere: [],
     cooldownsUntil: {},
@@ -105,7 +122,7 @@ export function gear(uid: string, locations: EquipInfo["locations"], total: Equi
     value: 100,
     equip: {
       locations,
-      builds: ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"],
+      jobs: [...JOBS],
       minLevel: 1,
       tier: 1,
       bonus: {},

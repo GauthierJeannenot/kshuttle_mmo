@@ -16,13 +16,13 @@
  */
 import { WebSocketServer, type WebSocket } from "ws";
 import {
-  BUILD_ROLE,
+  BASE_CLASSES,
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
   SERVER_TICK_HZ,
   type ClientMessage,
-  type Build,
+  type BaseClass,
   type ServerMessage,
 } from "../../shared/protocol";
 import { makeRecipes, SHOP } from "./mock/content";
@@ -32,7 +32,8 @@ import { INVENTORY_SIZE, MockWorld, STORAGE_SIZE, type Character } from "./mock/
 
 const PORT = Number(process.env.PORT ?? 8090);
 const LATENCY_MS = Number(process.env.MOCK_LATENCY_MS ?? 0);
-const BUILD = ((Object.keys(BUILD_ROLE) as string[]).includes(process.env.MOCK_BUILD ?? "") ? process.env.MOCK_BUILD : "bulwark") as Build;
+/** Classe par défaut d'un nouveau personnage sans `hello.job` (`MOCK_JOB`). */
+const JOB = ((BASE_CLASSES as readonly string[]).includes(process.env.MOCK_JOB ?? "") ? process.env.MOCK_JOB : "guardian") as BaseClass;
 const MAX_PLAYERS = Number(process.env.MOCK_MAX_PLAYERS ?? 30);
 const WITH_BOT = process.env.MOCK_BOT !== "0";
 /** Violations de débit tolérées (sur 10 s) avant fermeture 4004. */
@@ -137,7 +138,7 @@ function handle(c: Client, msg: ClientMessage): void {
     if (!character || !token) {
       token = `jeton-${Math.random().toString(36).slice(2)}`;
       const name = msg.name.trim().slice(0, LIMITS.nameMax) || "Anonyme";
-      character = world.createCharacter(name, BUILD);
+      character = world.createCharacter(name, msg.job ?? JOB);
       characters.set(token, character);
     }
     world.enter(character);
@@ -207,7 +208,7 @@ function strike(c: Client): void {
 
 const wss = new WebSocketServer({ port: PORT });
 wss.on("listening", () => {
-  console.log(`Serveur factice prêt sur ws://localhost:${PORT} (latence simulée : ${LATENCY_MS} ms, build : ${BUILD})`);
+  console.log(`Serveur factice prêt sur ws://localhost:${PORT} (latence simulée : ${LATENCY_MS} ms, classe par défaut : ${JOB})`);
 });
 wss.on("error", (err) => {
   console.error(`Serveur factice : impossible d'écouter sur le port ${PORT} :`, err.message);
@@ -267,7 +268,7 @@ wss.on("connection", (ws) => {
 
 // Compagnon factice : un autre « joueur » qui chasse seul, pour voir des monstres attribués à quelqu'un d'autre.
 if (WITH_BOT) {
-  bot = world.createCharacter("Ylva", "hunter", true);
+  bot = world.createCharacter("Ylva", "archer", true);
   world.enter(bot);
 }
 

@@ -17,7 +17,7 @@ class FakeSender {
 }
 
 function member(id: string, extra: Partial<PartyState["members"][number]> = {}) {
-  return { id, name: id === "me" ? "Moi" : id, level: 3, role: "support" as const, build: "volva" as const, zone: "test", hp: 80, maxHp: 100, ...extra };
+  return { id, name: id === "me" ? "Moi" : id, level: 3, job: "volva" as const, zone: "test", hp: 80, maxHp: 100, ...extra };
 }
 
 function ready() {

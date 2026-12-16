@@ -2,7 +2,7 @@
  * Validation stricte des messages client par le serveur FACTICE, à l'image de ce que promet le contrat :
  * un champ absent, en trop ou de mauvais type donne `bad_message`. Sert à repérer tôt les écarts du client.
  */
-import { LIMITS } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, BASE_CLASSES, EVOLUTIONS, JOBS, LIMITS } from "../../../shared/protocol";
 
 type Check = (v: unknown) => boolean;
 
@@ -41,17 +41,24 @@ function exactKeys(o: Record<string, unknown>, shape: Record<string, Check>, opt
   return null;
 }
 
+const isHunt: Check = (v) =>
+  isObj(v) &&
+  (v.mode === "radius"
+    ? exactKeys(v, { mode: isStr, tiles: (x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 30 }) === null
+    : (v.mode === "zone" || v.mode === "in_place") && exactKeys(v, { mode: isStr }) === null);
+
 const isConfig: Check = (v) =>
   isObj(v) &&
   exactKeys(v, {
-    skillOrder: (x) => Array.isArray(x) && x.every(isStr),
+    skillOrder: (x) => Array.isArray(x) && x.length <= AUTO_SKILL_SLOTS + 1 && x.every(isStr),
     targets: (x) => x === "all" || (Array.isArray(x) && x.every(isStr)),
     potionBelowPct: isPct,
     restBelowPct: isPct,
+    hunt: isHunt,
   }) === null;
 
 const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[] }> = {
-  hello: { shape: { t: isStr, protocol: isNum, name: isStr, token: isStr }, optional: ["token"] },
+  hello: { shape: { t: isStr, protocol: isNum, name: isStr, token: isStr, job: oneOf(...BASE_CLASSES) }, optional: ["token", "job"] },
   move: { shape: { t: isStr, seq: isNum, dir: isVec } },
   move_to: { shape: { t: isStr, pos: isVec } },
   use_skill: { shape: { t: isStr, skill: isStr, target: nullOr(isStr) } },
@@ -62,7 +69,10 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   unequip: { shape: { t: isStr, slot: SLOT } },
   raise_attribute: { shape: { t: isStr, attribute: ATTRIBUTE, amount: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 98 } },
   sit: { shape: { t: isStr, sitting: isBool } },
-  set_build: { shape: { t: isStr, build: oneOf("bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie") } },
+  set_job: { shape: { t: isStr, job: oneOf(...JOBS) } },
+  evolve: { shape: { t: isStr, job: oneOf(...EVOLUTIONS) } },
+  learn_skill: { shape: { t: isStr, skill: isStr } },
+  reset_skills: { shape: { t: isStr, tree: oneOf("base", "evolution") } },
   use_item: { shape: { t: isStr, item: isStr } },
   buy: { shape: { t: isStr, item: isStr, quantity: isNum } },
   storage_deposit: { shape: { t: isStr, item: isStr, quantity: isNum } },

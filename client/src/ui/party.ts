@@ -4,7 +4,7 @@
  * ou avec `/inviter Nom`.
  */
 import type { EntityId, PartyState } from "../../../shared/protocol";
-import { BUILD_LABELS, ROLE_LABELS, ZONE_SHORT_NAMES } from "../game/labels";
+import { jobTitle, ZONE_SHORT_NAMES } from "../game/labels";
 import type { PartyInvite } from "../game/state";
 import { el } from "./dom";
 import { Memo } from "./window";
@@ -93,7 +93,7 @@ export class PartyPanel {
         const elsewhere = view.zone !== null && m.zone !== view.zone;
         const name = el(
           "span",
-          { className: "pm-name", title: `${ROLE_LABELS[m.role]} · ${BUILD_LABELS[m.build]}` },
+          { className: "pm-name", title: jobTitle(m.job) },
           `${m.id === party.leader ? "♛ " : ""}${m.name}`,
         );
         const head = el("div", { className: "pm-head" }, el("span", { className: "pm-level" }, String(m.level)), name);

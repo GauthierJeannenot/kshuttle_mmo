@@ -1,14 +1,17 @@
 /**
- * Barre de compétences : quelles compétences, dans quel emplacement, verrouillées ou en recharge.
+ * Barre de compétences : compétences actives apprises par la classe active (contrat 2.10), dans quel
+ * emplacement, en recharge ou non. L'ordre d'auto-combat passe en premier, puis les autres compétences apprises.
  */
-import { BUILD_ROLE, GLOBAL_COOLDOWN_MS, type Build, type SkillId, type SkillInfo } from "../../../shared/protocol";
+import type { SelfState, SkillId, SkillInfo, SkillLevelInfo } from "../../../shared/protocol";
 import { SKILL_BAR_SLOTS } from "../config";
 
 export interface SkillSlot {
-  /** Touche (1 à 6). */
+  /** Touche (1 à 9). */
   key: number;
   skill: SkillInfo;
-  /** Niveau insuffisant (`unlockLevel`). */
+  /** Niveau appris. */
+  level: number;
+  /** Plus utilisable (compétence oubliée) : toujours faux pour une barre calculée à jour. */
   locked: boolean;
   /** Recharge restante en ms (0 = prête). */
   cooldownMs: number;
@@ -16,22 +19,36 @@ export interface SkillSlot {
   cooldownFraction: number;
 }
 
-/** Vrai si la compétence sert au build : la sienne ou le tronc commun (`build: null`) de son rôle. */
-export function usableBy(skill: SkillInfo, build: Build): boolean {
-  return skill.build === null ? skill.role === BUILD_ROLE[build] : skill.build === build;
+type SkillsOf = Pick<SelfState, "skills">;
+
+/** Niveau appris d'une compétence par la classe active (0 = non apprise ; l'attaque normale compte 1). */
+export function learnedLevel(me: SkillsOf, skill: SkillInfo | SkillId, skills?: readonly SkillInfo[]): number {
+  const id = typeof skill === "string" ? skill : skill.id;
+  const info = typeof skill === "string" ? skills?.find((s) => s.id === id) : skill;
+  if (info?.basic) return 1;
+  return me.skills.base.levels[id] ?? me.skills.evolution?.levels[id] ?? 0;
+}
+
+/** Données du niveau appris (le niveau 1 si la compétence n'est pas apprise). */
+export function levelInfo(skill: SkillInfo, level: number): SkillLevelInfo {
+  return skill.levels[Math.min(skill.levels.length, Math.max(1, level)) - 1]!;
+}
+
+/** Compétences actives apprises (ni passives, ni l'attaque normale), dans l'ordre du serveur. */
+export function activeSkills(skills: readonly SkillInfo[], me: SkillsOf): SkillInfo[] {
+  return skills.filter((s) => !s.basic && s.target !== "passive" && learnedLevel(me, s) > 0);
 }
 
 /**
- * Compétences du build actif (et du tronc commun de son rôle), par niveau de déblocage puis
- * dans l'ordre du serveur, dans la limite des emplacements de la barre.
+ * Compétences de la barre : celles de l'ordre d'auto-combat d'abord, puis les autres compétences actives
+ * apprises, dans la limite des emplacements.
  */
-export function barSkills(skills: readonly SkillInfo[], build: Build): SkillInfo[] {
-  return skills
-    .map((s, i) => ({ s, i }))
-    .filter(({ s }) => usableBy(s, build))
-    .sort((a, b) => a.s.unlockLevel - b.s.unlockLevel || a.i - b.i)
-    .slice(0, SKILL_BAR_SLOTS)
-    .map(({ s }) => s);
+export function barSkills(skills: readonly SkillInfo[], me: SkillsOf & Pick<SelfState, "autoCombat">): SkillInfo[] {
+  const active = activeSkills(skills, me);
+  const order = me.autoCombat.config.skillOrder;
+  const first = order.map((id) => active.find((s) => s.id === id)).filter((s): s is SkillInfo => !!s);
+  const rest = active.filter((s) => !first.includes(s));
+  return [...first, ...rest].slice(0, SKILL_BAR_SLOTS);
 }
 
 export function cooldownRemaining(cooldownsUntil: Record<SkillId, number>, skill: SkillId, serverNow: number): number {
@@ -41,24 +58,24 @@ export function cooldownRemaining(cooldownsUntil: Record<SkillId, number>, skill
 
 export function skillBar(
   skills: readonly SkillInfo[],
-  build: Build,
-  level: number,
-  cooldownsUntil: Record<SkillId, number>,
+  me: SkillsOf & Pick<SelfState, "autoCombat" | "cooldownsUntil" | "globalCooldownUntil">,
   serverNow: number,
-  /** Fin de la recharge globale (`SelfState.globalCooldownUntil`), temps serveur. */
-  globalCooldownUntil = 0,
 ): SkillSlot[] {
-  const global = Math.max(0, globalCooldownUntil - serverNow);
-  return barSkills(skills, build).map((skill, i) => {
-    const own = cooldownRemaining(cooldownsUntil, skill.id, serverNow);
-    // La recharge globale ne s'affiche que si elle dépasse celle de la compétence.
+  // Délai après lancer (`globalCooldownUntil`) : affiché s'il dépasse la recharge de la compétence.
+  const global = Math.max(0, me.globalCooldownUntil - serverNow);
+  return barSkills(skills, me).map((skill, i) => {
+    const level = learnedLevel(me, skill);
+    const info = levelInfo(skill, level);
+    const own = cooldownRemaining(me.cooldownsUntil, skill.id, serverNow);
     const cooldownMs = Math.max(own, global);
+    const total = own >= global ? info.cooldownMs : Math.max(global, info.afterCastMs);
     return {
       key: i + 1,
       skill,
-      locked: level < skill.unlockLevel,
+      level,
+      locked: false,
       cooldownMs,
-      cooldownFraction: own >= global ? (skill.cooldownMs > 0 ? Math.min(1, own / skill.cooldownMs) : 0) : Math.min(1, global / GLOBAL_COOLDOWN_MS),
+      cooldownFraction: total > 0 ? Math.min(1, cooldownMs / total) : 0,
     };
   });
 }
