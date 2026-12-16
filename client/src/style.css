@@ -73,6 +73,8 @@ input { font: inherit; }
 .label.tagged-other .label-name { color: #b9add0; }
 .floater-damage_taken { color: #ff6b6b; }
 .floater-heal { color: #8ff0a4; }
+.floater-crit { color: #ffb347; font-size: 18px; font-weight: 800; }
+.floater-miss { color: #b8c0d8; font-size: 13px; font-style: italic; }
 .floater-level_up { color: #f5d76e; font-size: 18px; }
 .floater-skill { color: #cfe3ff; font-size: 13px; font-weight: 600; }
 
@@ -152,7 +154,7 @@ input { font: inherit; }
   flex-direction: column; border-radius: 10px; background: #232a3dee; box-shadow: 0 10px 30px #0008; z-index: 4; }
 .win-auto { right: auto; left: 50%; transform: translateX(-50%); top: 70px; width: 400px; }
 .win-character { right: auto; left: 10px; top: 140px; width: 260px; }
-.win-inventory { width: 360px; }
+.win-inventory { width: 420px; }
 .win-title { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px;
   border-bottom: 1px solid #3a4360; font-weight: 700; }
 .win-close { padding: 0 8px; background: transparent; color: #c9d1e0; font-size: 18px; }
@@ -186,10 +188,11 @@ input { font: inherit; }
 .stats th { text-align: left; font-weight: 500; color: #a8b1c7; padding: 3px 0; }
 .stats td { text-align: right; padding: 3px 0 3px 8px; }
 .plus { padding: 0 8px; }
-.equip-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.equip-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
 .equip-slot { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 5px 6px;
   background: #2b3247; color: #e8ecf4; border: 1px solid #4a5370; font-weight: 500; font-size: 12px; text-align: left; }
 .equip-slot small { color: #8d97b0; font-size: 10px; }
+.equip-slot { border-radius: 4px; cursor: pointer; }
 .equip-slot.empty { opacity: 0.5; cursor: default; }
 .inv-list { display: flex; flex-direction: column; gap: 3px; }
 .inv-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: #2b3247; color: #e8ecf4;
@@ -202,6 +205,27 @@ input { font: inherit; }
 .inv-item .new { font-size: 10px; padding: 0 5px; border-radius: 6px; background: #f0c44c; color: #1b2030; }
 .inv-kind { color: #8d97b0; font-size: 10px; }
 .inv-item:disabled { opacity: 1; }
+.inv-item.unwearable .item-name { opacity: 0.6; }
+
+/* Itémisation (contrat 2.9) : actions de ligne et forge */
+.inv-acts { display: inline-flex; gap: 3px; flex-wrap: wrap; }
+.inv-act { padding: 1px 6px; font-size: 11px; font-weight: 600; background: #3a4360; color: #e8ecf4; }
+.inv-act.danger { background: #5a3a3a; }
+.inv-act.armed { background: #c0563d; color: #fff; }
+.inv-act:disabled { opacity: 0.4; cursor: default; }
+.win-forge { width: 460px; }
+.forge-filter { display: block; margin: 4px 0 8px; font-size: 12px; color: #a8b1c7; }
+.forge-list { display: flex; flex-direction: column; gap: 4px; }
+.forge-row { padding: 6px 8px; background: #2b3247; border-radius: 4px; border-left: 4px solid #4a5370; }
+.forge-row.ready { border-left-color: #6fcf97; }
+.forge-head { display: flex; gap: 6px; align-items: baseline; }
+.forge-mats { display: block; margin: 3px 0; color: #9aa4b8; }
+.forge-mats .missing, .forge-head .missing { color: #e57373; }
+.forge-mats .ok { color: #8ff0a4; }
+.forge-opts { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.forge-opts select { font-size: 11px; background: #1b2030; color: #e8ecf4; border: 1px solid #4a5370; }
+.craft-btn { padding: 2px 10px; }
+.craft-btn:disabled { opacity: 0.45; cursor: default; }
 
 /* Chat à onglets */
 .chat-tabs { display: flex; gap: 4px; }
@@ -225,6 +249,9 @@ input { font: inherit; }
 /* Contrat 2.1 : rôle, renforts, monstres qui rentrent, inventaire plein */
 .role-choice { display: flex; gap: 4px; align-items: center; margin: 4px 0 6px; flex-wrap: wrap; }
 .stats td.assigned { color: #8d97b0; font-size: 11px; }
+.pf-buffs .buff.cast { color: #cfe3ff; }
+.pf-buffs .buff.sit { color: #8ff0a4; }
+.stats.derived { margin-top: 6px; border-top: 1px solid #ffffff1a; }
 .pf-buffs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
 .pf-buffs .buff { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #2e4a33; color: #b9f0c4; }
 .label.evading .label-name { color: #9aa3b5; font-style: italic; }

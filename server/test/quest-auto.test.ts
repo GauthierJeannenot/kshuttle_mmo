@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { NPC } from "../../shared/protocol.ts";
-import { newCharacterData, type CharacterData } from "../src/character.ts";
+import { createItem, newCharacterData, type CharacterData } from "../src/character.ts";
+import { botAllocate } from "./sim-helpers.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { currentQuest, questTarget } from "../src/quests.ts";
 import { parseClientMessage } from "../src/validate.ts";
@@ -64,6 +65,8 @@ class MultiWorld {
 function strongStriker(): CharacterData {
   const data = newCharacterData("town", zoneFromDef(ZONES.find((z) => z.id === "town")!).playerSpawn, "hunter");
   data.level = 5;
+  botAllocate(data);
+  data.equipment.weapon = createItem("ash_blade");
   return data;
 }
 

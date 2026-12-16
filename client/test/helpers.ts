@@ -1,4 +1,4 @@
-import type { EntityState, HuntInfo, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
+import type { EntityState, EquipInfo, HuntInfo, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
 import { PROTOCOL_VERSION } from "../../shared/protocol";
 
 /** Paliers de chasse de test : cycle de 20 victoires, +25 % par cycle. */
@@ -24,7 +24,7 @@ export function openZone(width = 20, height = 20, walls: [number, number][] = []
     tiles.push(row);
   }
   for (const [x, y] of walls) tiles[y]![x] = 1;
-  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, hunt: HUNT }] };
+  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, level: 1, element: "dark", elementLevel: 1, race: "demon", size: "small", aggressive: false, assist: false, immobile: false, boss: false, hunt: HUNT }] };
 }
 
 export function entity(id: string, x: number, y: number, extra: Partial<EntityState> = {}): EntityState {
@@ -36,12 +36,12 @@ export function monster(id: string, x: number, y: number, type = "imp", extra: P
 }
 
 export const SKILLS: SkillInfo[] = [
-  { id: "strike", name: "Frappe", role: "guardian", build: null, unlockLevel: 1, range: 1.5, cooldownMs: 1000, target: "enemy", description: "" },
-  { id: "bash", name: "Coup de bouclier", role: "guardian", build: "bulwark", unlockLevel: 1, range: 1.5, cooldownMs: 5000, target: "enemy", description: "" },
-  { id: "oak", name: "Endurance", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", description: "" },
-  { id: "arrow", name: "Flèche", role: "striker", build: null, unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", description: "" },
-  { id: "mend", name: "Soin", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 3000, target: "ally", description: "" },
-  { id: "thunder", name: "Marteau", role: "guardian", build: "thunder", unlockLevel: 1, range: 1.5, cooldownMs: 6000, target: "enemy", description: "" },
+  { id: "strike", name: "Frappe", role: "guardian", build: null, unlockLevel: 1, range: 1.5, cooldownMs: 1000, target: "enemy", castMs: 0, basic: true, description: "" },
+  { id: "bash", name: "Coup de bouclier", role: "guardian", build: "bulwark", unlockLevel: 1, range: 1.5, cooldownMs: 5000, target: "enemy", castMs: 0, description: "" },
+  { id: "oak", name: "Endurance", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", castMs: 0, description: "" },
+  { id: "arrow", name: "Flèche", role: "striker", build: null, unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", castMs: 0, description: "" },
+  { id: "mend", name: "Soin", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 3000, target: "ally", castMs: 0, description: "" },
+  { id: "thunder", name: "Marteau", role: "guardian", build: "thunder", unlockLevel: 1, range: 1.5, cooldownMs: 6000, target: "enemy", castMs: 0, description: "" },
 ];
 
 export function selfState(extra: Partial<SelfState> = {}): SelfState {
@@ -55,10 +55,30 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     build: "bulwark",
     questsTaken: false,
     questAuto: false,
-    stats: { maxHp: 100, attack: 10, defense: 3, power: 5, heal: 5 },
-    assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
+    attributes: { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 },
+    attributeBonus: { str: 0, agi: 0, vit: 0, int: 0, dex: 0, luk: 0 },
+    derived: {
+      maxHp: 100,
+      atk: 10,
+      weaponAtk: 15,
+      matkMin: 1,
+      matkMax: 1,
+      def: 3,
+      defSoft: 1,
+      mdef: 0,
+      mdefSoft: 1,
+      hit: 2,
+      flee: 2,
+      perfectDodge: 11,
+      crit: 13,
+      aspd: 150,
+      attackDelayMs: 1000,
+      castPct: 99,
+    },
     unspentPoints: 0,
-    autoCombat: { enabled: false, config: { skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null }, target: null },
+    casting: null,
+    sitting: false,
+    autoCombat: { enabled: false, config: { skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null, restBelowPct: 50 }, target: null },
     equipment: {},
     wornElsewhere: [],
     cooldownsUntil: {},
@@ -75,7 +95,29 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
 }
 
 export function item(uid: string, extra: Partial<ItemInstance> = {}): ItemInstance {
-  return { uid, def: `def-${uid}`, name: uid, kind: "material", rarity: "common", quantity: 1, ...extra };
+  return { uid, def: `def-${uid}`, name: uid, kind: "material", rarity: "common", quantity: 1, value: 10, ...extra };
+}
+
+/** Équipement de test (contrat 2.9) : emplacements, bonus total, sans raffinage ni affixe par défaut. */
+export function gear(uid: string, locations: EquipInfo["locations"], total: EquipInfo["total"], extra: Partial<EquipInfo> = {}, item_: Partial<ItemInstance> = {}): ItemInstance {
+  return item(uid, {
+    kind: "equipment",
+    value: 100,
+    equip: {
+      locations,
+      builds: ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"],
+      minLevel: 1,
+      tier: 1,
+      bonus: {},
+      refine: 0,
+      affixes: [],
+      souls: [],
+      total,
+      affixCost: { currency: 20, materials: [{ item: "mat", name: "Matériau", quantity: 2 }] },
+      ...extra,
+    },
+    ...item_,
+  });
 }
 
 export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>> = {}): ServerMessage {
@@ -88,11 +130,11 @@ export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>>
     skills: SKILLS,
     self: selfState(),
     inventory: [],
-    pointValues: { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 },
     inventorySize: 100,
     shop: [],
     storage: [],
     storageSize: 100,
+    recipes: [],
     ...extra,
   };
 }

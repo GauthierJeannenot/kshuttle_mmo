@@ -18,9 +18,9 @@ import {
   type ServerMessage,
   type ZoneId,
 } from "../../shared/protocol.ts";
-import { newCharacterData } from "./character.ts";
+import { starterCharacterData } from "./character.ts";
 import { config } from "./config.ts";
-import { DEFAULT_BUILD, STAT_PER_POINT } from "./content/progression.ts";
+import { DEFAULT_BUILD } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
@@ -211,6 +211,7 @@ export class GameServer {
         const s = this.byPlayer.get(to);
         if (s) this.send(s, msg);
       }
+      for (const msg of world.drainAnnouncements()) this.broadcastAll(msg);
     }
     for (const world of this.worlds.values()) {
       for (const t of world.drainTransfers()) this.transfer(world, t);
@@ -392,7 +393,7 @@ export class GameServer {
     let token = msg.token;
     if (!record) {
       // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
-      const created = await this.store.create(msg.name, newCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
+      const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
       record = created.record;
       token = created.token;
     }
@@ -427,8 +428,8 @@ export class GameServer {
       skills: skillInfos(),
       self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,
-      pointValues: { ...STAT_PER_POINT },
       inventorySize: config.player.inventorySlots,
+      recipes: world.recipesFor(player.id),
       shop: shopOffers(),
       storage: player.data.storage,
       storageSize: config.player.storageSlots,
@@ -470,8 +471,11 @@ export class GameServer {
       case "unequip":
         reply("unequip", w.unequipItem(player.id, msg.slot));
         return;
-      case "assign_points":
-        reply("assign_points", w.assignPoints(player.id, msg.stat, msg.points));
+      case "raise_attribute":
+        reply("raise_attribute", w.raiseAttribute(player.id, msg.attribute, msg.amount));
+        return;
+      case "sit":
+        reply("sit", w.sit(player.id, msg.sitting));
         return;
       case "set_build":
         reply("set_build", w.setBuild(player.id, msg.build));
@@ -493,6 +497,21 @@ export class GameServer {
         return;
       case "quest_take":
         reply("quest_take", w.takeQuests(player.id));
+        return;
+      case "craft":
+        reply("craft", w.craft(player.id, msg.recipe, msg.stars, msg.element));
+        return;
+      case "refine":
+        reply("refine", w.refine(player.id, msg.item));
+        return;
+      case "forge_affix":
+        reply("forge_affix", w.forgeAffix(player.id, msg.item));
+        return;
+      case "insert_soul":
+        reply("insert_soul", w.insertSoul(player.id, msg.soul, msg.item));
+        return;
+      case "salvage":
+        reply("salvage", w.salvage(player.id, msg.item, msg.quantity));
         return;
       case "quest_auto":
         reply("quest_auto", w.setQuestAuto(player.id, msg.enabled));
@@ -624,7 +643,7 @@ export class GameServer {
         build: p.data.build,
         zone: s.world.zone.info.id,
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
-        maxHp: s.world.effectiveStats(p).maxHp,
+        maxHp: s.world.maxHpOf(p),
       });
     }
     return { leader: party.leader, members };

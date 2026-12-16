@@ -18,8 +18,10 @@ const oneOf =
   (...values: string[]): Check =>
   (v) =>
     typeof v === "string" && values.includes(v);
-const STAT = oneOf("maxHp", "attack", "defense", "power", "heal");
-const SLOT = oneOf("weapon", "head", "body", "hands", "feet", "accessory");
+const ATTRIBUTE = oneOf("str", "agi", "vit", "int", "dex", "luk");
+const isPct = nullOr((x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 99);
+const SLOT = oneOf("head_top", "head_mid", "head_low", "armor", "weapon", "shield", "garment", "shoes", "accessory_1", "accessory_2");
+const ELEMENT = oneOf("neutral", "water", "earth", "fire", "wind", "poison", "holy", "dark", "ghost", "undead");
 // eslint-disable-next-line no-control-regex
 const hasControl = (s: string) => /[\u0000-\u001f\u007f-\u009f]/.test(s);
 
@@ -44,7 +46,8 @@ const isConfig: Check = (v) =>
   exactKeys(v, {
     skillOrder: (x) => Array.isArray(x) && x.every(isStr),
     targets: (x) => x === "all" || (Array.isArray(x) && x.every(isStr)),
-    potionBelowPct: nullOr((x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 99),
+    potionBelowPct: isPct,
+    restBelowPct: isPct,
   }) === null;
 
 const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[] }> = {
@@ -57,7 +60,8 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   auto_config: { shape: { t: isStr, config: isConfig } },
   equip: { shape: { t: isStr, item: isStr } },
   unequip: { shape: { t: isStr, slot: SLOT } },
-  assign_points: { shape: { t: isStr, stat: STAT, points: isNum } },
+  raise_attribute: { shape: { t: isStr, attribute: ATTRIBUTE, amount: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 98 } },
+  sit: { shape: { t: isStr, sitting: isBool } },
   set_build: { shape: { t: isStr, build: oneOf("bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie") } },
   use_item: { shape: { t: isStr, item: isStr } },
   buy: { shape: { t: isStr, item: isStr, quantity: isNum } },
@@ -71,6 +75,11 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   party_answer: { shape: { t: isStr, from: isStr, accept: isBool } },
   party_leave: { shape: { t: isStr } },
   party_kick: { shape: { t: isStr, name: isStr } },
+  craft: { shape: { t: isStr, recipe: isStr, stars: isNum, element: ELEMENT }, optional: ["element"] },
+  refine: { shape: { t: isStr, item: isStr } },
+  forge_affix: { shape: { t: isStr, item: isStr } },
+  insert_soul: { shape: { t: isStr, soul: isStr, item: isStr } },
+  salvage: { shape: { t: isStr, item: isStr, quantity: isNum } },
   ping: { shape: { t: isStr, clientTime: isNum } },
 };
 

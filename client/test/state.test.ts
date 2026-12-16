@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { GameState, FLOATER_LIFETIME_MS, NOTICE_LIFETIME_MS, errorText } from "../src/game/state";
 import { parseServerMessage } from "../src/net/messages";
-import { entity, HUNT, item, monster, openZone, selfState, snapshot, welcome } from "./helpers";
+import { entity, item, monster, openZone, selfState, snapshot, welcome } from "./helpers";
 
 function ready() {
   const onToken = vi.fn();
@@ -42,16 +42,15 @@ describe("welcome et instantanés", () => {
   it("types de monstres : ceux de la zone (contrat 2.1), même s'ils n'ont pas encore été vus", () => {
     const { s } = ready();
     expect([...s.monsterTypes.keys()]).toEqual(["imp"]);
-    expect(s.monsterTypes.get("imp")).toEqual({ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, hunt: HUNT });
+    expect(s.monsterTypes.get("imp")).toEqual(openZone().monsterTypes[0]);
     s.handle(snapshot(1, [monster("c", 7, 7, "wolf")]), 0);
     expect([...s.monsterTypes.keys()]).toEqual(["imp"]);
     s.handle({ t: "zone_change", zone: { ...openZone(10, 10), id: "autre", monsterTypes: [] } }, 0);
     expect(s.monsterTypes.size).toBe(0);
   });
 
-  it("welcome : valeur des points et taille de l'inventaire", () => {
+  it("welcome : taille de l'inventaire", () => {
     const { s } = ready();
-    expect(s.pointValues.maxHp).toBe(8);
     expect(s.inventorySize).toBe(100);
   });
 
@@ -195,6 +194,25 @@ describe("nouveaux messages du contrat v2", () => {
     expect(s.chat.at(-1)?.text).toContain("niveau 2");
   });
 
+  it("événements 2.7 : critique, raté, esquive parfaite, incantation", () => {
+    const { s } = ready();
+    s.handle(snapshot(1, [entity("me", 3, 3), monster("m1", 4, 3)]), 0);
+    s.handle({ t: "event", kind: "damage", target: "m1", source: "me", amount: 40, crit: true }, 0);
+    s.handle({ t: "event", kind: "miss", target: "m1", source: "me", skill: "strike" }, 0);
+    s.handle({ t: "event", kind: "miss", target: "me", source: "m1", perfect: true }, 0);
+    s.handle({ t: "event", kind: "cast", source: "me", target: "m1", skill: "bash", until: 5000 }, 0);
+    expect(s.floaters.map((f) => [f.kind, f.text])).toEqual([
+      ["crit", "-40 !"],
+      ["miss", "Raté"],
+      ["miss", "Esquive !"],
+      ["skill", "Coup de bouclier…"],
+    ]);
+    // Le décodeur accepte un `cast` sans cible et refuse un `self` sans attributs.
+    expect(parseServerMessage(JSON.stringify({ t: "event", kind: "cast", source: "me", target: null, skill: "oak", until: 1 }))).not.toBeNull();
+    const { attributes: _a, ...noAttributes } = selfState();
+    expect(parseServerMessage(JSON.stringify({ t: "self", self: noAttributes }))).toBeNull();
+  });
+
   it("événement skill : nom affiché pour les compétences longues seulement", () => {
     const { s } = ready();
     s.handle(snapshot(1, [entity("me", 3, 3), monster("m1", 4, 3)]), 0);
@@ -272,5 +290,25 @@ describe("décodage des trames", () => {
     expect(parseServerMessage(JSON.stringify({ t: "chat", from: "a", text: "b" }))).toBeNull(); // sans canal
     expect(parseServerMessage(JSON.stringify({ t: "self", self: { level: 1 } }))).toBeNull();
     expect(parseServerMessage(JSON.stringify([1, 2]))).toBeNull();
+  });
+});
+
+describe("itémisation (contrat 2.9)", () => {
+  it("forge, raffinage, affixes, recyclage : notifications ; annonces dans le chat", () => {
+    const { s } = ready();
+    const blade = item("w1", { name: "Lame", kind: "equipment" });
+    s.handle(parseServerMessage(JSON.stringify({ t: "craft_result", recipe: "ash_blade", success: true, chance: 71, item: blade }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "craft_result", recipe: "ash_blade", success: false, chance: 12 }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "refine_result", item: "w1", name: "Lame", success: false, refine: 7, destroyed: true }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "salvage_result", currency: 42 }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "announce", kind: "refine_success", player: "Sigrid", item: "Lame", refine: 10 }))!, 0);
+    expect(s.notices.map((n) => n.text)).toEqual([
+      "Forgé (71 %) : Lame",
+      "Échec de la forge (12 %) : ash_blade, composants perdus",
+      "Raffinage raté : Lame est détruit",
+      "Recyclage : +42 ◉",
+    ]);
+    expect(s.chat.at(-1)?.text).toBe("Sigrid a raffiné Lame à +10 !");
+    expect(parseServerMessage(JSON.stringify({ t: "salvage_result" }))).toBeNull();
   });
 });

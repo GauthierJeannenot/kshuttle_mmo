@@ -4,16 +4,25 @@
  * le contenu du jeu, que le vrai serveur définira.
  */
 import {
+  AFFIXES,
   BUILD_ROLE,
-  type EquipSlot,
+  FORGE_STAR_ATK,
+  REFINE,
+  type Affix,
+  type Element,
+  type EquipInfo,
+  type EquipLocation,
+  type Recipe,
+  type WeaponType,
   type ItemInstance,
   type MonsterTypeId,
+  type MonsterTypeInfo,
   type Rarity,
   type HuntInfo,
   type Build,
   type ShopOffer,
   type SkillInfo,
-  type StatName,
+  type StatKey,
   type ZoneInfo,
 } from "../../../shared/protocol";
 
@@ -38,7 +47,15 @@ export function makeZone(): ZoneInfo {
   for (let x = 8; x < 17; x++) tiles[8]![x] = 1;
   for (let y = 8; y < 15; y++) tiles[y]![8] = 1;
   for (let y = 18; y < 30; y++) tiles[y]![30] = 1;
-  const monsterTypes = MONSTER_TYPES.map((t) => ({ id: t.id, name: t.name, minLevel: t.minLevel, maxLevel: t.maxLevel, hunt: mockHunt(t) }));
+  const monsterTypes = MONSTER_TYPES.map((t) => ({
+    id: t.id,
+    name: t.name,
+    minLevel: t.minLevel,
+    maxLevel: t.maxLevel,
+    level: t.minLevel,
+    ...t.traits,
+    hunt: mockHunt(t),
+  }));
   return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles, monsterTypes };
 }
 
@@ -57,7 +74,11 @@ export interface MonsterType {
   /** Matériau lâché. */
   material: { def: string; name: string; rarity: Rarity };
   soul: { def: string; name: string; rarity: Rarity };
+  /** Élément, race, taille et comportement (contrat 2.8). */
+  traits: Pick<MonsterTypeInfo, "element" | "elementLevel" | "race" | "size" | "aggressive" | "assist" | "immobile" | "boss">;
 }
+
+const PASSIVE = { aggressive: false, assist: false, immobile: false, boss: false };
 
 export const MONSTER_TYPES: MonsterType[] = [
   {
@@ -69,6 +90,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 18, y: 22, r: 9 },
     material: { def: "mat_bark", name: "Écorce noueuse", rarity: "common" },
     soul: { def: "soul_moss_imp", name: "Âme de lutin des mousses", rarity: "rare" },
+    traits: { element: "earth", elementLevel: 1, race: "plant", size: "small", ...PASSIVE },
   },
   {
     id: "pale_draugr",
@@ -79,6 +101,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 36, y: 10, r: 8 },
     material: { def: "mat_grave_dust", name: "Poussière de tertre", rarity: "uncommon" },
     soul: { def: "soul_pale_draugr", name: "Âme de draugr pâle", rarity: "epic" },
+    traits: { element: "undead", elementLevel: 1, race: "undead", size: "medium", ...PASSIVE, aggressive: true },
   },
   {
     id: "ash_wolf",
@@ -89,6 +112,7 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 38, y: 27, r: 7 },
     material: { def: "mat_ash_fang", name: "Croc de cendre", rarity: "uncommon" },
     soul: { def: "soul_ash_wolf", name: "Âme de loup de cendre", rarity: "epic" },
+    traits: { element: "fire", elementLevel: 1, race: "brute", size: "medium", ...PASSIVE, assist: true },
   },
   {
     id: "rime_boar",
@@ -99,20 +123,21 @@ export const MONSTER_TYPES: MonsterType[] = [
     area: { x: 10, y: 6, r: 5 },
     material: { def: "mat_rime_shard", name: "Éclat de givre", rarity: "rare" },
     soul: { def: "soul_rime_boar", name: "Âme de sanglier de givre", rarity: "legendary" },
+    traits: { element: "water", elementLevel: 2, race: "brute", size: "large", ...PASSIVE },
   },
 ];
 
 export function monsterStats(level: number) {
-  return { maxHp: 30 + 16 * level, attack: 3 + 2 * level, defense: Math.floor(level / 2), xp: 10 + 7 * level };
+  return { maxHp: 30 + 16 * level, attack: 3 + 2 * level, defense: Math.floor(level / 2), flee: level + Math.floor(level / 2), xp: 10 + 7 * level };
 }
 
 // --- Compétences ----------------------------------------------------------------
 
 /** Effet d'une compétence dans le factice. */
 export interface SkillEffect {
-  /** Multiplicateur de dégâts (attaque ou puissance selon `scales`). */
+  /** Multiplicateur de dégâts (ATK ou MATK selon `scales`). */
   damage?: number;
-  /** Soin : multiplicateur de la statistique `heal`. */
+  /** Soin : multiplicateur du soin de base (niveau et INT). */
   heal?: number;
   scales?: "attack" | "power";
   /** Rayon d'effet autour de la cible (dégâts de zone). */
@@ -124,7 +149,7 @@ export interface SkillEffect {
  * Plus court que le vrai contenu du serveur, mais même règle : un build utilise les siennes et le
  * tronc commun de son rôle.
  */
-const SKILL_SOURCES: (Omit<SkillInfo, "description"> & { effect: SkillEffect })[] = [
+const SKILL_SOURCES: (Omit<SkillInfo, "description" | "castMs"> & { effect: SkillEffect })[] = [
   // Gardien : tronc commun
   { id: "guard_strike", name: "Coup de hache", role: "guardian", build: null, unlockLevel: 1, range: 1.6, cooldownMs: 900, target: "enemy", effect: { damage: 1, scales: "attack" } },
   { id: "guard_oak", name: "Endurance du chêne", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", effect: { heal: 4 } },
@@ -152,12 +177,21 @@ const SKILL_SOURCES: (Omit<SkillInfo, "description"> & { effect: SkillEffect })[
 /** Description chiffrée générée depuis l'effet (contrat 2.1). */
 function describe(e: SkillEffect): string {
   const parts: string[] = [];
-  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * 100)} % ${e.scales === "power" ? "de la puissance" : "de l'attaque"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
-  if (e.heal) parts.push(`Rend ${e.heal} × le soin en PV.`);
+  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * 100)} % ${e.scales === "power" ? "de la MATK" : "de l'ATK"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
+  if (e.heal) parts.push(`Rend ${e.heal} × le soin de base (niveau et INT) en PV.`);
   return parts.join(" ");
 }
 
-export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map((s) => ({ ...s, description: describe(s.effect) }));
+/** Attaques normales (au rythme de l'ASPD) et incantations du factice (contrat 2.7). */
+const BASIC = new Set(["guard_strike", "strike_arrow", "support_spark"]);
+const CAST_MS: Record<string, number> = { strike_rain: 1500, support_mend: 1000 };
+
+export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map((s) => ({
+  ...s,
+  castMs: CAST_MS[s.id] ?? 0,
+  ...(BASIC.has(s.id) ? { basic: true } : {}),
+  description: describe(s.effect),
+}));
 
 export function skillInfo(s: (typeof SKILLS)[number]): SkillInfo {
   const { effect: _effect, ...info } = s;
@@ -187,27 +221,66 @@ export function mockHunt(t: MonsterType): HuntInfo {
   };
 }
 
-export const ALLOY = { def: "mock_alloy", name: "Alliage", rarity: "rare" as Rarity };
+export const ALLOY = { def: "alloy", name: "Alliage", rarity: "rare" as Rarity };
 
-// --- Objets ------------------------------------------------------------------------
+// --- Objets (contrat 2.9 : dix emplacements, objets fixes, raffinage, affixes, âmes) -------------
 
 export interface EquipmentDef {
   def: string;
   name: string;
-  slot: EquipSlot;
-  base: Partial<Record<StatName, number>>;
+  locations: EquipLocation[];
+  builds: Build[];
+  minLevel: number;
+  tier: number;
+  bonus: Partial<Record<StatKey, number>>;
+  weapon?: { type: WeaponType; level: 1 | 2 | 3 | 4; atk: number };
+  def_?: number;
+  slots: number;
+  value: number;
 }
 
+const ALL: Build[] = ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"];
+
 export const EQUIPMENT: EquipmentDef[] = [
-  { def: "eq_ash_axe", name: "Hache de frêne", slot: "weapon", base: { attack: 5 } },
-  { def: "eq_yew_bow", name: "Arc d'if", slot: "weapon", base: { attack: 4, power: 1 } },
-  { def: "eq_hide_cap", name: "Casque de cuir", slot: "head", base: { defense: 2, maxHp: 10 } },
-  { def: "eq_ring_mail", name: "Broigne d'anneaux", slot: "body", base: { defense: 4, maxHp: 20 } },
-  { def: "eq_horn_gloves", name: "Gants de corne", slot: "hands", base: { attack: 1, defense: 1 } },
-  { def: "eq_heath_boots", name: "Bottes de lande", slot: "feet", base: { defense: 1, maxHp: 8 } },
-  { def: "eq_rune_ring", name: "Anneau runique", slot: "accessory", base: { power: 2, heal: 2 } },
+  { def: "eq_ash_sword", name: "Épée de frêne", locations: ["weapon"], builds: ["bulwark", "valkyrie"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "sword_1h", level: 1, atk: 25 }, slots: 3, value: 50 },
+  { def: "eq_ash_axe", name: "Hache de frêne", locations: ["weapon"], builds: ["thunder"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "axe_2h", level: 1, atk: 60 }, slots: 2, value: 80 },
+  { def: "eq_yew_bow", name: "Arc d'if", locations: ["weapon"], builds: ["hunter"], minLevel: 1, tier: 1, bonus: { dex: 1 }, weapon: { type: "bow", level: 1, atk: 20 }, slots: 2, value: 60 },
+  { def: "eq_rowan_staff", name: "Bâton de sorbier", locations: ["weapon"], builds: ["runecaster", "volva"], minLevel: 1, tier: 1, bonus: { matkPct: 15 }, weapon: { type: "staff", level: 1, atk: 15 }, slots: 3, value: 40 },
+  { def: "eq_linden_buckler", name: "Rondache de tilleul", locations: ["shield"], builds: ["bulwark", "valkyrie", "volva"], minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 30 },
+  { def: "eq_hide_cap", name: "Casque de cuir", locations: ["head_top"], builds: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 40 },
+  { def: "eq_bone_mask", name: "Masque d'os", locations: ["head_mid", "head_low"], builds: ALL, minLevel: 1, tier: 1, bonus: { int: 1 }, slots: 0, value: 30 },
+  { def: "eq_ring_mail", name: "Broigne d'anneaux", locations: ["armor"], builds: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 4, slots: 1, value: 90 },
+  { def: "eq_wool_cloak", name: "Cape de laine", locations: ["garment"], builds: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 1, slots: 1, value: 30 },
+  { def: "eq_heath_boots", name: "Bottes de lande", locations: ["shoes"], builds: ALL, minLevel: 1, tier: 1, bonus: { agi: 1 }, def_: 1, slots: 1, value: 35 },
+  { def: "eq_rune_ring", name: "Anneau runique", locations: ["accessory"], builds: ALL, minLevel: 1, tier: 1, bonus: { int: 1, dex: 1 }, slots: 1, value: 60 },
 ];
 
+/** Arme de départ de chaque build dans le factice. */
+export function starterWeapon(build: Build): EquipmentDef {
+  return EQUIPMENT.find((e) => e.weapon && e.builds.includes(build))!;
+}
+
+/** Âmes du factice : emplacement, description, bonus. */
+export const SOULS: Record<string, { location: EquipLocation; description: string; bonus: Partial<Record<StatKey, number>> }> = {
+  soul_moss_imp: { location: "armor", description: "Armure : CHA +2.", bonus: { luk: 2 } },
+  soul_pale_draugr: { location: "shoes", description: "Chaussures : PV max +10 %.", bonus: { maxHpPct: 10 } },
+  soul_ash_wolf: { location: "weapon", description: "Arme : ATK +5.", bonus: { atk: 5 } },
+  soul_rime_boar: { location: "accessory", description: "Accessoire : DEX +3.", bonus: { dex: 3 } },
+};
+
+export interface MockEquipState {
+  refine: number;
+  affixes: Affix[];
+  souls: Array<string | null>;
+  stars?: number;
+  element?: Element;
+  crafter?: string;
+}
+
+/** Composants d'une recette du factice : matériau des monstres et monnaie. */
+export const RECIPE_MATERIALS: Array<{ item: string; name: string; quantity: number }> = [
+  { item: "mat_bark", name: "Écorce noueuse", quantity: 3 },
+];
 export const POTION = {
   def: "cons_sap_potion",
   name: "Potion de sève",
@@ -223,41 +296,118 @@ export const SHOP: ShopOffer[] = [{ item: POTION.def, name: POTION.name, descrip
 /** Monnaie de départ d'un personnage du factice (pour essayer la boutique sans chasser). */
 export const START_CURRENCY = 120;
 
-const RARITY_WEIGHTS: [Rarity, number][] = [
-  ["common", 55],
-  ["uncommon", 28],
-  ["rare", 12],
-  ["epic", 4],
-  ["legendary", 1],
-];
-const RARITY_BONUS: Record<Rarity, number> = { common: 0, uncommon: 2, rare: 4, epic: 7, legendary: 11 };
-
-export function rollRarity(rand = Math.random): Rarity {
-  let r = rand() * 100;
-  for (const [rarity, w] of RARITY_WEIGHTS) {
-    if ((r -= w) < 0) return rarity;
-  }
-  return "common";
-}
-
 let uidSeq = 1;
 export function newUid(): string {
   return `it${uidSeq++}`;
 }
 
-/** Équipement : statistiques de base fixes + bonus aléatoire selon la rareté, additionnés. */
-export function makeEquipment(def: EquipmentDef, rarity: Rarity, rand = Math.random): ItemInstance {
-  const stats: Partial<Record<StatName, number>> = { ...def.base };
-  const keys = Object.keys(def.base) as StatName[];
-  for (let i = 0; i < RARITY_BONUS[rarity]; i++) {
-    const k = keys[Math.floor(rand() * keys.length)]!;
-    stats[k] = (stats[k] ?? 0) + (k === "maxHp" ? 5 : 1);
+function addInto(into: Partial<Record<StatKey, number>>, from: Partial<Record<StatKey, number>> | undefined): void {
+  for (const [k, v] of Object.entries(from ?? {}) as Array<[StatKey, number]>) into[k] = (into[k] ?? 0) + v;
+}
+
+/** Équipement à partir de sa définition et de son état (raffinage, affixes, âmes). */
+export function makeEquipment(def: EquipmentDef, state: MockEquipState = { refine: 0, affixes: [], souls: [] }, uid = newUid()): ItemInstance {
+  const total: Partial<Record<StatKey, number>> = { ...def.bonus };
+  if (def.weapon) total.atk = (total.atk ?? 0) + def.weapon.atk + state.refine * REFINE.weapon[def.weapon.level].atkPerLevel + FORGE_STAR_ATK[state.stars ?? 0]!;
+  else if (def.def_ || state.refine) total.def = (total.def ?? 0) + (def.def_ ?? 0) + Math.round(state.refine * REFINE.armor.defPerLevel);
+  for (const a of state.affixes) addInto(total, { [a.stat]: a.value });
+  for (const s of state.souls) if (s) addInto(total, SOULS[s]?.bonus);
+  let best = 0;
+  const ranks: Rarity[] = ["common", "uncommon", "rare", "epic", "legendary"];
+  for (const a of state.affixes) best = Math.max(best, ranks.indexOf(a.rarity));
+  const equip: EquipInfo = {
+    locations: [...def.locations],
+    builds: [...def.builds],
+    minLevel: def.minLevel,
+    tier: def.tier,
+    bonus: { ...def.bonus },
+    refine: state.refine,
+    affixes: state.affixes.map((a) => ({ ...a })),
+    souls: state.souls.map((s) => (s ? { def: s, name: SOUL_NAMES[s] ?? s } : null)),
+    total,
+    affixCost: { currency: 20 * def.tier * def.tier, materials: [{ item: "mat_bark", name: "Écorce noueuse", quantity: 2 }] },
+  };
+  if (def.weapon) {
+    equip.weapon = { ...def.weapon };
+    if (state.element) equip.weapon.element = state.element;
+    if (state.stars) equip.weapon.stars = state.stars;
+    if (state.crafter) equip.weapon.crafter = state.crafter;
   }
-  return { uid: newUid(), def: def.def, name: def.name, kind: "equipment", rarity, quantity: 1, slot: def.slot, stats };
+  if (def.def_) equip.def = def.def_;
+  return { uid, def: def.def, name: def.name, kind: "equipment", rarity: ranks[best]!, quantity: 1, value: state.souls.length > 0 ? def.value * 2 : def.value, equip };
+}
+
+/** État d'un équipement existant. */
+export function equipStateOf(item: ItemInstance): MockEquipState {
+  const e = item.equip!;
+  return {
+    refine: e.refine,
+    affixes: e.affixes.map((a) => ({ ...a })),
+    souls: e.souls.map((s) => s?.def ?? null),
+    ...(e.weapon?.stars ? { stars: e.weapon.stars } : {}),
+    ...(e.weapon?.element ? { element: e.weapon.element } : {}),
+    ...(e.weapon?.crafter ? { crafter: e.weapon.crafter } : {}),
+  };
+}
+
+/** Noms des âmes (pour les emplacements d'âme). */
+export const SOUL_NAMES: Record<string, string> = {};
+
+/** Recettes du factice : chaque équipement, ordinaire et à emplacements (composant de boss factice). */
+export function makeRecipes(level: number, dex: number, luk: number): Recipe[] {
+  return EQUIPMENT.flatMap((def) => {
+    const bonus = def.weapon ? [0, 40, 20, 10][def.weapon.level]! : [0, 40, 20, 10, 0][def.tier]!;
+    const baseChance = Math.round(25 + 0.2 * level + 0.1 * (dex + luk) + bonus);
+    const normal: Recipe = {
+      id: def.def,
+      item: makeEquipment(def, undefined, `recipe:${def.def}`),
+      materials: RECIPE_MATERIALS.map((m) => ({ ...m })),
+      currency: Math.max(1, Math.round(def.value / 4)),
+      minLevel: def.minLevel,
+      slotted: false,
+      baseChance,
+    };
+    if (def.slots === 0) return [normal];
+    const slotted: Recipe = {
+      ...normal,
+      id: `${def.def}+slots`,
+      item: makeEquipment(def, { refine: 0, affixes: [], souls: Array.from({ length: def.slots }, () => null) }, `recipe:${def.def}+slots`),
+      materials: [...normal.materials, { item: "mock_boss_core", name: "Cœur de boss (factice)", quantity: 1 }],
+      currency: normal.currency * 2,
+      slotted: true,
+    };
+    return [normal, slotted];
+  });
+}
+
+/** Affixe aléatoire du factice (rareté 60/25/10/4/1 %). */
+export function rollAffix(def: EquipmentDef, taken: readonly StatKey[], rand = Math.random): Affix {
+  const pool = ((def.weapon ? ["str", "agi", "dex", "int", "luk", "atk", "hit", "crit"] : ["str", "agi", "vit", "int", "dex", "luk", "def", "flee"]) as StatKey[]).filter(
+    (s) => !taken.includes(s),
+  );
+  const stat = pool[Math.floor(rand() * pool.length)] ?? "str";
+  let r = rand() * 100;
+  let rarity: Rarity = "common";
+  for (const [k, w] of Object.entries(AFFIXES.rarityWeights) as Array<[Rarity, number]>) {
+    if ((r -= w) < 0) {
+      rarity = k;
+      break;
+    }
+  }
+  const units = { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 6 }[rarity];
+  return { stat, value: units * (stat === "atk" ? 3 : stat === "crit" ? 10 : 1), rarity };
 }
 
 export function makeStack(def: string, name: string, kind: ItemInstance["kind"], rarity: Rarity, quantity: number): ItemInstance {
-  const item: ItemInstance = { uid: newUid(), def, name, kind, rarity, quantity };
+  const item: ItemInstance = { uid: newUid(), def, name, kind, rarity, quantity, value: kind === "soul" ? 500 : def === POTION.def ? 15 : 10 };
   if (def === POTION.def) item.description = POTION.description;
+  const soul = SOULS[def];
+  if (soul) {
+    SOUL_NAMES[def] = name;
+    item.description = soul.description;
+    item.soul = { location: soul.location, description: soul.description };
+  }
   return item;
 }
+
+for (const t of MONSTER_TYPES) SOUL_NAMES[t.soul.def] = t.soul.name;

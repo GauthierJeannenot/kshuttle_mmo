@@ -12,8 +12,8 @@ import { RunObserver } from "./observables";
 
 const TOWN_NAME = "Askheimr, le Foyer du frêne";
 const GIVER_NAME = "Sigrún, la messagère";
-/** Aux niveaux 1-2, seules deux quêtes sont proposées (les monstres trop forts seuls sont écartés). */
-const LEVEL_1_QUESTS = 2;
+/** Au niveau 1, une seule quête est proposée : seul le vættelin (modèle Poring) est à la portée d'un niveau 1. */
+const LEVEL_1_QUESTS = 1;
 /** Délai pour faire toutes les quêtes : ~10 min chacune plus les trajets, avec de la marge. */
 const ALL_QUESTS_TIMEOUT = 45 * 60_000;
 
@@ -25,7 +25,8 @@ async function clickNpc(page: Page, name: string): Promise<void> {
   await page.mouse.click(box.x + box.width / 2, box.y + box.height + 12);
 }
 
-test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les rend toutes", async ({ page }) => {
+// @nuit : parcours en temps réel, lancé chaque nuit (workflow Nuit), jamais sur les PR.
+test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les rend toutes", { tag: "@nuit" }, async ({ page }) => {
   test.setTimeout(ALL_QUESTS_TIMEOUT + 5 * 60_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -43,6 +44,18 @@ test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les 
   // Apparition en ville, niveau 1.
   await expect(page.locator(".minimap .map-title")).toHaveText(TOWN_NAME, { timeout: 15_000 });
   await expect(page.locator(".label.is-self .label-name")).toHaveText(`${name} · 1`);
+
+  // Contrat 2.7 : répartir ses 48 points dans le panneau personnage (C), comme un joueur de Ragnarok.
+  // Maj + clic : +10 crans au plus, selon les points restants (FOR 1 → 11 → 20).
+  await page.keyboard.press("c");
+  const charWin = page.locator(".win-character");
+  await expect(charWin.locator(".points-left")).toContainText("48 points");
+  const strPlus = charWin.locator("table.stats tr").first().locator("button.plus");
+  await strPlus.click({ modifiers: ["Shift"] });
+  await expect(charWin.locator("table.stats tr").first().locator("td").first()).toHaveText("11");
+  await strPlus.click({ modifiers: ["Shift"] });
+  await expect(charWin.locator("table.stats tr").first().locator("td").first()).toHaveText("20");
+  await page.keyboard.press("c");
 
   // Aller voir Sigrún : sa fenêtre s'ouvre à portée, le bouton de prise s'active.
   const questWin = page.locator(".win-quests");

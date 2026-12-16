@@ -1,5 +1,30 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.6 (`PROTOCOL_VERSION` 8).
+ * Contrat de protocole client <-> serveur — version 2.9 (`PROTOCOL_VERSION` 11).
+ *
+ * Nouveautés de la 2.9 : itémisation de Ragnarok pre-renewal. Dix emplacements (`EquipSlot`,
+ * `EquipLocation`), objets fixes réservés par build avec niveau requis (`EquipInfo`, refus `wrong_build`),
+ * types et niveaux d'armes (`WeaponType`, `BUILD_WEAPONS`, `TWO_HANDED`, taille `SIZE_MODIFIER`, élément de
+ * forge `WeaponInfo.element` et `FORGE_ELEMENT_STONES`), raffinage +1 à +10 avec casse
+ * (`refine`, `REFINE`, `refine_result`, annonces `announce`), âmes enchâssées (`insert_soul`, `SoulInfo`),
+ * fabrication par le menu (`craft`, `Recipe`, `welcome.recipes`, `craft_result`), affixes de forge
+ * (`forge_affix`, `EquipInfo.affixes`, `affix_result`), recyclage (`salvage`, `ItemInstance.value`,
+ * `salvage_result`), refus `not_enough_materials`. Les monstres ne lâchent plus que des composants,
+ * des âmes et, très rarement, des équipements à emplacements d'âme.
+ *
+ * Nouveautés de la 2.8 : monstres de Ragnarok pre-renewal. Éléments, races et tailles (`Element`,
+ * `ELEMENTS`, `ElementLevel`, `Race`, `Size`), table des éléments (`ELEMENT_TABLE`), informations de
+ * monstre (`MonsterTypeInfo.level`, `element`, `elementLevel`, `race`, `size`, `aggressive`, `assist`,
+ * `immobile`, `boss`), monstres camouflés (`EntityState.hidden`), compétences de monstre vues par
+ * l'événement `skill` (`MONSTER_SKILL_NAMES`, identifiants `mob_…`).
+ *
+ * Nouveautés de la 2.7 : système de stats de Ragnarok pre-renewal. Niveau max 99 (`MAX_LEVEL`),
+ * six attributs (`Attribute`, `attributeCost`, `attributePointsAt`, `raise_attribute` qui remplace
+ * `assign_points`, refus `attribute_max`), stats dérivées (`DerivedStat`, `DerivedStats`,
+ * `SelfState.attributes`, `attributeBonus`, `derived` qui remplacent `stats` et `assigned`),
+ * attaque normale au rythme de l'ASPD (`SkillInfo.basic`), incantation (`SkillInfo.castMs`,
+ * `SelfState.casting`, `EntityState.casting`, événement `cast`), ratés et critiques (événement `miss`,
+ * `damage.crit`), position assise (`sit`, `AutoCombatConfig.restBelowPct`, `EntityState.sitting`).
+ * `welcome.pointValues` disparaît.
  *
  * Nouveautés de la 2.6 : quêtes journalières automatisées (`quest_take`, `quest_auto`,
  * `SelfState.questsTaken`, `SelfState.questAuto`, refus `quests_not_taken`).
@@ -39,7 +64,97 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 11;
+
+// ---------------------------------------------------------------------------
+// Attributs et stats (Ragnarok pre-renewal)
+// ---------------------------------------------------------------------------
+
+/** Niveau maximum. */
+export const MAX_LEVEL = 99;
+
+/** Les six attributs de Ragnarok, affichés FOR, AGI, VIT, INT, DEX, CHA. */
+export type Attribute = "str" | "agi" | "vit" | "int" | "dex" | "luk";
+export const ATTRIBUTES: readonly Attribute[] = ["str", "agi", "vit", "int", "dex", "luk"];
+
+/** Valeur de départ et maximum d'un attribut, hors équipement et renforts. */
+export const ATTRIBUTE_MIN = 1;
+export const ATTRIBUTE_MAX = 99;
+
+/** Points pour passer un attribut de `value` à `value + 1` : 2 de 1 à 10, 3 de 11 à 20, … 11 de 91 à 98. */
+export function attributeCost(value: number): number {
+  return Math.floor((value - 1) / 10) + 2;
+}
+
+/**
+ * Points d'attributs cumulés à un niveau : 48 au niveau 1, puis `floor((niveau − 1) / 5) + 3`
+ * par niveau gagné (1 273 au niveau 99). Les points dépensés se déduisent des attributs.
+ */
+export function attributePointsAt(level: number): number {
+  let total = 48;
+  for (let l = 2; l <= level; l++) total += Math.floor((l - 1) / 5) + 3;
+  return total;
+}
+
+/**
+ * Stats dérivées qu'un objet, une âme ou un renfort peut augmenter (montant négatif = affaiblissement).
+ * `*Pct` : en pourcentage. `perfectDodge` et `crit` : en dixièmes de pourcent (10 = 1 %).
+ * `def` et `mdef` : dures, en % de réduction ; `defSoft` et `mdefSoft` : soustraites.
+ * `castPct` : réduction de la durée d'incantation, en %. `healPct` : soins donnés, en %.
+ */
+export type DerivedStat =
+  | "maxHp"
+  | "maxHpPct"
+  | "atk"
+  | "atkPct"
+  | "matk"
+  | "matkPct"
+  | "def"
+  | "mdef"
+  | "defSoft"
+  | "mdefSoft"
+  | "hit"
+  | "flee"
+  | "perfectDodge"
+  | "crit"
+  | "aspd"
+  | "aspdPct"
+  | "castPct"
+  | "healPct";
+
+/** Ce qu'un bonus (objet, renfort) peut augmenter. */
+export type StatKey = Attribute | DerivedStat;
+
+/** Stats dérivées d'un personnage, bonus et renforts compris. */
+export interface DerivedStats {
+  maxHp: number;
+  /** ATK de statut (FOR, DEX, CHA, bonus) et ATK d'arme, affichées « atk + weaponAtk ». */
+  atk: number;
+  weaponAtk: number;
+  matkMin: number;
+  matkMax: number;
+  /** DEF dure (% de réduction) et DEF douce (soustraite, valeur minimale de la part aléatoire). */
+  def: number;
+  defSoft: number;
+  mdef: number;
+  mdefSoft: number;
+  hit: number;
+  flee: number;
+  /** En dixièmes de % (10 = 1 %). */
+  perfectDodge: number;
+  crit: number;
+  /** ASPD de Ragnarok (190 au plus) et délai entre deux attaques normales qui en découle, en ms. */
+  aspd: number;
+  attackDelayMs: number;
+  /** Durée d'incantation en % de la durée de base (0 = instantanée). */
+  castPct: number;
+}
+
+/**
+ * Régénération naturelle (Ragnarok) : toutes les `intervalMs` debout (`sittingIntervalMs` assis),
+ * `VIT / 5 + PV max / 200` PV, au moins 1, même en combat, sauf mort.
+ */
+export const REGEN = { intervalMs: 6000, sittingIntervalMs: 3000 } as const;
 
 /** Intervalle des effets sur la durée (dégâts et soins), en ms. Le premier effet tombe un intervalle après le lancer. */
 export const EFFECT_TICK_MS = 1000;
@@ -51,6 +166,94 @@ export const GLOBAL_COOLDOWN_MS = 500;
 export const SERVER_TICK_HZ = 20;
 /** Fréquence d'envoi des instantanés de zone aux clients. */
 export const SNAPSHOT_HZ = 10;
+
+// ---------------------------------------------------------------------------
+// Éléments, races, tailles (contrat 2.8, repris de Ragnarok pre-renewal)
+// ---------------------------------------------------------------------------
+
+/** Les dix éléments. Un joueur se défend en `neutral` niveau 1 ; ses attaques sont `neutral` sauf mention. */
+export type Element = "neutral" | "water" | "earth" | "fire" | "wind" | "poison" | "holy" | "dark" | "ghost" | "undead";
+export const ELEMENTS: readonly Element[] = ["neutral", "water", "earth", "fire", "wind", "poison", "holy", "dark", "ghost", "undead"];
+/** Niveau d'élément d'un défenseur, 1 à 4. */
+export type ElementLevel = 1 | 2 | 3 | 4;
+export type Race = "formless" | "undead" | "brute" | "plant" | "insect" | "fish" | "demon" | "demihuman" | "angel" | "dragon";
+export type Size = "small" | "medium" | "large";
+
+/**
+ * Table des éléments : `ELEMENT_TABLE[niveau du défenseur − 1][élément de l'attaque][élément du défenseur]`,
+ * en % des dégâts (négatif = la frappe soigne la cible, 0 = aucun dégât). Appliquée avant les défenses.
+ */
+export const ELEMENT_TABLE: ReadonlyArray<Readonly<Record<Element, Readonly<Record<Element, number>>>>> = [
+  // Niveau 1 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 25, undead: 100 },
+    water: { neutral: 100, water: 25, earth: 100, fire: 150, wind: 50, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 100 },
+    earth: { neutral: 100, water: 100, earth: 100, fire: 50, wind: 150, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 100 },
+    fire: { neutral: 100, water: 50, earth: 150, fire: 25, wind: 100, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 125 },
+    wind: { neutral: 100, water: 175, earth: 50, fire: 100, wind: 25, poison: 100, holy: 75, dark: 100, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 100, earth: 125, fire: 125, wind: 125, poison: 0, holy: 75, dark: 50, ghost: 100, undead: -25 },
+    holy: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 0, dark: 125, ghost: 100, undead: 150 },
+    dark: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 50, holy: 125, dark: 0, ghost: 100, undead: -25 },
+    ghost: { neutral: 25, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 75, dark: 75, ghost: 125, undead: 100 },
+    undead: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 50, holy: 100, dark: 0, ghost: 100, undead: 0 },
+  },
+  // Niveau 2 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 25, undead: 100 },
+    water: { neutral: 100, water: 0, earth: 100, fire: 175, wind: 25, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 100 },
+    earth: { neutral: 100, water: 100, earth: 50, fire: 25, wind: 175, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 100 },
+    fire: { neutral: 100, water: 25, earth: 175, fire: 0, wind: 100, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 150 },
+    wind: { neutral: 100, water: 175, earth: 25, fire: 100, wind: 0, poison: 100, holy: 50, dark: 75, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 75, earth: 125, fire: 125, wind: 125, poison: 0, holy: 50, dark: 25, ghost: 75, undead: -50 },
+    holy: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: -25, dark: 150, ghost: 100, undead: 175 },
+    dark: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 25, holy: 150, dark: -25, ghost: 100, undead: -50 },
+    ghost: { neutral: 0, water: 75, earth: 75, fire: 75, wind: 75, poison: 75, holy: 50, dark: 50, ghost: 150, undead: 125 },
+    undead: { neutral: 100, water: 75, earth: 75, fire: 75, wind: 75, poison: 25, holy: 125, dark: 0, ghost: 100, undead: 0 },
+  },
+  // Niveau 3 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 0, undead: 100 },
+    water: { neutral: 100, water: -25, earth: 100, fire: 200, wind: 0, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 125 },
+    earth: { neutral: 100, water: 100, earth: 0, fire: 0, wind: 200, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 75 },
+    fire: { neutral: 100, water: 0, earth: 200, fire: -25, wind: 100, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 175 },
+    wind: { neutral: 100, water: 200, earth: 0, fire: 100, wind: -25, poison: 100, holy: 25, dark: 50, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 50, earth: 100, fire: 100, wind: 100, poison: 0, holy: 25, dark: 0, ghost: 50, undead: -75 },
+    holy: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 125, holy: -50, dark: 175, ghost: 100, undead: 200 },
+    dark: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 0, holy: 175, dark: -50, ghost: 100, undead: -75 },
+    ghost: { neutral: 0, water: 50, earth: 50, fire: 50, wind: 50, poison: 50, holy: 25, dark: 25, ghost: 175, undead: 150 },
+    undead: { neutral: 100, water: 50, earth: 50, fire: 50, wind: 50, poison: 0, holy: 150, dark: 0, ghost: 100, undead: 0 },
+  },
+  // Niveau 4 du défenseur
+  {
+    neutral: { neutral: 100, water: 100, earth: 100, fire: 100, wind: 100, poison: 100, holy: 100, dark: 100, ghost: 0, undead: 100 },
+    water: { neutral: 100, water: -50, earth: 100, fire: 200, wind: 0, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 150 },
+    earth: { neutral: 100, water: 100, earth: -25, fire: 0, wind: 200, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 50 },
+    fire: { neutral: 100, water: 0, earth: 200, fire: -50, wind: 100, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 200 },
+    wind: { neutral: 100, water: 200, earth: 0, fire: 100, wind: -50, poison: 75, holy: 0, dark: 25, ghost: 100, undead: 100 },
+    poison: { neutral: 100, water: 25, earth: 75, fire: 75, wind: 75, poison: 0, holy: 0, dark: -25, ghost: 25, undead: -100 },
+    holy: { neutral: 100, water: 75, earth: 75, fire: 75, wind: 75, poison: 125, holy: -100, dark: 200, ghost: 100, undead: 200 },
+    dark: { neutral: 100, water: 75, earth: 75, fire: 75, wind: 75, poison: -25, holy: 200, dark: -100, ghost: 100, undead: -100 },
+    ghost: { neutral: 0, water: 25, earth: 25, fire: 25, wind: 25, poison: 25, holy: 0, dark: 0, ghost: 200, undead: 175 },
+    undead: { neutral: 100, water: 25, earth: 25, fire: 25, wind: 25, poison: -25, holy: 175, dark: 0, ghost: 100, undead: 0 },
+  },
+];
+
+/** Noms affichés des compétences de monstre (`SkillId` préfixés `mob_`, vus dans l'événement `skill`). */
+export const MONSTER_SKILL_NAMES: Readonly<Record<string, string>> = {
+  mob_water_attack: "Frappe d'eau",
+  mob_earth_attack: "Frappe de terre",
+  mob_fire_attack: "Frappe de feu",
+  mob_wind_attack: "Frappe de vent",
+  mob_undead_attack: "Frappe des morts",
+  mob_poison_attack: "Frappe de poison",
+  mob_envenom: "Morsure venimeuse",
+  mob_silence_attack: "Frappe muette",
+  mob_stun_attack: "Frappe assommante",
+  mob_combo_attack: "Rafale",
+  mob_cloak: "Camouflage",
+  mob_guard: "Garde",
+  mob_haste: "Accélération",
+};
 
 // ---------------------------------------------------------------------------
 // Limites publiées
@@ -214,6 +417,15 @@ export interface EntityState {
    * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
    */
   evading?: boolean;
+  /**
+   * Monstres seulement : camouflé, jusqu'à sa prochaine attaque. Inattaquable (`rejected` `invalid_target`),
+   * ignoré par l'auto-combat ; le client le dessine presque transparent.
+   */
+  hidden?: true;
+  /** Joueurs seulement : incantation en cours (`until` = fin, temps serveur). */
+  casting?: { skill: SkillId; until: number };
+  /** Joueurs seulement : assis (régénération doublée). */
+  sitting?: true;
   /** Portes seulement : zone de destination. */
   gateTo?: ZoneId;
   /** PNJ seulement : ce que fait le PNJ. */
@@ -226,6 +438,20 @@ export interface MonsterTypeInfo {
   name: string;
   minLevel: number;
   maxLevel: number;
+  /** Niveau du type (2.8 : un seul niveau par type, `minLevel = maxLevel = level`). */
+  level: number;
+  element: Element;
+  elementLevel: ElementLevel;
+  race: Race;
+  size: Size;
+  /** Attaque à vue (sinon ne riposte que si on le frappe). */
+  aggressive: boolean;
+  /** Vient aider un congénère du même type frappé près de lui. */
+  assist: boolean;
+  /** Ne se déplace pas. */
+  immobile: boolean;
+  /** Boss : immunisé aux effets d'état. */
+  boss: boolean;
   /** Paliers de chasse de ce monstre. */
   hunt: HuntInfo;
 }
@@ -282,6 +508,17 @@ export interface SkillInfo {
   range: number;
   cooldownMs: number;
   /**
+   * Durée d'incantation de base, en ms (0 = instantanée), multipliée par `DerivedStats.castPct` / 100.
+   * Le lanceur ne bouge pas pendant l'incantation ; être frappé ne l'interrompt pas, se déplacer l'annule.
+   * La compétence part en recharge à la fin de l'incantation.
+   */
+  castMs: number;
+  /**
+   * Attaque normale : sa recharge est le délai d'ASPD du lanceur (`DerivedStats.attackDelayMs`)
+   * au lieu de `cooldownMs`, et elle ne déclenche pas la recharge globale. Peut rater (HIT/FLEE) et être critique.
+   */
+  basic?: true;
+  /**
    * `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur.
    * Pour `ally`, `target: null` ou son propre identifiant désignent soi-même.
    * Pour `enemy`, `target: null` désigne la cible actuelle de l'auto-combat, à défaut le monstre
@@ -299,22 +536,193 @@ export interface SkillInfo {
   description: string;
 }
 
-export type EquipSlot = "weapon" | "head" | "body" | "hands" | "feet" | "accessory";
+/**
+ * Les dix emplacements de Ragnarok. Un couvre-chef peut occuper plusieurs emplacements de tête :
+ * il apparaît alors sous chacun dans `SelfState.equipment` (même `uid`).
+ */
+export type EquipSlot =
+  | "head_top"
+  | "head_mid"
+  | "head_low"
+  | "armor"
+  | "weapon"
+  | "shield"
+  | "garment"
+  | "shoes"
+  | "accessory_1"
+  | "accessory_2";
+
+export const EQUIP_SLOTS: readonly EquipSlot[] = [
+  "head_top",
+  "head_mid",
+  "head_low",
+  "armor",
+  "weapon",
+  "shield",
+  "garment",
+  "shoes",
+  "accessory_1",
+  "accessory_2",
+];
+
+/** Où se porte un objet ; un accessoire va dans l'un ou l'autre emplacement d'accessoire. */
+export type EquipLocation = Exclude<EquipSlot, "accessory_1" | "accessory_2"> | "accessory";
+
+/** Types d'armes de nos builds (tables de taille de Ragnarok, `SIZE_MODIFIER`). */
+export type WeaponType = "sword_1h" | "spear_1h" | "mace" | "axe_2h" | "staff" | "bow";
+
+/** Armes à deux mains : les porter retire le bouclier, et un bouclier ne s'équipe pas avec. */
+export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow"];
+
+/** Types d'armes que chaque build peut porter (les objets précisent en plus leurs builds, `EquipInfo.builds`). */
+export const BUILD_WEAPONS: Record<Build, readonly WeaponType[]> = {
+  bulwark: ["sword_1h", "spear_1h"],
+  valkyrie: ["sword_1h", "spear_1h"],
+  thunder: ["mace", "axe_2h"],
+  hunter: ["bow"],
+  runecaster: ["staff"],
+  volva: ["staff", "mace"],
+};
+
+/**
+ * Raffinage (Ragnarok pre-renewal) : +1 à +10. Jusqu'au palier sûr (`safe`) la tentative réussit toujours ;
+ * au-delà, `rates[n − 1]` % de réussite pour passer à +n, et un échec DÉTRUIT l'objet (âmes comprises).
+ * Arme : +`atkPerLevel` ATK d'arme par niveau, plus un bonus tiré de 0 à `overBonusMax` à chaque coup
+ * par niveau au-delà du sûr. Armure (tout sauf arme) : +`defPerLevel` DEF dure par niveau (arrondi par pièce).
+ * Coût d'une tentative : 1 métal (`material`) et `currency`.
+ */
+export const REFINE = {
+  maxLevel: 10,
+  armor: {
+    safe: 4,
+    defPerLevel: 0.7,
+    rates: [100, 100, 100, 100, 60, 40, 40, 20, 20, 10],
+    material: "armor_reinforcement",
+    currency: 100,
+  },
+  weapon: {
+    1: { safe: 7, atkPerLevel: 2, overBonusMax: 3, rates: [100, 100, 100, 100, 100, 100, 100, 60, 40, 20], material: "alloy", currency: 3 },
+    2: { safe: 6, atkPerLevel: 3, overBonusMax: 5, rates: [100, 100, 100, 100, 100, 100, 60, 40, 20, 20], material: "alloy", currency: 10 },
+    3: { safe: 5, atkPerLevel: 5, overBonusMax: 8, rates: [100, 100, 100, 100, 100, 60, 50, 20, 20, 20], material: "alloy", currency: 250 },
+    4: { safe: 4, atkPerLevel: 7, overBonusMax: 13, rates: [100, 100, 100, 100, 60, 40, 40, 20, 20, 10], material: "alloy", currency: 1000 },
+  },
+  /** Annonce à tout le serveur (`announce`) : +10 réussi, ou casse en tentant ce niveau ou plus. */
+  announceBreakFrom: 8,
+} as const;
+
+/** Forge : ATK d'arme ajoutée par 0, 1, 2 ou 3 éclats d'étoile (« solide », « très solide », « indestructible »). */
+export const FORGE_STAR_ATK = [0, 5, 10, 40] as const;
+
+/** Pierres élémentaires de la forge : une pierre donne son élément à l'arme forgée (−25 % de réussite). */
+export const FORGE_ELEMENT_STONES: Partial<Record<Element, ItemDefId>> = {
+  fire: "ember_stone",
+  water: "rime_stone",
+  earth: "bedrock_stone",
+  wind: "gale_stone",
+};
+
+/** Modificateur de dégâts physiques selon la taille du monstre, en %, par type d'arme (Ragnarok pre-renewal). */
+export const SIZE_MODIFIER: Record<WeaponType | "fist", Record<Size, number>> = {
+  fist: { small: 100, medium: 100, large: 100 },
+  sword_1h: { small: 75, medium: 100, large: 75 },
+  spear_1h: { small: 75, medium: 75, large: 100 },
+  mace: { small: 75, medium: 100, large: 100 },
+  axe_2h: { small: 50, medium: 75, large: 100 },
+  staff: { small: 100, medium: 100, large: 100 },
+  bow: { small: 100, medium: 100, large: 75 },
+};
+
+/** Affixes de forge : 3 au plus par objet ; chances de rareté de base, en %. */
+export const AFFIXES = {
+  max: 3,
+  rarityWeights: { common: 60, uncommon: 25, rare: 10, epic: 4, legendary: 1 },
+} as const;
+
 export type Rarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
+
+/** Affixe de forge : bonus de `value` sur `stat`, de rareté `rarity`. */
+export interface Affix {
+  stat: StatKey;
+  value: number;
+  rarity: Rarity;
+}
+
+/** Arme : type, niveau d'arme (1 à 4), ATK d'arme de base (sans raffinage). */
+export interface WeaponInfo {
+  type: WeaponType;
+  level: 1 | 2 | 3 | 4;
+  atk: number;
+  /** Arme forgée sans emplacement : élément (pierre élémentaire), éclats d'étoile (0 à 3) et nom du forgeron. */
+  element?: Element;
+  stars?: number;
+  crafter?: string;
+}
+
+/** Description d'un équipement. */
+export interface EquipInfo {
+  /** Emplacements occupés (plusieurs pour un couvre-chef couvrant) ; `["accessory"]` = l'un des deux. */
+  locations: EquipLocation[];
+  /** Builds qui peuvent le porter. */
+  builds: Build[];
+  minLevel: number;
+  /** Palier de l'objet (1 à 4 : zone et difficulté de forge). */
+  tier: number;
+  /** Bonus fixes de l'objet (sans raffinage, affixes ni âmes). */
+  bonus: Partial<Record<StatKey, number>>;
+  weapon?: WeaponInfo;
+  /** DEF dure de la pièce (armures), sans raffinage. */
+  def?: number;
+  refine: number;
+  /** Affixes de forge, dans l'ordre d'obtention (`AFFIXES.max` au plus). */
+  affixes: Affix[];
+  /** Emplacements d'âme : une entrée par emplacement, `null` = libre. Version sans emplacement : `[]`. */
+  souls: Array<{ def: ItemDefId; name: string } | null>;
+  /** Bonus total de l'objet, raffinage, affixes et âmes compris ; sur une arme, `atk` = ATK d'arme. */
+  total: Partial<Record<StatKey, number>>;
+  /** Coût de « Forger un affixe » sur cet objet. */
+  affixCost: { currency: number; materials: Array<{ item: ItemDefId; name: string; quantity: number }> };
+}
+
+/** Âme (carte) : où elle s'enchâsse et son effet, chiffré. */
+export interface SoulInfo {
+  location: EquipLocation;
+  description: string;
+}
 
 export interface ItemInstance {
   uid: ItemUid;
   def: ItemDefId;
   name: string;
   kind: "equipment" | "material" | "soul" | "consumable";
+  /** Équipement : rareté de son meilleur affixe (commun sans affixe). Autres : rareté de la définition. */
   rarity: Rarity;
   quantity: number;
-  /** Équipement seulement. */
-  slot?: EquipSlot;
-  /** Équipement seulement : statistiques de base fixes puis bonus aléatoire, déjà additionnés par stat. */
-  stats?: Partial<Record<StatName, number>>;
-  /** Consommables seulement : texte d'aide chiffré (même texte que l'offre de la boutique). */
+  /** Valeur de référence, par unité ; le recyclage rend la moitié (arrondie à l'inférieur). */
+  value: number;
+  /** Texte d'aide chiffré (consommables : même texte que l'offre de la boutique). */
   description?: string;
+  /** Équipement seulement. */
+  equip?: EquipInfo;
+  /** Âme seulement. */
+  soul?: SoulInfo;
+}
+
+/** Recette de fabrication (bouton Fabrication du menu, partout). */
+export interface Recipe {
+  id: string;
+  /** Aperçu de l'objet obtenu (sans affixe, élément ni éclats). */
+  item: ItemInstance;
+  materials: Array<{ item: ItemDefId; name: string; quantity: number }>;
+  currency: number;
+  minLevel: number;
+  /** Recette à composants de boss : donne la version à emplacements d'âme (ni élément ni éclats). */
+  slotted: boolean;
+  /**
+   * Chance de réussite, en %, avant élément et éclats : arme `25 + 0,2 × niveau + 0,1 × (DEX + CHA)
+   * + d(1..10) + {40, 20, 10}[niveau d'arme]`, puis −25 avec un élément, −15 par éclat ; armure : même formule
+   * avec `{40, 20, 10, 0}[palier]`. Ici sans le dé, pour le personnage qui reçoit la recette.
+   */
+  baseChance: number;
 }
 
 /**
@@ -332,8 +740,6 @@ export interface ShopOffer {
   minLevel: number;
 }
 
-export type StatName = "maxHp" | "attack" | "defense" | "power" | "heal";
-
 /** Configuration du combat automatique. Exécuté par le serveur. */
 export interface AutoCombatConfig {
   /** Compétences dans l'ordre de priorité ; la première disponible est utilisée. */
@@ -346,6 +752,11 @@ export interface AutoCombatConfig {
    * que le joueur possède et peut utiliser.
    */
   potionBelowPct: number | null;
+  /**
+   * Repos (1 à 99) : sans monstre engagé et sous ce pourcentage de PV, l'auto-combat s'assoit
+   * jusqu'à retrouver tous ses PV, puis reprend la chasse ; `null` = jamais. Commun à tous les builds.
+   */
+  restBelowPct: number | null;
 }
 
 /** Quête journalière du joueur. */
@@ -370,14 +781,23 @@ export interface SelfState {
   currency: number;
   huntCurrency: number;
   role: Role;
-  /** Build actif. `assigned`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  /** Build actif. `attributes`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
   build: Build;
-  /** Statistiques totales : base du build et du niveau + points répartis + équipement + renforts. */
-  stats: Record<StatName, number>;
-  /** Points répartis par le joueur dans le build actif, par statistique. */
-  assigned: Record<StatName, number>;
-  /** Points d'attributs non répartis du build actif. Chaque build gagne ses propres points à chaque niveau. */
+  /** Attributs du build actif sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
+  attributes: Record<Attribute, number>;
+  /** Bonus d'attributs de l'équipement et des renforts (affichés « 50 + 7 »). */
+  attributeBonus: Record<Attribute, number>;
+  /** Stats dérivées, équipement et renforts compris. */
+  derived: DerivedStats;
+  /**
+   * Points d'attributs non dépensés du build actif : `attributePointsAt(level)` moins le coût des attributs.
+   * Chaque build a sa propre répartition.
+   */
   unspentPoints: number;
+  /** Incantation en cours (`until` = fin, temps serveur), `null` = aucune. */
+  casting: { skill: SkillId; target: EntityId | null; until: number } | null;
+  /** Assis (régénération doublée). */
+  sitting: boolean;
   autoCombat: {
     enabled: boolean;
     config: AutoCombatConfig;
@@ -431,7 +851,8 @@ export interface SelfState {
 
 export interface ActiveBuff {
   skill: SkillId;
-  stat: StatName;
+  /** Montant négatif = affaiblissement. */
+  stat: StatKey;
   amount: number;
   /** Fin du renfort, temps serveur. */
   until: number;
@@ -498,8 +919,11 @@ export type ClientMessage =
   /**
    * Équiper, dans le build actif, un objet de l'inventaire ou porté par un autre build
    * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs builds.
-   * L'objet que le build actif portait à cet emplacement retourne dans l'inventaire s'il n'est plus
-   * porté par aucun build (`inventory_full` si l'inventaire est plein). Refus : `invalid_item`.
+   * Les objets que le build actif portait aux emplacements visés retournent dans l'inventaire s'ils ne sont
+   * plus portés par aucun build (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
+   * emplacement d'accessoire libre, sinon remplace `accessory_1`. Une arme à deux mains (`TWO_HANDED`) retire le
+   * bouclier ; un bouclier ne s'équipe pas avec elle (`invalid_item`).
+   * Refus : `invalid_item`, `wrong_build` (build ou type d'arme), `not_unlocked` (niveau requis).
    */
   | { t: "equip"; item: ItemUid }
   /**
@@ -507,8 +931,16 @@ export type ClientMessage =
    * porté par aucun build. Refus : `invalid_item` (emplacement vide), `inventory_full`.
    */
   | { t: "unequip"; slot: EquipSlot }
-  /** Répartir des points du build actif. */
-  | { t: "assign_points"; stat: StatName; points: number }
+  /**
+   * Monter un attribut du build actif de `amount` (entier de 1 à 98), au coût `attributeCost` par cran.
+   * Refus : `not_enough_points`, `attribute_max` (dépasserait `ATTRIBUTE_MAX`).
+   */
+  | { t: "raise_attribute"; attribute: Attribute; amount: number }
+  /**
+   * S'asseoir (régénération doublée) ou se lever. Se déplacer, attaquer, lancer une compétence ou
+   * être frappé relève le joueur. Refus : `in_combat` (pour s'asseoir), `dead`.
+   */
+  | { t: "sit"; sitting: boolean }
   /**
    * Changer de build (et donc de rôle) : gratuit, partout, refusé en combat (`in_combat`).
    * Vide les renforts et soins sur la durée en cours ; les PV sont ramenés au nouveau maximum s'ils le dépassent.
@@ -563,6 +995,35 @@ export type ClientMessage =
    * Refus : `quests_not_taken`, `quest_not_done` (plus rien à faire), `dead`.
    */
   | { t: "quest_auto"; enabled: boolean }
+  /**
+   * Fabriquer un objet (partout). `stars` (0 à 3 éclats d'étoile) et `element` (une pierre de
+   * `FORGE_ELEMENT_STONES` consommée) : armes forgées sans emplacement seulement.
+   * Un échec consomme composants et monnaie. Réussite : un affixe offert.
+   * Refus : `invalid_item` (recette inconnue, éclats ou élément sur une recette qui n'en prend pas), `not_unlocked` (niveau),
+   * `not_enough_materials`, `not_enough_currency`, `inventory_full`, `dead`.
+   */
+  | { t: "craft"; recipe: string; stars: number; element?: Element }
+  /**
+   * Raffiner un objet de l'inventaire ou porté (voir `REFINE`). Refus : `invalid_item` (pas un équipement, déjà +10),
+   * `not_enough_materials`, `not_enough_currency`, `dead`.
+   */
+  | { t: "refine"; item: ItemUid }
+  /**
+   * Forger un affixe sur un objet de l'inventaire ou porté : moins de `AFFIXES.max` affixes, en ajoute un ;
+   * sinon re-tire tous les affixes. Toujours réussi. Refus : `invalid_item`, `not_enough_materials`,
+   * `not_enough_currency`, `dead`.
+   */
+  | { t: "forge_affix"; item: ItemUid }
+  /**
+   * Enchâsser une âme de l'inventaire dans le premier emplacement libre d'un objet (inventaire ou porté),
+   * pour toujours. Refus : `invalid_item` (pas une âme, mauvais type d'objet, aucun emplacement libre), `dead`.
+   */
+  | { t: "insert_soul"; soul: ItemUid; item: ItemUid }
+  /**
+   * Recycler `quantity` unités (1 à la taille de la pile) d'un objet de l'inventaire contre la moitié de sa
+   * valeur (`ItemInstance.value`), partout. Un objet porté se retire d'abord. Refus : `invalid_item`, `dead`.
+   */
+  | { t: "salvage"; item: ItemUid; quantity: number }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -579,6 +1040,7 @@ export type RejectReason =
   | "unreachable"
   | "invalid_item"
   | "not_enough_points"
+  | "attribute_max"
   | "inventory_full"
   | "in_combat"
   | "not_enough_currency"
@@ -591,7 +1053,9 @@ export type RejectReason =
   | "too_far"
   | "storage_full"
   | "quest_not_done"
-  | "quests_not_taken";
+  | "quests_not_taken"
+  | "not_enough_materials"
+  | "wrong_build";
 
 export type ServerMessage =
   | {
@@ -604,8 +1068,6 @@ export type ServerMessage =
       skills: SkillInfo[];
       self: SelfState;
       inventory: ItemInstance[];
-      /** Valeur d'un point d'attribut par statistique (ex. `maxHp: 8` = +8 PV par point). */
-      pointValues: Record<StatName, number>;
       /** Taille de l'inventaire, en emplacements. */
       inventorySize: number;
       /** Articles de la boutique. */
@@ -613,6 +1075,8 @@ export type ServerMessage =
       /** Contenu du coffre et sa taille, en emplacements. */
       storage: ItemInstance[];
       storageSize: number;
+      /** Recettes de fabrication. */
+      recipes: Recipe[];
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
@@ -630,6 +1094,16 @@ export type ServerMessage =
   | { t: "quest_reward"; quest: string; currency: number; xp: number; items: ItemInstance[] }
   /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
   | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
+  /** Fabrication tentée (`craft`) : `chance` = chance réelle tirée, en %. Réussite : `item` déjà dans l'inventaire. */
+  | { t: "craft_result"; recipe: string; success: boolean; chance: number; item?: ItemInstance }
+  /** Raffinage tenté : niveau obtenu, ou objet détruit (retiré de tous les builds). */
+  | { t: "refine_result"; item: ItemUid; name: string; success: boolean; refine: number; destroyed: boolean }
+  /** Affixes forgés : l'objet à jour (aussi dans `inventory` ou `self`). */
+  | { t: "affix_result"; item: ItemInstance }
+  /** Recyclage : monnaie reçue. */
+  | { t: "salvage_result"; currency: number }
+  /** Annonce à tous les joueurs connectés : +10 réussi ou objet brisé au raffinage (à `REFINE.announceBreakFrom` ou plus). */
+  | { t: "announce"; kind: "refine_success" | "refine_break"; player: string; item: string; refine: number }
   /**
    * Palier de chasse atteint sur `monsterType`, à `kills` victoires du cycle. Récompense déjà
    * appliquée (inventaire, `self`) : objets reçus (`items`, `lost` si l'inventaire est plein),
@@ -662,7 +1136,21 @@ export type ServerMessage =
    * Les effets sur la durée et le vol de vie (soin du lanceur, et des joueurs proches pour certaines
    * compétences, d'une part des dégâts infligés) arrivent aussi ainsi, avec leur `skill`.
    */
-  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId; item?: ItemDefId }
+  | {
+      t: "event";
+      kind: "damage" | "heal";
+      target: EntityId;
+      source: EntityId;
+      amount: number;
+      skill?: SkillId;
+      item?: ItemDefId;
+      /** Dégâts critiques (ignorent FLEE et DEF). */
+      crit?: true;
+    }
+  /** Attaque ratée (HIT contre FLEE) ou esquive parfaite (`perfect`). */
+  | { t: "event"; kind: "miss"; target: EntityId; source: EntityId; skill?: SkillId; perfect?: true }
+  /** Début d'une incantation, qui finit à `until` (temps serveur). */
+  | { t: "event"; kind: "cast"; source: EntityId; target: EntityId | null; skill: SkillId; until: number }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
   | { t: "event"; kind: "respawn"; target: EntityId }

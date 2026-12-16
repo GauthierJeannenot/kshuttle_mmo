@@ -34,10 +34,6 @@ export const config = {
   player: {
     /** Délai avant réapparition après la mort, en secondes. */
     respawnDelay: 5,
-    /** Délai sans dégâts reçus avant la régénération, en secondes. */
-    regenDelay: 3,
-    /** Régénération hors combat : fraction des PV max par seconde. */
-    regenPerSecond: 0.06,
     /** Le joueur reste « en combat » (bloque `set_role`) ce temps après avoir frappé ou été frappé, en secondes. */
     combatWindow: 5,
     /**
@@ -56,8 +52,6 @@ export const config = {
     wanderRadius: 3,
     /** Durée d'une phase d'errance (marche ou pause), en secondes : [min, max]. */
     wanderPhase: [1.5, 4] as [number, number],
-    /** Distance au point d'apparition au-delà de laquelle le monstre abandonne et rentre. */
-    leashDistance: 10,
     /** Demi-côté de la boîte de collision d'un monstre, en tuiles. */
     radius: 0.35,
   },
@@ -69,12 +63,6 @@ export const config = {
     unreachableCooldown: 5,
     /** Le soutien soigne automatiquement un allié sous cette fraction de ses PV. */
     healBelow: 0.75,
-    /**
-     * Repos entre deux combats (la régénération est gratuite, les potions servent en combat) : l'auto-combat n'engage pas de nouvelle cible
-     * sous `restBelow` des PV ; il attend d'être revenu à `restUntil` (sauf s'il est attaqué).
-     */
-    restBelow: 0.5,
-    restUntil: 0.9,
     /** Marge retirée à la portée pour s'arrêter franchement à portée, en tuiles. */
     rangeMargin: 0.2,
   },

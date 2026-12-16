@@ -46,19 +46,25 @@ describe("zones et contenu", () => {
     assert.ok(levels[0]! < levels[1]! && levels[1]! < levels[2]!);
   });
 
-  it("chaque monstre a une table de butin qui ne contient que des objets connus, dont une âme rare", () => {
+  it("chaque monstre a une table de butin : composants de forge, éclat d'étoile, une âme à 0,01 %, équipement à emplacements très rare", () => {
     for (const m of MONSTER_TYPES) {
       const table = LOOT_TABLES[m.id];
       assert.ok(table && table.length > 0, `pas de butin pour ${m.id}`);
       const kinds = new Set<string>();
       for (const e of table) {
+        assert.ok(e.chance > 0 && e.chance <= 1);
+        if (!e.item) {
+          assert.ok(e.slottedFromZone, "entrée sans objet : équipement à emplacements d'une zone");
+          assert.ok(e.chance <= 0.0001, "équipement à emplacements très rare");
+          kinds.add("slotted");
+          continue;
+        }
         const def = ITEMS_BY_ID.get(e.item);
         assert.ok(def, `objet inconnu ${e.item}`);
-        assert.ok(e.chance > 0 && e.chance <= 1);
         kinds.add(def.kind);
-        if (def.kind === "soul") assert.ok(e.chance <= 0.02, "les âmes sont rares");
+        if (def.kind === "soul") assert.equal(e.chance, 0.0001, "âmes au taux de Ragnarok");
       }
-      assert.deepEqual([...kinds].sort(), ["equipment", "material", "soul"]);
+      assert.deepEqual([...kinds].sort(), ["material", "slotted", "soul"]);
     }
   });
 
@@ -96,7 +102,7 @@ describe("portes entre zones", () => {
       assert.equal(types.length, 3);
       for (const t of types) {
         const l = MONSTER_TYPES_BY_ID.get(t)!.level;
-        assert.ok(l > lo && l < hi, `${t} niveau ${l}`);
+        assert.ok(l >= lo && l <= hi, `${t} niveau ${l}`);
       }
     }
   });

@@ -1,38 +1,80 @@
 /**
- * Définitions d'objets : composants d'artisanat, équipement, âmes, consommables.
+ * Définitions d'objets : composants de forge, équipement, âmes, consommables (contrat 2.9).
  *
- * Les monstres ne lâchent que les trois premières sortes, jamais d'objet à revendre.
- * Les consommables (potions) s'achètent à la boutique (voir `shop.ts`).
- * Équipement : statistiques de base fixes, plus un bonus aléatoire selon la rareté
- * (voir `EQUIPMENT_BONUS`). Les âmes n'ont pas encore d'effet (emplacements d'âmes à venir).
+ * Itémisation de Ragnarok pre-renewal : chaque équipement reprend les chiffres d'un objet modèle de Ragnarok
+ * (indiqué en commentaire pour la relecture ; référence rAthena gardée hors du dépôt), avec nos noms.
+ * Objets fixes : la variance vient du raffinage, des affixes de forge et des emplacements d'âme.
+ *
+ * Sources : les monstres lâchent des composants, des âmes (0,01 %) et, très rarement, une version à
+ * emplacements d'un équipement de leur zone. Tout l'équipement ordinaire se fabrique (`recipes.ts`).
+ * Valeur de référence (`value`) : prix de Ragnarok ÷ 20 (1 ◉ ≈ 20 zénys) ; le recyclage en rend la moitié.
  */
 
-import type { EquipSlot, ItemDefId, ItemInstance, Rarity, StatName } from "../../../shared/protocol.ts";
+import type { Build, EquipLocation, ItemDefId, ItemInstance, Rarity, StatKey, WeaponType } from "../../../shared/protocol.ts";
 
 interface BaseDef {
   id: ItemDefId;
   name: string;
+  /** Valeur de référence, par unité. */
+  value: number;
 }
 
+/** Composant de forge (butin des monstres, paliers de chasse, boss). */
 export interface MaterialDef extends BaseDef {
   kind: "material";
   rarity: Rarity;
 }
 
+/**
+ * Effet d'une âme, repris de la carte Ragnarok du monstre modèle. Les effets qui dépendent de la race ou de
+ * l'élément des monstres (contrat 2.8), des effets d'état (2.11) ou des compétences (2.10) sont décrits ici
+ * et appliqués par la simulation quand ces systèmes existent.
+ */
+export interface SoulEffect {
+  bonus?: Partial<Record<StatKey, number>>;
+  /** % de dégâts en plus contre une race de monstre. */
+  damageVsRace?: Record<string, number>;
+  /** % de dégâts en plus contre un élément de monstre. */
+  damageVsElement?: Record<string, number>;
+  /** % de dégâts reçus en moins d'une race de monstre. */
+  reduceFromRace?: Record<string, number>;
+  /** % de dégâts reçus en moins d'un élément. */
+  reduceFromElement?: Record<string, number>;
+  /** Régénération naturelle des PV, en % de plus. */
+  hpRegenPct?: number;
+  /** Insensible aux ralentissements (renforts négatifs de vitesse de déplacement et d'ASPD). */
+  slowImmune?: boolean;
+  /** Compétence connue tant que l'âme est portée. */
+  grantSkill?: { skill: string; level: number };
+  /** Chance d'infliger un état en attaquant (`attack`) ou à l'attaquant quand on est frappé (`hit_taken`), en %. */
+  inflict?: { ailment: string; chancePct: number; on: "attack" | "hit_taken" };
+  /** Réduction de la chance de subir un état, en %. */
+  resist?: { ailment: string; pct: number };
+}
+
 export interface SoulDef extends BaseDef {
   kind: "soul";
   rarity: Rarity;
+  location: EquipLocation;
+  effect: SoulEffect;
+  /** Texte d'aide chiffré. */
+  description: string;
 }
 
 export interface EquipmentDef extends BaseDef {
   kind: "equipment";
-  slot: EquipSlot;
-  /** Statistiques de base fixes et connues. */
-  base: Partial<Record<StatName, number>>;
-  /** Statistiques que le bonus aléatoire peut augmenter. */
-  bonusPool: StatName[];
-  /** Multiplicateur du bonus aléatoire (objets de plus haut niveau = bonus plus gros). */
-  tier: number;
+  locations: EquipLocation[];
+  builds: readonly Build[];
+  minLevel: number;
+  /** Palier 1 à 4 (Járnviðr bas, Járnviðr haut, Hrímheiðr, Niðafjöll). */
+  tier: 1 | 2 | 3 | 4;
+  /** Bonus fixes. */
+  bonus: Partial<Record<StatKey, number>>;
+  weapon?: { type: WeaponType; level: 1 | 2 | 3; atk: number };
+  /** DEF dure de la pièce. */
+  def?: number;
+  /** Emplacements d'âme de la version rare (ceux du modèle Ragnarok) ; 0 = pas de version à emplacements. */
+  slots: number;
 }
 
 /** Potion de soin : rend `heal` PV d'un coup. Recharge commune à toutes les potions. */
@@ -55,80 +97,182 @@ export function consumableDescription(def: ConsumableDef): string {
   return `Rend ${def.heal} PV.${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
 }
 
-/** Bonus aléatoire par rareté : `rolls` tirages d'une stat du `bonusPool`, chacun de `min` à `max` × `tier`. */
-export const EQUIPMENT_BONUS: Partial<Record<Rarity, { rolls: number; min: number; max: number }>> = {
-  common: { rolls: 1, min: 1, max: 2 },
-  uncommon: { rolls: 2, min: 2, max: 4 },
-};
+/** Zone d'un palier : 1 et 2 → Járnviðr, 3 → Hrímheiðr, 4 → Niðafjöll. */
+export function tierZone(tier: number): 1 | 2 | 3 {
+  return tier <= 2 ? 1 : tier === 3 ? 2 : 3;
+}
 
-/** Un bonus de PV max vaut plus de points qu'un bonus d'attaque. */
-export const BONUS_STAT_SCALE: Record<StatName, number> = { maxHp: 6, attack: 1, defense: 1, power: 1, heal: 1 };
+const ALL: readonly Build[] = ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"];
+/** Armures lourdes : Rempart, Fils du tonnerre, Valkyrie. */
+const PLATE: readonly Build[] = ["bulwark", "thunder", "valkyrie"];
+/** Lanceurs de sorts : Runiste, Völva. */
+const CASTERS: readonly Build[] = ["runecaster", "volva"];
+/** Porteurs de bouclier possibles (tous sauf le Chasseur, à l'arc). */
+const SHIELDS: readonly Build[] = ["bulwark", "thunder", "runecaster", "volva", "valkyrie"];
+const SWORD_SPEAR: readonly Build[] = ["bulwark", "valkyrie"];
+const MACE: readonly Build[] = ["thunder", "volva"];
+const STAFF: readonly Build[] = ["runecaster", "volva"];
+
+function weapon(
+  id: string,
+  name: string,
+  type: WeaponType,
+  level: 1 | 2 | 3,
+  minLevel: number,
+  atk: number,
+  builds: readonly Build[],
+  value: number,
+  bonus: Partial<Record<StatKey, number>> = {},
+): EquipmentDef {
+  const tier = minLevel < 5 ? 1 : minLevel < 10 ? 2 : minLevel < 20 ? 3 : 4;
+  return { id, name, kind: "equipment", locations: ["weapon"], builds, minLevel, tier, bonus, weapon: { type, level, atk }, slots: [0, 3, 2, 1][level]!, value };
+}
+
+function gear(
+  id: string,
+  name: string,
+  locations: EquipLocation[],
+  minLevel: number,
+  def: number,
+  builds: readonly Build[],
+  value: number,
+  slots: number,
+  bonus: Partial<Record<StatKey, number>> = {},
+): EquipmentDef {
+  const tier = minLevel < 5 ? 1 : minLevel < 10 ? 2 : minLevel < 20 ? 3 : 4;
+  return { id, name, kind: "equipment", locations, builds, minLevel, tier, bonus, def: def || undefined, slots, value };
+}
 
 export const ITEMS: ItemDef[] = [
-  // --- Composants d'artisanat -------------------------------------------
-  { id: "glowmoss_tuft", name: "Touffe de mousse-lueur", kind: "material", rarity: "common" },
-  { id: "root_dew", name: "Rosée des racines", kind: "material", rarity: "uncommon" },
-  { id: "rime_tusk", name: "Défense givrée", kind: "material", rarity: "common" },
-  { id: "frosted_hide", name: "Cuir givré", kind: "material", rarity: "common" },
-  { id: "iron_fang", name: "Croc de fer", kind: "material", rarity: "common" },
-  { id: "dusk_pelt", name: "Fourrure crépusculaire", kind: "material", rarity: "uncommon" },
-  { id: "bog_glimmer", name: "Lueur de tourbière", kind: "material", rarity: "common" },
-  { id: "cairn_stone", name: "Pierre de cairn", kind: "material", rarity: "common" },
-  { id: "barrow_dust", name: "Poussière de tertre", kind: "material", rarity: "uncommon" },
-  { id: "rime_shard", name: "Éclat de givre éternel", kind: "material", rarity: "common" },
-  { id: "black_iron", name: "Fer noir", kind: "material", rarity: "common" },
-  { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common" },
-  { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common" },
-  { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon" },
-  // Métaux d'amélioration, donnés par les paliers de chasse (l'amélioration viendra plus tard).
-  { id: "alloy", name: "Alliage", kind: "material", rarity: "rare" },
-  { id: "armor_reinforcement", name: "Renfort d'armure", kind: "material", rarity: "rare" },
+  // --- Composants de forge (butin des monstres) ---------------------------
+  { id: "glowmoss_tuft", name: "Touffe de mousse-lueur", kind: "material", rarity: "common", value: 2 },
+  { id: "root_dew", name: "Rosée des racines", kind: "material", rarity: "uncommon", value: 10 },
+  { id: "rime_tusk", name: "Défense givrée", kind: "material", rarity: "common", value: 2 },
+  { id: "frosted_hide", name: "Cuir givré", kind: "material", rarity: "common", value: 2 },
+  { id: "iron_fang", name: "Croc de fer", kind: "material", rarity: "common", value: 3 },
+  { id: "dusk_pelt", name: "Fourrure crépusculaire", kind: "material", rarity: "uncommon", value: 12 },
+  { id: "bog_glimmer", name: "Lueur de tourbière", kind: "material", rarity: "common", value: 4 },
+  { id: "cairn_stone", name: "Pierre de cairn", kind: "material", rarity: "common", value: 4 },
+  { id: "barrow_dust", name: "Poussière de tertre", kind: "material", rarity: "uncommon", value: 20 },
+  { id: "rime_shard", name: "Éclat de givre éternel", kind: "material", rarity: "common", value: 5 },
+  { id: "black_iron", name: "Fer noir", kind: "material", rarity: "common", value: 6 },
+  { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common", value: 6 },
+  { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common", value: 7 },
+  { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon", value: 30 },
+  // Pierres élémentaires de la forge (modèles : Flame Heart, Mystic Frozen, Great Nature, Rough Wind).
+  { id: "ember_stone", name: "Pierre de Muspell", kind: "material", rarity: "rare", value: 150 },
+  { id: "rime_stone", name: "Pierre de Niflheim", kind: "material", rarity: "rare", value: 150 },
+  { id: "bedrock_stone", name: "Pierre de Jörð", kind: "material", rarity: "rare", value: 150 },
+  { id: "gale_stone", name: "Pierre de Hræsvelgr", kind: "material", rarity: "rare", value: 150 },
+  // Éclat d'étoile (bonus d'ATK des armes forgées ; modèle : Star Crumb).
+  { id: "star_shard", name: "Éclat d'étoile", kind: "material", rarity: "rare", value: 225 },
+  // Métaux de raffinage, donnés par les paliers de chasse (modèles : Oridecon, Elunium).
+  { id: "alloy", name: "Alliage", kind: "material", rarity: "rare", value: 55 },
+  { id: "armor_reinforcement", name: "Renfort d'armure", kind: "material", rarity: "rare", value: 55 },
+  // Composants exclusifs des boss : recettes à emplacements d'âme, un par zone.
+  { id: "boss_core_z1", name: "Cœur de la Forêt de fer", kind: "material", rarity: "epic", value: 500 },
+  { id: "boss_core_z2", name: "Croc de Hati", kind: "material", rarity: "epic", value: 1000 },
+  { id: "boss_core_z3", name: "Enclume de Brokkr", kind: "material", rarity: "epic", value: 2000 },
 
-  // --- Équipement -------------------------------------------------------
-  { id: "ash_blade", name: "Lame de frêne", kind: "equipment", slot: "weapon", base: { attack: 5 }, bonusPool: ["attack", "power"], tier: 1 },
-  { id: "seidr_wand", name: "Baguette de seiðr", kind: "equipment", slot: "weapon", base: { power: 5, heal: 3 }, bonusPool: ["power", "heal"], tier: 1 },
-  { id: "moss_hood", name: "Capuche de mousse", kind: "equipment", slot: "head", base: { defense: 2, maxHp: 10 }, bonusPool: ["defense", "maxHp", "heal"], tier: 1 },
-  { id: "rime_tunic", name: "Tunique de givre", kind: "equipment", slot: "body", base: { defense: 4, maxHp: 20 }, bonusPool: ["defense", "maxHp"], tier: 1.5 },
-  { id: "fang_gauntlets", name: "Gantelets à crocs", kind: "equipment", slot: "hands", base: { attack: 3, defense: 1 }, bonusPool: ["attack", "defense"], tier: 1.5 },
-  { id: "rime_boots", name: "Bottes de givre", kind: "equipment", slot: "feet", base: { defense: 2, maxHp: 12 }, bonusPool: ["defense", "maxHp", "attack"], tier: 1.5 },
-  { id: "ash_rune_charm", name: "Charme runique de frêne", kind: "equipment", slot: "accessory", base: { heal: 3, maxHp: 15 }, bonusPool: ["heal", "power", "maxHp"], tier: 1 },
-  { id: "ironwood_spear", name: "Lance de bois-de-fer", kind: "equipment", slot: "weapon", base: { attack: 11, defense: 1 }, bonusPool: ["attack", "defense", "maxHp"], tier: 2 },
-  { id: "wolfjaw_ring", name: "Anneau mâchoire-de-louve", kind: "equipment", slot: "accessory", base: { attack: 4, power: 4 }, bonusPool: ["attack", "power"], tier: 2 },
-  // Palier 3 : Hrímheiðr
-  { id: "rime_axe", name: "Hache de givre", kind: "equipment", slot: "weapon", base: { attack: 18, defense: 2 }, bonusPool: ["attack", "defense", "maxHp"], tier: 3 },
-  { id: "cairn_staff", name: "Bâton de cairn", kind: "equipment", slot: "weapon", base: { power: 16, heal: 10 }, bonusPool: ["power", "heal"], tier: 3 },
-  { id: "barrow_helm", name: "Heaume du tertre", kind: "equipment", slot: "head", base: { defense: 6, maxHp: 40 }, bonusPool: ["defense", "maxHp", "heal"], tier: 3 },
-  { id: "frostweave_mail", name: "Cotte tissée de givre", kind: "equipment", slot: "body", base: { defense: 10, maxHp: 60 }, bonusPool: ["defense", "maxHp"], tier: 3 },
-  { id: "bog_gloves", name: "Gants des tourbières", kind: "equipment", slot: "hands", base: { attack: 7, power: 5 }, bonusPool: ["attack", "power", "defense"], tier: 3 },
-  { id: "moor_boots", name: "Bottes de la lande", kind: "equipment", slot: "feet", base: { defense: 5, maxHp: 35 }, bonusPool: ["defense", "maxHp", "attack"], tier: 3 },
-  { id: "will_o_charm", name: "Charme du feu-follet", kind: "equipment", slot: "accessory", base: { power: 7, heal: 7 }, bonusPool: ["power", "heal", "maxHp"], tier: 3 },
-  // Palier 4 : Niðafjöll
-  { id: "dvergr_hammer", name: "Marteau de dvergr", kind: "equipment", slot: "weapon", base: { attack: 27, defense: 4 }, bonusPool: ["attack", "defense", "maxHp"], tier: 4 },
-  { id: "ember_rod", name: "Sceptre de braise", kind: "equipment", slot: "weapon", base: { power: 25, heal: 15 }, bonusPool: ["power", "heal"], tier: 4 },
-  { id: "black_iron_helm", name: "Heaume de fer noir", kind: "equipment", slot: "head", base: { defense: 10, maxHp: 70 }, bonusPool: ["defense", "maxHp", "heal"], tier: 4 },
-  { id: "trollhide_coat", name: "Manteau en peau de troll", kind: "equipment", slot: "body", base: { defense: 15, maxHp: 110 }, bonusPool: ["defense", "maxHp"], tier: 4 },
-  { id: "forge_gauntlets", name: "Gantelets de forge", kind: "equipment", slot: "hands", base: { attack: 11, power: 8 }, bonusPool: ["attack", "power", "defense"], tier: 4 },
-  { id: "deepstone_boots", name: "Bottes de pierre-profonde", kind: "equipment", slot: "feet", base: { defense: 8, maxHp: 60 }, bonusPool: ["defense", "maxHp", "attack"], tier: 4 },
-  { id: "wyrmscale_amulet", name: "Amulette d'écaille de wyrm", kind: "equipment", slot: "accessory", base: { attack: 9, power: 9, maxHp: 30 }, bonusPool: ["attack", "power", "maxHp"], tier: 4 },
+  // --- Armes (Ragnarok : ATK d'arme, niveau d'arme, niveau requis) -----------
+  // Armes de niveau 1 : niveau requis ramené à 1 (Ragnarok : 2 à 4, mais on y joue d'abord en novice ;
+  // ici le build est choisi dès le niveau 1).
+  weapon("ash_blade", "Lame de frêne", "sword_1h", 1, 1, 25, SWORD_SPEAR, 5), // Sword [3]
+  weapon("jarnvidr_glaive", "Glaive de Járnviðr", "sword_1h", 1, 1, 39, SWORD_SPEAR, 75), // Falchion [3]
+  weapon("barrow_runesword", "Épée runique du tertre", "sword_1h", 2, 14, 85, SWORD_SPEAR, 850), // Scimitar [2]
+  weapon("black_iron_blade", "Lame de fer noir", "sword_1h", 3, 27, 130, SWORD_SPEAR, 2550), // Tsurugi [1]
+  weapon("ironwood_spear", "Lance de bois-de-fer", "spear_1h", 1, 1, 44, SWORD_SPEAR, 85), // Spear [3]
+  weapon("rime_pike", "Pique de givre", "spear_1h", 2, 18, 80, SWORD_SPEAR, 600), // entre Pike et Partizan [2]
+  weapon("dvergr_lance", "Lance de dvergr", "spear_1h", 3, 27, 125, SWORD_SPEAR, 2200), // Glaive/Partizan [1]
+  weapon("oak_cudgel", "Gourdin de chêne", "mace", 1, 1, 37, MACE, 80), // Mace [3]
+  weapon("cairn_flail", "Fléau des cairns", "mace", 2, 14, 69, MACE, 800), // Flail [2]
+  weapon("dvergr_hammer", "Marteau de dvergr", "mace", 3, 27, 110, MACE, 2050), // Morning Star [1]
+  weapon("boarding_axe", "Hache d'abordage", "axe_2h", 1, 1, 80, ["thunder"], 270), // Battle Axe [3]
+  weapon("rime_axe", "Hache de givre", "axe_2h", 2, 16, 120, ["thunder"], 775), // Hammer [2]
+  weapon("troll_greataxe", "Grande hache du troll", "axe_2h", 3, 28, 155, ["thunder"], 1700), // Buster [1]
+  weapon("ash_bow", "Arc de frêne", "bow", 1, 1, 29, ["hunter"], 125), // Composite Bow [3]
+  weapon("moor_greatbow", "Grand arc de la lande", "bow", 2, 18, 50, ["hunter"], 500, { dex: 1 }), // Great Bow [2]
+  weapon("ullr_bow", "Arc d'Ullr", "bow", 3, 28, 100, ["hunter"], 2100), // Kakkung [1]
+  weapon("seidr_wand", "Baguette de seiðr", "staff", 1, 1, 15, STAFF, 3, { matkPct: 15 }), // Rod [3]
+  weapon("cairn_staff", "Bâton de cairn", "staff", 2, 12, 40, STAFF, 475, { int: 2, matkPct: 15 }), // Staff [2]
+  weapon("ember_rod", "Sceptre de braise", "staff", 3, 24, 60, STAFF, 2250, { int: 3, matkPct: 15 }), // Arc Wand [1]
+
+  // --- Armures (DEF dure, MDEF, bonus ; emplacements de la version rare) ------
+  gear("linen_tunic", "Tunique de lin", ["armor"], 1, 1, ALL, 1, 0), // Cotton Shirt
+  gear("rime_tunic", "Tunique de givre", ["armor"], 5, 4, ALL, 500, 1), // Mantle [1]
+  gear("seidr_robe", "Robe de seiðr", ["armor"], 10, 3, CASTERS, 400, 0, { mdef: 10 }), // Silk Robe
+  gear("frostweave_mail", "Cotte tissée de givre", ["armor"], 12, 8, PLATE, 3250, 0), // Chain Mail
+  gear("moor_jerkin", "Justaucorps de la lande", ["armor"], 12, 5, ["hunter"], 1100, 1), // Coat [1]
+  gear("trollhide_coat", "Manteau en peau de troll", ["armor"], 24, 6, ALL, 2000, 1), // Mink Coat [1]
+  gear("black_iron_plate", "Plates de fer noir", ["armor"], 28, 10, PLATE, 4000, 0), // Full Plate
+  gear("linden_shield", "Bouclier de tilleul", ["shield"], 1, 3, SHIELDS, 25, 1), // Guard [1]
+  gear("barrow_targe", "Écu du tertre", ["shield"], 14, 4, ["bulwark", "thunder", "volva", "valkyrie"], 700, 1), // Buckler [1]
+  gear("black_iron_pavise", "Pavois de fer noir", ["shield"], 24, 6, SWORD_SPEAR, 1400, 0), // Shield
+  gear("wool_hood", "Capuchon de laine", ["garment"], 1, 1, ALL, 50, 1), // Hood [1]
+  gear("rime_scarf", "Écharpe de givre", ["garment"], 10, 2, ALL, 250, 1), // Muffler [1]
+  gear("hrimheidr_cloak", "Cape de Hrímheiðr", ["garment"], 20, 4, ["bulwark", "thunder", "hunter", "valkyrie"], 1600, 1), // Manteau [1]
+  gear("bark_sandals", "Sandales d'écorce", ["shoes"], 1, 1, ALL, 20, 1), // Sandals [1]
+  gear("rime_boots", "Bottes de givre", ["shoes"], 5, 2, ALL, 175, 1), // Shoes [1]
+  gear("moor_boots", "Bottes de la lande", ["shoes"], 14, 4, ["bulwark", "thunder", "hunter", "valkyrie"], 900, 1), // Boots [1]
+  gear("deepstone_boots", "Bottes de pierre-profonde", ["shoes"], 24, 3, ALL, 1700, 1, { mdef: 3, luk: 3 }), // Slipper [1]
+  gear("moss_hood", "Capuche de mousse", ["head_top"], 1, 1, ALL, 20, 1), // Bandana [1]
+  gear("barrow_helm", "Heaume du tertre", ["head_top"], 14, 4, PLATE, 600, 1), // Cap [1]
+  gear("black_iron_helm", "Heaume de fer noir", ["head_top"], 24, 6, PLATE, 2200, 1), // Helm [1]
+  gear("volva_diadem", "Diadème de la völva", ["head_top"], 14, 3, CASTERS, 600, 0, { mdef: 1, int: 1 }), // Circlet
+  gear("archer_band", "Bandeau d'archer", ["head_top"], 14, 1, ["hunter"], 300, 0, { dex: 2 }), // Cap of Concentration
+  gear("cairn_mask", "Masque de cairn", ["head_top", "head_mid"], 20, 3, ALL, 1000, 0), // masque couvrant
+  gear("rime_glasses", "Lunettes de givre", ["head_mid"], 5, 1, ALL, 200, 0), // Glasses
+  gear("yggdrasil_twig", "Brindille d'Yggdrasil", ["head_low"], 1, 0, ALL, 25, 0), // Flower (réduit les dégâts des plantes, contrat 2.8)
+  gear("dvergr_pipe", "Pipe du dvergr", ["head_low"], 20, 0, ALL, 500, 0, { vit: 1 }), // Smoking Pipe (réduit les dégâts des bêtes, contrat 2.8)
+
+  // --- Accessoires (deux emplacements) ----------------------------------------
+  gear("ash_rune_charm", "Charme runique de frêne", ["accessory"], 1, 0, ALL, 60, 1, { maxHp: 10 }), // Clip [1] (PS → PV, pas de PS chez nous)
+  gear("fang_gauntlets", "Gantelets à crocs", ["accessory"], 10, 0, ALL, 1500, 0, { dex: 2 }), // Glove
+  gear("wolfjaw_ring", "Anneau mâchoire-de-louve", ["accessory"], 10, 0, ALL, 1500, 0, { str: 2 }), // Ring
+  gear("bog_gloves", "Gants des tourbières", ["accessory"], 20, 0, ALL, 1500, 1, { dex: 2 }), // Glove [1]
+  gear("will_o_charm", "Charme du feu-follet", ["accessory"], 20, 0, ALL, 1500, 0, { int: 2 }), // Earring
+  gear("hrimheidr_necklace", "Collier de Hrímheiðr", ["accessory"], 20, 0, ALL, 1500, 0, { vit: 2 }), // Necklace
+  gear("raven_brooch", "Broche de corbeau", ["accessory"], 20, 0, ALL, 1500, 0, { agi: 2 }), // Brooch
+  gear("frigg_rosary", "Chapelet de Frigg", ["accessory"], 20, 0, ALL, 750, 0, { luk: 2, mdef: 5 }), // Rosary
+  gear("forge_gauntlets", "Gantelets de forge", ["accessory"], 28, 0, ALL, 2000, 1, { str: 1, dex: 1, atk: 5 }), // (nôtre)
+  gear("wyrmscale_amulet", "Amulette d'écaille de wyrm", ["accessory"], 28, 3, ALL, 3750, 0, { mdef: 3 }), // Safety Ring
 
   // --- Consommables : hydromels de soin, un par zone -----------------------
-  { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 100, minLevel: 1 },
-  { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 250, minLevel: 10 },
-  { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 500, minLevel: 20 },
+  { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 100, minLevel: 1, value: 10 },
+  { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 250, minLevel: 10, value: 40 },
+  { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 500, minLevel: 20, value: 90 },
 
-  // --- Âmes de monstres (rares) ------------------------------------------
-  { id: "soul_moss_wight", name: "Âme de vættelin des mousses", kind: "soul", rarity: "rare" },
-  { id: "soul_rime_boar", name: "Âme de grisgivre", kind: "soul", rarity: "rare" },
-  { id: "soul_iron_wolf", name: "Âme de louve de Járnviðr", kind: "soul", rarity: "epic" },
-  { id: "soul_myrljos", name: "Âme de mýrljós", kind: "soul", rarity: "rare" },
-  { id: "soul_cairn_haugbui", name: "Âme de haugbúi", kind: "soul", rarity: "rare" },
-  { id: "soul_hrimkind", name: "Âme de hrímkind", kind: "soul", rarity: "epic" },
-  { id: "soul_fallen_dvergr", name: "Âme de dvergr déchu", kind: "soul", rarity: "rare" },
-  { id: "soul_cave_troll", name: "Âme de troll des cavernes", kind: "soul", rarity: "epic" },
-  { id: "soul_abyss_wyrmling", name: "Âme de wyrmeau des abîmes", kind: "soul", rarity: "epic" },
+  // --- Âmes (cartes de Ragnarok des monstres modèles) ------------------------
+  soul("soul_moss_wight", "Âme de vættelin des mousses", "rare", "armor", { bonus: { luk: 2, perfectDodge: 10 } }, "Armure : CHA +2, esquive parfaite +1 %."), // Poring
+  soul("soul_rime_boar", "Âme de grisgivre", "rare", "weapon", { inflict: { ailment: "stun", chancePct: 5, on: "attack" } }, "Arme : 5 % d'étourdir la cible en attaquant."), // Savage Babe
+  soul("soul_iron_wolf", "Âme de louve de Járnviðr", "rare", "armor", { bonus: { int: 1 } }, "Armure : INT +1."), // Baby Desert Wolf
+  soul("soul_myrljos", "Âme de mýrljós", "rare", "weapon", { damageVsRace: { demihuman: 20 } }, "Arme : +20 % de dégâts contre les humanoïdes."), // Hydra
+  soul("soul_cairn_haugbui", "Âme de haugbúi", "rare", "shoes", { hpRegenPct: 20 }, "Chaussures : régénération naturelle des PV +20 %."), // Zombie
+  soul("soul_hrimkind", "Âme de hrímkind", "rare", "armor", { bonus: { def: 2 }, reduceFromElement: { wind: 10 } }, "Armure : DEF +2, dégâts de vent reçus −10 %."), // Steel Chonchon
+  soul("soul_fallen_dvergr", "Âme de dvergr déchu", "rare", "accessory", { bonus: { dex: 3 } }, "Accessoire : DEX +3."), // Zerom
+  soul("soul_cave_troll", "Âme de troll des cavernes", "rare", "armor", { bonus: { vit: 3 } }, "Armure : VIT +3."), // Savage
+  soul("soul_abyss_wyrmling", "Âme de wyrmeau des abîmes", "rare", "weapon", { damageVsElement: { poison: 20 } }, "Arme : +20 % de dégâts contre les monstres de poison."), // Anacondaq
+  // Boss (contrat 2.12) : réservées ici.
+  soul("soul_eldklo", "Âme d'Eldklo", "epic", "shoes", { bonus: { maxHpPct: -25 }, slowImmune: true }, "Chaussures : PV max −25 %, insensible aux ralentissements."), // Eddga
+  soul("soul_hati", "Âme de Hati", "epic", "armor", { inflict: { ailment: "freeze", chancePct: 50, on: "hit_taken" } }, "Armure : 50 % de geler l'attaquant quand on est frappé."), // Garm
+  soul("soul_brokkr", "Âme de Brokkr", "epic", "head_top", { bonus: { vit: 3 }, resist: { ailment: "stun", pct: 100 } }, "Tête : VIT +3, insensible à l'étourdissement."), // Orc Hero
 ];
 
+function soul(id: string, name: string, rarity: Rarity, location: EquipLocation, effect: SoulEffect, description: string): SoulDef {
+  return { id, name, kind: "soul", rarity, location, effect, description, value: 1 };
+}
+
 export const ITEMS_BY_ID: ReadonlyMap<ItemDefId, ItemDef> = new Map(ITEMS.map((i) => [i.id, i]));
+
+export function equipmentDef(id: ItemDefId): EquipmentDef | undefined {
+  const def = ITEMS_BY_ID.get(id);
+  return def?.kind === "equipment" ? def : undefined;
+}
+
+/** Équipements d'une zone (1 à 3), pour le butin rare à emplacements. */
+export function slottedEquipmentOfZone(zone: number): EquipmentDef[] {
+  return ITEMS.filter((d): d is EquipmentDef => d.kind === "equipment" && d.slots > 0 && tierZone(d.tier) === zone);
+}
 
 /** Un objet de cette sorte s'empile (même définition = une seule entrée d'inventaire). */
 export function isStackable(kind: ItemInstance["kind"]): boolean {

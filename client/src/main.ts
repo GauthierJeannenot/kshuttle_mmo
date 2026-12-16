@@ -23,6 +23,7 @@ import { MenuBar } from "./ui/menu-bar";
 import { QuestWindow } from "./ui/quests";
 import { QuestTrackerPanel } from "./ui/quest-tracker";
 import { ShopWindow } from "./ui/shop";
+import { ForgeWindow } from "./ui/forge";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
@@ -134,7 +135,7 @@ async function start(): Promise<void> {
   // --- Interface ---------------------------------------------------------------------
   const playerName = () => state.selfEntity?.name ?? login.name;
   const charWin = new CharacterWindow(ui, {
-    assign: (stat, points) => session.assignPoints(stat, points),
+    raise: (attribute, amount) => session.raiseAttribute(attribute, amount),
     setBuild: (build) => session.setBuild(build),
   });
   const frame = new PlayerFrame(ui, () => charWin.open());
@@ -154,7 +155,12 @@ async function start(): Promise<void> {
     equip: (uid) => session.equip(uid),
     unequip: (slot) => session.unequip(slot),
     useItem: (uid) => session.useItem(uid),
+    refine: (uid) => session.refine(uid),
+    forgeAffix: (uid) => session.forgeAffix(uid),
+    insertSoul: (soul, item) => session.insertSoul(soul, item),
+    salvage: (uid, quantity) => session.salvage(uid, quantity),
   });
+  const forgeWin = new ForgeWindow(ui, { craft: (recipe, stars, element) => session.craft(recipe, stars, element) });
   const huntWin = new HuntWindow(ui);
   const shopWin = new ShopWindow(ui, { buy: (item, quantity) => session.buy(item, quantity) });
   const storageWin = new StorageWindow(ui, {
@@ -172,6 +178,7 @@ async function start(): Promise<void> {
     { label: "Personnage", key: "C", win: charWin.win, open: () => charWin.open() },
     { label: "Inventaire", key: "I", win: invWin.win, open: () => invWin.open() },
     { label: "Boutique", key: "B", win: shopWin.win, open: () => shopWin.open() },
+    { label: "Forge", key: "F", win: forgeWin.win, open: () => forgeWin.open() },
     { label: "Chasse", key: "J", win: huntWin.win, open: () => huntWin.open() },
     { label: "Quêtes", key: "K", win: questWin.win, open: () => questWin.open() },
   ]);
@@ -242,6 +249,10 @@ async function start(): Promise<void> {
         if (shopWin.win.visible) shopWin.win.hide();
         else shopWin.open();
         break;
+      case "f":
+        if (forgeWin.win.visible) forgeWin.win.hide();
+        else forgeWin.open();
+        break;
       case "j":
         if (huntWin.win.visible) huntWin.win.hide();
         else huntWin.open();
@@ -252,6 +263,11 @@ async function start(): Promise<void> {
         break;
       case "h":
         session.drinkPotion();
+        break;
+      case "v":
+      case "insert":
+        // S'asseoir / se relever (Inser dans Ragnarok).
+        session.toggleSit();
         break;
       case "escape":
         if (maps.expanded) maps.hide();
@@ -377,9 +393,10 @@ async function start(): Promise<void> {
       },
       now,
     );
-    charWin.update(me, playerName(), state.pointValues);
+    charWin.update(me, playerName());
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
+    forgeWin.update(state.recipes, me, state.inventory);
     // PNJ visé : fenêtre ouverte dès qu'on est à portée ; but abandonné si le déplacement s'arrête avant.
     if (state.npcGoal) {
       const npc = state.latest.get(state.npcGoal);

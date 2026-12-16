@@ -1,7 +1,7 @@
 # Intégration continue : vérifie chaque PR et chaque poussée sur main.
 # Tâches : serveur (avec PostgreSQL), client, un essai de bout en bout où le test de fumée du
-# client joue contre le vrai serveur, et la pile de production Docker (deploy/).
-# Les tests dans le navigateur (temps réel, longs) tournent chaque nuit : voir nightly.yml.
+# client joue contre le vrai serveur, les tests courts dans le navigateur, et la pile de production
+# Docker (deploy/). Les parcours en temps réel (étiquette @nuit, longs) tournent chaque nuit : voir nightly.yml.
 name: CI
 
 on:
@@ -111,6 +111,48 @@ jobs:
         if: always()
         working-directory: server
         run: cat server.log
+
+  e2e:
+    name: Navigateur (Playwright, tests courts)
+    runs-on: ubuntu-latest
+    needs: [server, client]
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mmo
+          POSTGRES_PASSWORD: mmo
+          POSTGRES_DB: mmo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mmo -d mmo"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Installer Chromium (version fixée par @playwright/test)
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+      # Les parcours en temps réel (étiquette @nuit) tournent dans le workflow Nuit, pas ici.
+      - name: Tests courts dans le navigateur (sans @nuit)
+        working-directory: client
+        env:
+          DATABASE_URL: ${{ env.DB_URL }}
+        run: npm run e2e -- --grep-invert @nuit
+      - name: Rapport Playwright (captures en cas d'échec)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            client/playwright-report
+            client/test-results
+          retention-days: 7
 
   docker:
     name: Pile de production (Docker, Caddy, WSS)

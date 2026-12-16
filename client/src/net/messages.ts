@@ -14,6 +14,11 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "hunt_reward",
   "storage",
   "quest_reward",
+  "craft_result",
+  "refine_result",
+  "affix_result",
+  "salvage_result",
+  "announce",
   "party_invite",
   "party_declined",
   "party",
@@ -43,7 +48,10 @@ function isSelf(v: unknown): boolean {
     isObject(v) &&
     typeof v.level === "number" &&
     typeof v.xp === "number" &&
-    isObject(v.stats) &&
+    // Contrat 2.7 : attributs et stats dérivées.
+    isObject(v.attributes) &&
+    isObject(v.derived) &&
+    typeof v.unspentPoints === "number" &&
     isObject(v.autoCombat) &&
     isObject(v.autoCombat.config) &&
     isObject(v.equipment) &&
@@ -90,6 +98,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!data.inventory.every(isItem)) return null;
       // Contrat 2.4 : coffre (absent = vide, pour ne pas planter sur un serveur plus ancien).
       if (data.storage !== undefined && (!Array.isArray(data.storage) || !data.storage.every(isItem))) return null;
+      // Contrat 2.9 : recettes de la forge (absentes = aucune).
+      if (data.recipes !== undefined && (!Array.isArray(data.recipes) || !data.recipes.every((r) => isObject(r) && typeof r.id === "string" && isItem(r.item)))) return null;
       break;
     case "snapshot":
       if (
@@ -124,6 +134,22 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (typeof data.monsterType !== "string" || typeof data.kills !== "number") return null;
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
+    case "craft_result":
+      if (typeof data.recipe !== "string" || typeof data.success !== "boolean" || typeof data.chance !== "number") return null;
+      if (data.item !== undefined && !isItem(data.item)) return null;
+      break;
+    case "refine_result":
+      if (typeof data.item !== "string" || typeof data.name !== "string" || typeof data.success !== "boolean" || typeof data.refine !== "number") return null;
+      break;
+    case "affix_result":
+      if (!isItem(data.item)) return null;
+      break;
+    case "salvage_result":
+      if (typeof data.currency !== "number") return null;
+      break;
+    case "announce":
+      if (typeof data.player !== "string" || typeof data.item !== "string" || typeof data.refine !== "number") return null;
+      break;
     case "party_invite":
       if (typeof data.from !== "string") return null;
       break;
@@ -141,8 +167,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       break;
     case "event":
       if (typeof data.kind !== "string") return null;
-      // `skill` n'a pas de `target` obligatoire (peut être null) mais a toujours une source.
-      if (data.kind === "skill" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
+      // `skill` et `cast` n'ont pas de `target` obligatoire (peut être null) mais ont toujours une source.
+      if (data.kind === "skill" || data.kind === "cast" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
       break;
     case "pong":
       if (typeof data.clientTime !== "number") return null;

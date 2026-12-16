@@ -1,33 +1,37 @@
 /**
- * Progression : courbe d'XP, statistiques par rôle et par niveau, points d'attributs.
+ * Progression : courbe d'XP de Ragnarok pre-renewal (table de base, taux x1), builds.
  *
- * Réglage visé : niveau 10 en 20 à 30 minutes de jeu en auto-combat, en changeant de
- * cible quand le niveau monte (vérifié par `test/balance.test.ts`).
+ * Les attributs, leurs points et les stats dérivées sont dans `combat/stats.ts`.
  */
 
-import type { Build, Role, StatName } from "../../../shared/protocol.ts";
+import { MAX_LEVEL, type Build, type Role } from "../../../shared/protocol.ts";
 
-/** Niveau maximum au lancement (document de pilotage : environ 30). */
-export const MAX_LEVEL = 30;
+export { MAX_LEVEL };
 
-/** Points d'attributs gagnés à chaque niveau. */
-export const POINTS_PER_LEVEL = 3;
-
-export const STAT_NAMES: readonly StatName[] = ["maxHp", "attack", "defense", "power", "heal"];
-
-/** Gain d'une statistique par point d'attribut réparti. */
-export const STAT_PER_POINT: Record<StatName, number> = {
-  maxHp: 8,
-  attack: 1,
-  defense: 1,
-  power: 1,
-  heal: 1,
-};
+/**
+ * XP pour passer du niveau `i + 1` au suivant (table de base pre-renewal de Ragnarok, taux x1).
+ * 98 entrées : du niveau 1 au niveau 98.
+ */
+const BASE_EXP: readonly number[] = [
+  9, 16, 25, 36, 77, 112, 153, 200,
+  253, 320, 385, 490, 585, 700, 830, 970,
+  1_120, 1_260, 1_420, 1_620, 1_860, 1_990, 2_240, 2_504,
+  2_950, 3_426, 3_934, 4_474, 6_889, 7_995, 9_174, 10_425,
+  11_748, 13_967, 15_775, 17_678, 19_677, 21_773, 30_543, 34_212,
+  38_065, 42_102, 46_323, 53_026, 58_419, 64_041, 69_892, 75_973,
+  102_468, 115_254, 128_692, 142_784, 157_528, 178_184, 196_300, 215_198,
+  234_879, 255_341, 330_188, 365_914, 403_224, 442_116, 482_590, 536_948,
+  585_191, 635_278, 687_211, 740_988, 925_400, 1_473_746, 1_594_058, 1_718_928,
+  1_848_355, 1_982_340, 2_230_113, 2_386_162, 2_547_417, 2_713_878, 3_206_160, 3_681_024,
+  4_022_472, 4_377_024, 4_744_680, 5_125_440, 5_767_272, 6_204_000, 6_655_464, 7_121_664,
+  7_602_600, 9_738_720, 11_649_960, 13_643_520, 18_339_300, 23_836_800, 35_658_000, 48_687_000,
+  58_135_000, 99_999_998,
+];
 
 /** XP nécessaire pour passer du niveau `level` au suivant (0 au niveau maximum). */
 export function xpToNext(level: number): number {
-  if (level >= MAX_LEVEL) return 0;
-  return Math.round(105 * Math.pow(level, 1.55));
+  if (level >= MAX_LEVEL || level < 1) return 0;
+  return BASE_EXP[level - 1]!;
 }
 
 /**
@@ -40,62 +44,6 @@ export function xpFactor(playerLevel: number, monsterLevel: number): number {
   if (diff <= 0) return Math.min(1.5, 1 + 0.1 * -diff);
   if (diff <= 2) return 1;
   return Math.max(0.1, 1 - 0.2 * (diff - 2));
-}
-
-interface BuildGrowth {
-  /** Statistiques au niveau 1, sans point ni équipement. */
-  base: Record<StatName, number>;
-  /** Gain par niveau au-delà du premier. */
-  perLevel: Record<StatName, number>;
-}
-
-/**
- * Statistiques des builds : proches de celles de leur rôle, décalées vers la statistique du build.
- * Le gardien a plus de PV et de défense, l'attaquant plus de dégâts, le soutien soigne et renforce.
- * - `attack` : dégâts des compétences physiques ;
- * - `power` : dégâts des compétences de seiðr (magie) ;
- * - `heal` : puissance des soins, et dégâts sacrés de la Valkyrie ;
- * - `defense` : réduit les dégâts reçus (voir `mitigate` dans `world.ts`).
- */
-export const BUILD_GROWTH: Record<Build, BuildGrowth> = {
-  // Rempart : encore plus de défense et de PV, moins d'attaque.
-  bulwark: {
-    base: { maxHp: 160, attack: 10, defense: 9, power: 4, heal: 5 },
-    perLevel: { maxHp: 19, attack: 1.4, defense: 1.7, power: 0.7, heal: 0.9 },
-  },
-  // Fils du tonnerre : un peu moins résistant, plus de puissance pour la foudre.
-  thunder: {
-    base: { maxHp: 150, attack: 11, defense: 7, power: 6, heal: 4 },
-    perLevel: { maxHp: 18, attack: 1.6, defense: 1.4, power: 1.2, heal: 0.7 },
-  },
-  // Chasseur d'Ullr : attaque physique.
-  hunter: {
-    base: { maxHp: 110, attack: 13, defense: 5, power: 6, heal: 3 },
-    perLevel: { maxHp: 14, attack: 2, defense: 1.1, power: 1.1, heal: 0.5 },
-  },
-  // Runiste : puissance magique.
-  runecaster: {
-    base: { maxHp: 115, attack: 7, defense: 5, power: 13, heal: 3 },
-    perLevel: { maxHp: 15, attack: 1.1, defense: 1.3, power: 2.2, heal: 0.5 },
-  },
-  // Völva : soin.
-  volva: {
-    base: { maxHp: 115, attack: 7, defense: 5, power: 10, heal: 13 },
-    perLevel: { maxHp: 13, attack: 1, defense: 1, power: 1.8, heal: 2.4 },
-  },
-  // Valkyrie : mêlée, plus de PV, d'attaque et de défense, soin qui nourrit ses frappes sacrées.
-  valkyrie: {
-    base: { maxHp: 130, attack: 11, defense: 7, power: 5, heal: 10 },
-    perLevel: { maxHp: 15, attack: 1.6, defense: 1.3, power: 0.8, heal: 1.8 },
-  },
-};
-
-/** Statistiques d'un build à un niveau, sans points ni équipement, arrondies. */
-export function buildStats(build: Build, level: number): Record<StatName, number> {
-  const g = BUILD_GROWTH[build];
-  const out = {} as Record<StatName, number>;
-  for (const s of STAT_NAMES) out[s] = Math.round(g.base[s] + g.perLevel[s] * (level - 1));
-  return out;
 }
 
 /** Les deux builds de chaque rôle ; le premier est celui par défaut. */

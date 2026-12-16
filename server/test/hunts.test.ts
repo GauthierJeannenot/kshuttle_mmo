@@ -65,10 +65,10 @@ describe("progression des paliers", () => {
     }
     assert.deepEqual(got.map((r) => r.kills), kills);
     assert.equal(got[0]!.items[0]?.def, "armor_reinforcement");
-    assert.equal(got[1]!.currency, 70);
+    assert.equal(got[1]!.currency, 35);
     assert.equal(got[2]!.huntCurrency, 4);
     assert.equal(got[3]!.items[0]?.def, "soul_moss_wight");
-    assert.equal(p.data.currency, 70);
+    assert.equal(p.data.currency, 35);
     assert.equal(p.data.huntCurrency, 4);
     assert.deepEqual(p.data.hunts.moss_wight, { kills: 0, cycles: 1 });
     assert.deepEqual(world.selfState(p, 0).hunts.moss_wight, { kills: 0, cycles: 1 });
@@ -82,7 +82,9 @@ describe("progression des paliers", () => {
 
   it("tuer un monstre fait avancer la chasse de celui qui l'a attribué", () => {
     const z = zoneFromMap("t", "Test", ["######", "#P.w.#", "######"], { w: "moss_wight" });
-    const world = new World(z, { rng: () => 0.99, spawnMonsters: true });
+    // Deux premiers tirages à 0 (critique, puis toucher : la CHA du vættelin empêche le critique) ; ensuite 0,99, pas de butin.
+    let forced = 2;
+    const world = new World(z, { rng: () => (forced-- > 0 ? 0 : 0.99), spawnMonsters: true });
     const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", z.playerSpawn, "hunter") });
     const m = world.allMonsters()[0]!;
     m.hp = 1;

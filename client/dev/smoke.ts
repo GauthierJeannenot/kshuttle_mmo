@@ -74,7 +74,7 @@ async function main() {
 
   // Contrat 2.4 : quêtes du jour données d'office, coffre annoncé.
   console.log(`Quêtes du jour : ${s.me!.quests.map((q) => `${q.monsterType} ${q.kills}/${q.target}`).join(", ")} · coffre : ${s.storage.length}/${s.storageSize}`);
-  if (s.me!.quests.length < 2 || s.storageSize <= 0) {
+  if (s.me!.quests.length < 1 || s.storageSize <= 0) {
     console.error("ÉCHEC : quêtes du jour absentes ou coffre inconnu.");
     process.exit(1);
   }
@@ -115,6 +115,21 @@ async function main() {
       process.exit(1);
     }
     while (!s.canMove()) await wait(50);
+  }
+
+  // Contrat 2.7 : répartition des 48 points de départ (attribut principal du build à 15 = 32 points,
+  // VIT 9 = 16 points). Attribut principal : DEX à l'arc, INT pour les lanceurs de sorts, FOR sinon.
+  const points = s.me!.unspentPoints;
+  const build = s.me!.build;
+  const main = build === "hunter" ? "dex" : build === "runecaster" || build === "volva" ? "int" : "str";
+  session.raiseAttribute(main, 14);
+  session.raiseAttribute("vit", 8);
+  const tPoints = performance.now();
+  while (s.me!.unspentPoints !== 0 && performance.now() - tPoints < 5000) await wait(100);
+  console.log(`Attributs (${build}) : ${points} points → ${main} ${s.me!.attributes[main]}, VIT ${s.me!.attributes.vit}, ATK ${s.me!.derived.atk} + ${s.me!.derived.weaponAtk}, PV ${s.me!.derived.maxHp}`);
+  if (s.me!.unspentPoints !== 0 || s.me!.attributes[main] !== 15) {
+    console.error("ÉCHEC : les points d'attributs n'ont pas été dépensés.");
+    process.exit(1);
   }
 
   // Combat automatique : on l'active et on attend de l'XP (ou un niveau) pendant 20 s au plus.

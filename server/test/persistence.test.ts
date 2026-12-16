@@ -6,15 +6,18 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { addItems, addXp, assignPoints, createItem, equip, newCharacterData, switchBuild } from "../src/character.ts";
+import { addItems, addXp, createItem, raiseAttribute, equip, newCharacterData, switchBuild } from "../src/character.ts";
 import { MIGRATIONS } from "../src/migrations.ts";
 import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
 
 function richCharacter() {
   const c = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "bulwark");
   addXp(c, 500);
-  assignPoints(c, "defense", 2);
-  const blade = createItem("ash_blade", { rarity: "uncommon", rng: () => 0.5 });
+  raiseAttribute(c, "vit", 2);
+  // Lame raffinée +5, forgée (éclat, forgeron), avec un affixe et une âme enchâssée.
+  const blade = createItem("ash_blade", {
+    state: { refine: 5, affixes: [{ stat: "str", value: 2, rarity: "uncommon" }], souls: ["soul_iron_wolf", null], stars: 1, crafter: "Sigrid" },
+  });
   addItems(c, [
     createItem("glowmoss_tuft", { quantity: 4 }),
     blade,
@@ -26,7 +29,7 @@ function richCharacter() {
   c.huntCurrency = 56;
   c.hunts = { moss_wight: { kills: 12, cycles: 2 }, rime_boar: { kills: 3, cycles: 0 } };
   equip(c, blade.uid);
-  c.storage = [createItem("rime_tusk", { quantity: 9 }), createItem("moss_hood", { rarity: "uncommon", rng: () => 0.3 })];
+  c.storage = [createItem("rime_tusk", { quantity: 9 }), createItem("moss_hood", { slotted: true })];
   c.quests = {
     day: "2026-12-16",
     list: [
@@ -36,10 +39,10 @@ function richCharacter() {
     taken: true,
     auto: true,
   };
-  c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25 } };
+  c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40 } };
   // Second build : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
   switchBuild(c, "thunder");
-  assignPoints(c, "attack", 1);
+  raiseAttribute(c, "str", 1);
   c.autoCombat.config.skillOrder = ["thunder_hammer"];
   return c;
 }
@@ -63,6 +66,17 @@ describe("persistance : conversion des objets", () => {
   it("un objet dont la définition a disparu est ignoré", () => {
     const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false, worn: false }]);
     assert.deepEqual(back, { inventory: [], equipment: {}, storage: [], wardrobe: [] });
+  });
+
+  it("objets d'avant la 2.9 : anciens emplacements convertis, bonus aléatoires abandonnés", () => {
+    const back = rowsToItems([
+      { uid: "h", def: "moss_hood", rarity: "uncommon", quantity: 1, stats: { def: 3, maxHp: 20 }, equipped_slot: "head", position: 0, in_storage: false, worn: false },
+      { uid: "b", def: "linen_tunic", rarity: "common", quantity: 1, stats: { def: 1 }, equipped_slot: "body", position: 1, in_storage: false, worn: false },
+    ]);
+    assert.equal(back.equipment.head_top?.uid, "h");
+    assert.equal(back.equipment.armor?.uid, "b");
+    assert.deepEqual(back.equipment.head_top?.equip?.affixes, []);
+    assert.equal(back.equipment.head_top?.equip?.refine, 0);
   });
 
   it("migrations numérotées sans trou ni doublon", () => {

@@ -3,22 +3,25 @@
  * Le rendu et l'interface lisent `state` et appellent les actions ; les tests pilotent tout directement.
  */
 import {
+  ATTRIBUTE_MAX,
   LIMITS,
   PARTY,
+  type Attribute,
   type AutoCombatConfig,
   type ChatChannel,
   type ClientMessage,
   type EntityId,
+  type Element,
   type EquipSlot,
   type ItemUid,
   type Build,
   type ServerMessage,
   type SkillId,
-  type StatName,
   type Vec2,
 } from "../../../shared/protocol";
 import { isBlockedTile } from "../../../shared/simulation";
 import { PING_INTERVAL_MS, TICK_MS } from "../config";
+import { raiseCost } from "./attributes";
 import { clampPotionPct, cloneConfig, toggleTargetType } from "./autocombat";
 import { COMMAND_HELP, parseCommand } from "./commands";
 import { FocusController } from "./focus";
@@ -212,7 +215,7 @@ export class GameSession {
     if (!me) return null;
     let best: { id: EntityId; score: number } | null = null;
     for (const e of s.latest.values()) {
-      if (e.kind !== "monster" || s.isDead(e.id) || e.evading) continue;
+      if (e.kind !== "monster" || s.isDead(e.id) || e.evading || e.hidden) continue;
       const d = Math.hypot(e.pos.x - me.x, e.pos.y - me.y);
       if (d > range) continue;
       const score = d + (s.isTaggedByOther(e) ? 1000 : 0);
@@ -233,6 +236,7 @@ export class GameSession {
   setAutoConfig(config: AutoCombatConfig, now = this.now): boolean {
     const clean = cloneConfig(config);
     clean.potionBelowPct = clampPotionPct(clean.potionBelowPct);
+    clean.restBelowPct = clampPotionPct(clean.restBelowPct);
     if (!this.send({ t: "auto_config", config: clean })) return false;
     this.state.auto.requestConfig(clean, now);
     return true;
@@ -312,6 +316,28 @@ export class GameSession {
     return this.send({ t: "buy", item, quantity }) ? "sent" : "offline";
   }
 
+  // --- Itémisation (contrat 2.9) : fabrication, raffinage, affixes, âmes, recyclage ---
+
+  craft(recipe: string, stars: number, element?: Element): boolean {
+    return this.send({ t: "craft", recipe, stars, ...(element ? { element } : {}) });
+  }
+
+  refine(item: ItemUid): boolean {
+    return this.send({ t: "refine", item });
+  }
+
+  forgeAffix(item: ItemUid): boolean {
+    return this.send({ t: "forge_affix", item });
+  }
+
+  insertSoul(soul: ItemUid, item: ItemUid): boolean {
+    return this.send({ t: "insert_soul", soul, item });
+  }
+
+  salvage(item: ItemUid, quantity: number): boolean {
+    return this.send({ t: "salvage", item, quantity });
+  }
+
   /** Coffre : déposer ou reprendre `quantity` unités d'un objet (près du gardien, vérifié par le serveur). */
   storageDeposit(item: ItemUid, quantity: number): boolean {
     return this.send({ t: "storage_deposit", item, quantity });
@@ -353,10 +379,25 @@ export class GameSession {
     return this.send({ t: "set_build", build });
   }
 
-  assignPoints(stat: StatName, points = 1): boolean {
+  /** Monte un attribut de `amount` crans (coût croissant de Ragnarok). Refusé localement si impossible. */
+  raiseAttribute(attribute: Attribute, amount = 1, now = this.now): boolean {
     const me = this.state.me;
-    if (!me || points < 1 || points > me.unspentPoints) return false;
-    return this.send({ t: "assign_points", stat, points });
+    if (!me || !Number.isInteger(amount) || amount < 1) return false;
+    const value = me.attributes[attribute];
+    if (value + amount > ATTRIBUTE_MAX) return this.localReject("attribute_max", now, false);
+    if (raiseCost(value, amount) > me.unspentPoints) return this.localReject("not_enough_points", now, false);
+    return this.send({ t: "raise_attribute", attribute, amount });
+  }
+
+  /** S'asseoir (régénération doublée) ou se relever. Le serveur relève le joueur dès qu'il agit. */
+  sit(sitting: boolean): boolean {
+    const me = this.state.me;
+    if (!me || me.sitting === sitting) return false;
+    return this.send({ t: "sit", sitting });
+  }
+
+  toggleSit(): boolean {
+    return this.sit(!this.state.me?.sitting);
   }
 
   // --- Chat ---------------------------------------------------------------------------

@@ -86,6 +86,7 @@ export function questMonsterTypes(level: number): MonsterTypeId[] {
 /** Matériau commun d'un monstre : le premier matériau commun de sa table de butin. */
 export function commonMaterial(type: MonsterTypeId): ItemDefId {
   for (const entry of LOOT_TABLES[type] ?? []) {
+    if (!entry.item) continue;
     const def = ITEMS_BY_ID.get(entry.item);
     if (def?.kind === "material" && def.rarity === "common") return def.id;
   }

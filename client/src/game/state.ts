@@ -1,7 +1,7 @@
 /**
  * État du jeu côté client et traitement des messages serveur, sans rendu ni DOM.
  */
-import { NPC, PARTY, type NpcRole } from "../../../shared/protocol";
+import { MONSTER_SKILL_NAMES, NPC, PARTY, type NpcRole } from "../../../shared/protocol";
 import type {
   ChatChannel,
   ClientMessage,
@@ -11,20 +11,20 @@ import type {
   MonsterTypeId,
   MonsterTypeInfo,
   PartyState,
+  Recipe,
   RejectReason,
   SelfState,
   ServerMessage,
   ShopOffer,
   SkillInfo,
-  StatName,
   Vec2,
   ZoneInfo,
 } from "../../../shared/protocol";
 import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
 import { AutoCombatModel } from "./autocombat";
 import { WallClock } from "./clock";
-import { gainedItems } from "./inventory";
-import { MONSTER_NAMES, REJECT_TEXT } from "./labels";
+import { displayName, gainedItems } from "./inventory";
+import { formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
@@ -36,7 +36,7 @@ export interface ChatLine {
   text: string;
 }
 
-export type FloaterKind = "damage" | "damage_taken" | "heal" | "death" | "respawn" | "level_up" | "skill";
+export type FloaterKind = "damage" | "damage_taken" | "crit" | "miss" | "heal" | "death" | "respawn" | "level_up" | "skill";
 
 /** Texte flottant au-dessus d'une entité (dégâts, mort…). */
 export interface Floater {
@@ -125,10 +125,10 @@ export class GameState {
   /** Coffre (`welcome` puis `storage`) et sa taille. */
   storage: ItemInstance[] = [];
   storageSize = 0;
+  /** Recettes de la forge (`welcome`). */
+  recipes: Recipe[] = [];
   /** PNJ vers lequel le joueur marche pour lui parler (sa fenêtre s'ouvre à l'arrivée). */
   npcGoal: EntityId | null = null;
-  /** Valeur d'un point d'attribut par statistique (`welcome`). */
-  pointValues: Partial<Record<StatName, number>> = {};
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
   readonly newItems = new Set<string>();
   readonly auto = new AutoCombatModel();
@@ -162,7 +162,7 @@ export class GameState {
         this.shop = msg.shop ?? [];
         this.storage = msg.storage ?? [];
         this.storageSize = msg.storageSize ?? 0;
-        this.pointValues = msg.pointValues;
+        this.recipes = msg.recipes ?? [];
         this.newItems.clear();
         this.auto.clearPending();
         this.enterZone(msg.zone);
@@ -194,6 +194,13 @@ export class GameState {
         break;
       case "quest_reward":
         this.onQuestReward(msg, now);
+        break;
+      case "craft_result":
+      case "refine_result":
+      case "affix_result":
+      case "salvage_result":
+      case "announce":
+        this.onItemization(msg, now);
         break;
       case "party_invite":
         this.invites = this.invites.filter((i) => i.from !== msg.from);
@@ -420,6 +427,41 @@ export class GameState {
     }
   }
 
+  /** Résultats de la forge, du raffinage, des affixes, du recyclage, et annonces du serveur (contrat 2.9). */
+  private onItemization(
+    msg: Extract<ServerMessage, { t: "craft_result" | "refine_result" | "affix_result" | "salvage_result" | "announce" }>,
+    now: number,
+  ): void {
+    switch (msg.t) {
+      case "craft_result": {
+        const name = this.recipes.find((r) => r.id === msg.recipe)?.item.name ?? msg.recipe;
+        if (msg.success && msg.item) {
+          this.notify("loot", `Forgé (${msg.chance} %) : ${displayName(msg.item)}`, now, [msg.item]);
+          this.newItems.add(msg.item.uid);
+        } else this.notify("rejected", `Échec de la forge (${msg.chance} %) : ${name}, composants perdus`, now);
+        return;
+      }
+      case "refine_result":
+        if (msg.success) this.notify("loot", `Raffinage réussi : +${msg.refine} ${msg.name}`, now);
+        else this.notify("rejected", `Raffinage raté : ${msg.name} est détruit`, now);
+        return;
+      case "affix_result":
+        this.notify("loot", `Affixes : ${msg.item.equip?.affixes.map((a) => formatStat(a.stat, a.value)).join(", ") ?? ""}`, now, [msg.item]);
+        return;
+      case "salvage_result":
+        this.notify("info", `Recyclage : +${msg.currency} ◉`, now);
+        return;
+      case "announce": {
+        const text =
+          msg.kind === "refine_success"
+            ? `${msg.player} a raffiné ${msg.item} à +${msg.refine} !`
+            : `${msg.player} a brisé ${msg.item} en tentant le +${msg.refine}.`;
+        this.pushChat({ channel: "system", from: "Annonce", text });
+        return;
+      }
+    }
+  }
+
   private onQuestReward(msg: Extract<ServerMessage, { t: "quest_reward" }>, now: number): void {
     const q = this.me?.quests?.find((x) => x.id === msg.quest);
     const monster = q ? (this.monsterTypes.get(q.monsterType)?.name ?? MONSTER_NAMES[q.monsterType] ?? q.monsterType) : null;
@@ -460,8 +502,18 @@ export class GameState {
   private onEvent(msg: Extract<ServerMessage, { t: "event" }>, now: number): void {
     switch (msg.kind) {
       case "damage": {
-        const kind: FloaterKind = msg.target === this.you ? "damage_taken" : "damage";
-        this.addFloaterAt(msg.target, kind, `-${msg.amount}`, now);
+        const kind: FloaterKind = msg.crit ? "crit" : msg.target === this.you ? "damage_taken" : "damage";
+        this.addFloaterAt(msg.target, kind, msg.crit ? `-${msg.amount} !` : `-${msg.amount}`, now);
+        break;
+      }
+      case "miss":
+        // Raté (HIT contre FLEE) ou esquive parfaite (CHA), au-dessus de la cible.
+        this.addFloaterAt(msg.target, "miss", msg.perfect ? "Esquive !" : "Raté", now);
+        break;
+      case "cast": {
+        // Début d'incantation : nom de la compétence au-dessus du lanceur.
+        const skill = this.skill(msg.skill);
+        if (skill) this.addFloaterAt(msg.source, "skill", `${skill.name}…`, now);
         break;
       }
       case "heal":
@@ -476,6 +528,9 @@ export class GameState {
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).
         const skill = this.skill(msg.skill);
         if (skill && skill.cooldownMs >= 2000) this.addFloaterAt(msg.source, "skill", skill.name, now);
+        // Compétence de monstre (contrat 2.8) : toujours affichée, elle annonce une frappe spéciale.
+        const mobSkill = MONSTER_SKILL_NAMES[msg.skill];
+        if (mobSkill) this.addFloaterAt(msg.source, "skill", mobSkill, now);
         break;
       }
       case "death":

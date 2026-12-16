@@ -32,17 +32,26 @@ import {
   type RejectReason,
   type SelfState,
   type ServerMessage,
+  type Attribute,
   type SkillId,
-  type StatName,
+  type StatKey,
   type Vec2,
+  REGEN,
+  REFINE,
+  SIZE_MODIFIER,
+  FORGE_ELEMENT_STONES,
+  type Element,
+  type Recipe,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import {
   addItems,
   addXp,
-  assignPoints,
+  addBonus,
   canHold,
   computeStats,
+  raiseAttribute,
+  unspent,
   consumeOne,
   createItem,
   depositItem,
@@ -51,22 +60,61 @@ import {
   withdrawItem,
   unequip,
   wornByInactive,
+  countItem,
+  removeItems,
+  findOwnedItem,
+  replaceOwnedItem,
+  destroyOwnedItem,
+  equipState,
+  weaponRefineInfo,
+  wornItems,
   type CharacterData,
 } from "./character.ts";
+import {
+  craftBaseChance,
+  forgeAffixes,
+  rebuild,
+  recipeAccepts,
+  refineTable,
+  rollCraftChance,
+  rollRefine,
+  salvageValue,
+  soulFits,
+  wornSoulEffects,
+  type WornSoulEffects,
+} from "./equipment.ts";
+import { RECIPES, RECIPES_BY_ID } from "./content/recipes.ts";
 import { config } from "./config.ts";
-import { ITEMS_BY_ID, POTION_COOLDOWN_MS, type ConsumableDef } from "./content/items.ts";
+import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
 import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
-import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
-import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
-import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type Scale, type SkillDef } from "./content/skills.ts";
+import { MONSTER_TYPES_BY_ID, monsterStats, type MonsterSkill, type MonsterType } from "./content/monsters.ts";
+import { elementModifier, PLAYER_DEF_ELEMENT } from "./combat/element.ts";
+import { xpFactor, xpToNext } from "./content/progression.ts";
+import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type DamageType, type SkillDef } from "./content/skills.ts";
+import {
+  fleeUnderPressure,
+  healAmount,
+  magicAttack,
+  physicalAttack,
+  regenAmount,
+  roll,
+  softDef,
+  type Defender,
+  type PhysicalAttacker,
+} from "./combat/damage.ts";
+import type { PlayerStats, StatBonus } from "./combat/stats.ts";
 import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
-export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" | "quest_reward" | "rejected" }>;
+export type PrivateMessage = Extract<
+  ServerMessage,
+  { t: "loot" | "hunt_reward" | "quest_reward" | "rejected" | "craft_result" | "refine_result" | "affix_result" | "salvage_result" }
+>;
+export type Announcement = Extract<ServerMessage, { t: "announce" }>;
 
 /** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
 export interface ZoneTransfer {
@@ -84,10 +132,11 @@ interface Hot {
   until: number;
 }
 
-/** Dégâts sur la durée subis par un monstre ; `perTick` avant la défense. */
+/** Dégâts sur la durée subis par un monstre ; `perTick` avant la défense (`type` dit laquelle). */
 interface Dot {
   skill: SkillId;
   source: EntityId;
+  type: "physical" | "magic";
   perTick: number;
   ticksLeft: number;
   nextTickAt: number;
@@ -104,7 +153,7 @@ interface Debuff {
 /** Renfort actif ; `until` en temps de simulation (s), converti en temps serveur dans `self`. */
 interface Buff {
   skill: SkillId;
-  stat: StatName;
+  stat: StatKey;
   amount: number;
   until: number;
 }
@@ -120,8 +169,16 @@ export interface Player {
   facing: number;
   /** PV, éventuellement fractionnaires (régénération) ; arrondis à l'envoi. */
   hp: number;
-  /** Statistiques dérivées hors renforts temporaires. */
-  stats: Record<StatName, number>;
+  /** Stats du build actif, équipement et renforts compris (recalculées par `refreshStats`). */
+  stats: PlayerStats;
+  /** Effets des âmes portées (recalculés par `refreshStats`). */
+  souls: WornSoulEffects;
+  /** Incantation en cours ; `until` en temps de simulation (s). */
+  casting: { skill: SkillDef; target: Player | Monster; until: number } | null;
+  /** Assis : régénération doublée. */
+  sitting: boolean;
+  /** Prochaine régénération naturelle (temps de simulation, s). */
+  nextRegenAt: number;
   buffs: Buff[];
   hots: Hot[];
   respawnAt: number | null;
@@ -149,7 +206,7 @@ export interface Player {
   autoTarget: EntityId | null;
   autoPath: Vec2[] | null;
   nextRepathAt: number;
-  /** L'auto-combat se repose (PV bas) : pas de nouvelle cible avant `restUntil`. */
+  /** L'auto-combat se repose (PV sous `restBelowPct`) : assis, pas de nouvelle cible avant tous les PV. */
   resting: boolean;
   /** Monstres jugés inaccessibles, ignorés jusqu'à l'instant donné. */
   unreachable: Map<EntityId, number>;
@@ -183,14 +240,27 @@ export interface Monster {
   aggroTarget: EntityId | null;
   /** Premier joueur qui l'a frappé : lui seul gagne XP et butin. */
   taggedBy: EntityId | null;
-  /** Le monstre rentre à son point d'apparition (après avoir abandonné une poursuite). */
-  returning: boolean;
   path: Vec2[] | null;
   nextRepathAt: number;
   wanderDir: Vec2;
   wanderUntil: number;
   debuffs: Debuff[];
   dots: Dot[];
+  /** Camouflé (compétence de monstre) jusqu'à sa prochaine attaque. */
+  hidden: boolean;
+  /** Garde active : une part des frappes reçues est bloquée jusqu'à ce temps de simulation (s). */
+  guardUntil: number;
+  guardBlockPct: number;
+  /** Accélération active jusqu'à ce temps de simulation (s) : AGI et vitesse en plus. */
+  hasteUntil: number;
+  hasteAgi: number;
+  hasteSpeedPct: number;
+  /** Prochaine tentative possible de chaque compétence de monstre (temps de simulation, s). */
+  skillReadyAt: Map<string, number>;
+  /** Prochain jet des compétences hors combat (poursuite, repos), une fois par seconde. */
+  nextSkillRollAt: number;
+  /** Compétence de monstre en cours d'incantation. */
+  casting: { skill: MonsterSkill; target: EntityId | null; until: number } | null;
 }
 
 export type SkillResult = "ok" | RejectReason;
@@ -215,11 +285,6 @@ export interface WorldOptions {
 /** Membres du groupe d'un joueur, lui compris ; `null` s'il n'a pas de groupe. */
 export type PartyResolver = (id: EntityId) => readonly EntityId[] | null;
 
-/** Réduction des dégâts par la défense : `dégâts × 50 / (50 + défense)`, au moins 1. */
-export function mitigate(raw: number, defense: number): number {
-  return Math.max(1, Math.round((raw * 50) / (50 + Math.max(0, defense))));
-}
-
 export class World {
   readonly zone: Zone;
   /** Temps de simulation écoulé, en secondes. */
@@ -230,6 +295,7 @@ export class World {
   private readonly monsters = new Map<EntityId, Monster>();
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
+  private announcements: Announcement[] = [];
   private transfers: ZoneTransfer[] = [];
   private readonly rng: () => number;
   private readonly now: () => number;
@@ -264,7 +330,7 @@ export class World {
     let hp = data.hp;
     if (!(hp > 0)) {
       // Personnage sauvegardé mort : il réapparaît directement.
-      hp = stats.maxHp;
+      hp = stats.derived.maxHp;
       pos = { ...this.zone.playerSpawn };
     }
     const player: Player = {
@@ -275,8 +341,12 @@ export class World {
       data,
       pos,
       facing: 0,
-      hp: Math.min(hp, stats.maxHp),
+      hp: Math.min(hp, stats.derived.maxHp),
       stats,
+      souls: wornSoulEffects(wornItems(data)),
+      casting: null,
+      sitting: false,
+      nextRegenAt: REGEN.intervalMs / 1000,
       buffs: [],
       hots: [],
       respawnAt: null,
@@ -317,7 +387,7 @@ export class World {
     this.players.delete(id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
-      if (m.aggroTarget === id) this.resetMonster(m);
+      if (m.aggroTarget === id) this.loseTarget(m);
     }
     return p;
   }
@@ -338,13 +408,21 @@ export class World {
       nextAttackAt: 0,
       aggroTarget: null,
       taggedBy: null,
-      returning: false,
       path: null,
       nextRepathAt: 0,
       wanderDir: { x: 0, y: 0 },
       wanderUntil: 0,
       debuffs: [],
       dots: [],
+      hidden: false,
+      guardUntil: 0,
+      guardBlockPct: 0,
+      hasteUntil: 0,
+      hasteAgi: 0,
+      hasteSpeedPct: 0,
+      skillReadyAt: new Map(),
+      nextSkillRollAt: 0,
+      casting: null,
     };
     this.monsters.set(monster.id, monster);
     return monster;
@@ -378,11 +456,9 @@ export class World {
     return p.data;
   }
 
-  /** Statistiques effectives : dérivées plus renforts en cours. */
-  effectiveStats(p: Player): Record<StatName, number> {
-    const out = { ...p.stats };
-    for (const b of p.buffs) out[b.stat] += b.amount;
-    return out;
+  /** PV max effectifs (équipement et renforts compris). */
+  maxHpOf(p: Player): number {
+    return p.stats.derived.maxHp;
   }
 
   /** Vrai si le joueur a frappé ou été frappé il y a moins de `combatWindow` secondes. */
@@ -411,9 +487,14 @@ export class World {
       huntCurrency: d.huntCurrency,
       role: BUILD_ROLE[d.build],
       build: d.build,
-      stats: this.effectiveStats(p),
-      assigned: { ...d.allocated },
-      unspentPoints: d.unspentPoints,
+      attributes: { ...d.attributes },
+      attributeBonus: { ...p.stats.attributeBonus },
+      derived: { ...p.stats.derived },
+      unspentPoints: unspent(d),
+      casting: p.casting
+        ? { skill: p.casting.skill.id, target: p.casting.target.id, until: toServerTime(p.casting.until) }
+        : null,
+      sitting: p.sitting,
       autoCombat: { ...structuredClone(d.autoCombat), target: p.autoTarget },
       equipment: structuredClone(d.equipment),
       wornElsewhere: d.wardrobe.map((item) => ({ item: structuredClone(item), builds: wornByInactive(d, item.uid) })),
@@ -603,12 +684,181 @@ export class World {
     if (!offer || !Number.isInteger(quantity) || quantity < 1 || quantity > LIMITS.buyMax) return "invalid_item";
     const cost = offer.price * quantity;
     if (cost > p.data.currency) return "not_enough_currency";
-    const items = [createItem(offer.item, { quantity, rng: this.rng })];
+    const items = [createItem(offer.item, { quantity })];
     if (!canHold(p.data, items)) return "inventory_full";
     p.data.currency -= cost;
     addItems(p.data, items);
     p.selfDirty = true;
     p.inventoryDirty = true;
+    return "ok";
+  }
+
+  // -------------------------------------------------------------------------
+  // Forge : fabrication, raffinage, affixes, âmes, recyclage (contrat 2.9)
+  // -------------------------------------------------------------------------
+
+  /** Recettes telles qu'envoyées à ce joueur (chance de base selon ses stats). */
+  recipesFor(playerId: EntityId): Recipe[] {
+    const p = this.players.get(playerId);
+    return RECIPES.map((r) => {
+      const def = equipmentDef(r.item)!;
+      const a = p?.stats.attributes;
+      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1);
+      return {
+        id: r.id,
+        item: createItem(r.item, { slotted: r.slotted, uid: `recipe:${r.id}` }),
+        materials: r.materials.map((m) => ({ item: m.item, name: ITEMS_BY_ID.get(m.item)?.name ?? m.item, quantity: m.quantity })),
+        currency: r.currency,
+        minLevel: r.minLevel,
+        slotted: r.slotted,
+        baseChance: Math.round(chance),
+      };
+    });
+  }
+
+  /** Composants et monnaie présents ? */
+  private hasCost(p: Player, materials: ReadonlyArray<{ item: string; quantity: number }>, currency: number): "ok" | "not_enough_materials" | "not_enough_currency" {
+    for (const m of materials) if (countItem(p.data, m.item) < m.quantity) return "not_enough_materials";
+    if (p.data.currency < currency) return "not_enough_currency";
+    return "ok";
+  }
+
+  private payCost(p: Player, materials: ReadonlyArray<{ item: string; quantity: number }>, currency: number): void {
+    for (const m of materials) removeItems(p.data, m.item, m.quantity);
+    p.data.currency -= currency;
+    p.selfDirty = true;
+    p.inventoryDirty = true;
+  }
+
+  /** Un objet de l'inventaire ou porté a changé : instance remplacée partout, stats recalculées. */
+  private itemChanged(p: Player, item: ItemInstance): void {
+    replaceOwnedItem(p.data, item);
+    this.refreshStats(p);
+    p.inventoryDirty = true;
+  }
+
+  /** Fabrication : composants (+ éclats d'étoile) et monnaie consommés ; réussite = objet et un affixe offert. */
+  craft(playerId: EntityId, recipeId: string, stars: number, element?: Element): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const recipe = RECIPES_BY_ID.get(recipeId);
+    const def = recipe ? equipmentDef(recipe.item) : undefined;
+    if (!recipe || !def || !recipeAccepts(recipe, def, stars, element)) return "invalid_item";
+    if (recipe.minLevel > p.data.level) return "not_unlocked";
+    const materials = [...recipe.materials];
+    if (stars > 0) materials.push({ item: "star_shard", quantity: stars });
+    if (element) materials.push({ item: FORGE_ELEMENT_STONES[element]!, quantity: 1 });
+    const cost = this.hasCost(p, materials, recipe.currency);
+    if (cost !== "ok") return cost;
+    if (!canHold(p.data, [createItem(def.id)])) return "inventory_full";
+    this.payCost(p, materials, recipe.currency);
+    const a = p.stats.attributes;
+    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, !!element, this.rng);
+    if (this.rng() * 100 >= chance) {
+      this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
+      return "ok";
+    }
+    const base = createItem(def.id, { slotted: recipe.slotted });
+    const state = equipState(base);
+    if (stars > 0 || element) {
+      if (stars > 0) state.stars = stars;
+      if (element) state.element = element;
+      state.crafter = p.name;
+    }
+    state.affixes = forgeAffixes(def, [], a.dex, a.luk, this.rng);
+    const item = rebuild(base, state);
+    addItems(p.data, [item]);
+    this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: true, chance, item } });
+    return "ok";
+  }
+
+  /** Raffinage d'un objet de l'inventaire ou porté : au-delà du sûr, un échec le détruit. */
+  refine(playerId: EntityId, uid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const owned = findOwnedItem(p.data, uid);
+    const def = owned ? equipmentDef(owned.item.def) : undefined;
+    if (!owned || !def) return "invalid_item";
+    const state = equipState(owned.item);
+    if (state.refine >= REFINE.maxLevel) return "invalid_item";
+    const table = refineTable(def);
+    const cost = this.hasCost(p, [{ item: table.material, quantity: 1 }], table.currency);
+    if (cost !== "ok") return cost;
+    this.payCost(p, [{ item: table.material, quantity: 1 }], table.currency);
+    const target = state.refine + 1;
+    if (rollRefine(def, state.refine, this.rng) === "break") {
+      destroyOwnedItem(p.data, uid);
+      this.refreshStats(p);
+      this.outbox.push({ to: p.id, msg: { t: "refine_result", item: uid, name: owned.item.name, success: false, refine: state.refine, destroyed: true } });
+      if (target >= REFINE.announceBreakFrom) {
+        this.announcements.push({ t: "announce", kind: "refine_break", player: p.name, item: owned.item.name, refine: target });
+      }
+      return "ok";
+    }
+    state.refine = target;
+    this.itemChanged(p, rebuild(owned.item, state));
+    this.outbox.push({ to: p.id, msg: { t: "refine_result", item: uid, name: owned.item.name, success: true, refine: target, destroyed: false } });
+    if (target === REFINE.maxLevel) this.announcements.push({ t: "announce", kind: "refine_success", player: p.name, item: owned.item.name, refine: target });
+    return "ok";
+  }
+
+  /** « Forger un affixe » : en ajoute un, ou re-tire les trois. */
+  forgeAffix(playerId: EntityId, uid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const owned = findOwnedItem(p.data, uid);
+    const def = owned ? equipmentDef(owned.item.def) : undefined;
+    if (!owned || !def || !owned.item.equip) return "invalid_item";
+    const { currency, materials } = owned.item.equip.affixCost;
+    const cost = this.hasCost(p, materials, currency);
+    if (cost !== "ok") return cost;
+    this.payCost(p, materials, currency);
+    const state = equipState(owned.item);
+    const a = p.stats.attributes;
+    state.affixes = forgeAffixes(def, state.affixes, a.dex, a.luk, this.rng);
+    const item = rebuild(owned.item, state);
+    this.itemChanged(p, item);
+    this.outbox.push({ to: p.id, msg: { t: "affix_result", item } });
+    return "ok";
+  }
+
+  /** Enchâsse une âme de l'inventaire dans le premier emplacement libre d'un objet (définitif). */
+  insertSoul(playerId: EntityId, soulUid: string, itemUid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const soulItem = p.data.inventory.find((i) => i.uid === soulUid);
+    const soulDef = soulItem ? ITEMS_BY_ID.get(soulItem.def) : undefined;
+    const owned = findOwnedItem(p.data, itemUid);
+    const def = owned ? equipmentDef(owned.item.def) : undefined;
+    if (!soulItem || soulDef?.kind !== "soul" || !owned || !def || !soulFits(soulDef, def)) return "invalid_item";
+    const state = equipState(owned.item);
+    const free = state.souls.indexOf(null);
+    if (free < 0) return "invalid_item";
+    state.souls[free] = soulDef.id;
+    consumeOne(p.data, soulUid);
+    this.itemChanged(p, rebuild(owned.item, state));
+    return "ok";
+  }
+
+  /** Recycle `quantity` unités d'un objet de l'inventaire contre la moitié de sa valeur. */
+  salvage(playerId: EntityId, uid: string, quantity: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const idx = p.data.inventory.findIndex((i) => i.uid === uid);
+    const item = p.data.inventory[idx];
+    if (!item || !Number.isInteger(quantity) || quantity < 1 || quantity > item.quantity) return "invalid_item";
+    const currency = salvageValue(item, quantity);
+    item.quantity -= quantity;
+    if (item.quantity <= 0) p.data.inventory.splice(idx, 1);
+    p.data.currency += currency;
+    p.selfDirty = true;
+    p.inventoryDirty = true;
+    this.outbox.push({ to: p.id, msg: { t: "salvage_result", currency } });
     return "ok";
   }
 
@@ -678,7 +928,7 @@ export class World {
     const q = p.data.quests.list.find((x) => x.id === questId);
     if (!q || q.claimed || q.kills < questTarget(q.monsterType, q.level)) return "quest_not_done";
     const reward = questReward(q);
-    const items = [createItem(reward.item.item, { quantity: reward.item.quantity, rng: this.rng })];
+    const items = [createItem(reward.item.item, { quantity: reward.item.quantity })];
     if (!canHold(p.data, items)) return "inventory_full";
     q.claimed = true;
     p.data.currency += reward.currency;
@@ -689,12 +939,42 @@ export class World {
     return "ok";
   }
 
-  assignPoints(playerId: EntityId, stat: StatName, points: number): SkillResult {
+  raiseAttribute(playerId: EntityId, attribute: Attribute, amount: number): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "not_enough_points";
-    if (assignPoints(p.data, stat, points) !== "ok") return "not_enough_points";
+    const result = raiseAttribute(p.data, attribute, amount);
+    if (result !== "ok") return result;
     this.refreshStats(p);
     return "ok";
+  }
+
+  /** S'asseoir (régénération doublée) ou se lever. S'asseoir est refusé en combat. */
+  sit(playerId: EntityId, sitting: boolean): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    if (!sitting) {
+      this.standUp(p);
+      return "ok";
+    }
+    if (this.isInCombat(p)) return "in_combat";
+    this.sitDown(p);
+    return "ok";
+  }
+
+  private sitDown(p: Player): void {
+    if (p.sitting) return;
+    p.sitting = true;
+    p.casting = null;
+    // La prochaine régénération arrive au plus tard un intervalle assis plus tard.
+    p.nextRegenAt = Math.min(p.nextRegenAt, this.time + REGEN.sittingIntervalMs / 1000);
+    p.selfDirty = true;
+  }
+
+  private standUp(p: Player): void {
+    if (!p.sitting) return;
+    p.sitting = false;
+    p.selfDirty = true;
   }
 
   // -------------------------------------------------------------------------
@@ -739,10 +1019,12 @@ export class World {
         pos: { x: round3(p.pos.x), y: round3(p.pos.y) },
         facing: round3(p.facing),
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
-        maxHp: this.effectiveStats(p).maxHp,
+        maxHp: this.maxHpOf(p),
         level: p.data.level,
         role: BUILD_ROLE[p.data.build],
         build: p.data.build,
+        ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
+        ...(p.sitting ? { sitting: true as const } : {}),
       });
     }
     for (const g of this.zone.gates) {
@@ -783,7 +1065,7 @@ export class World {
         level: m.type.level,
         monsterType: m.type.id,
         taggedBy: m.taggedBy,
-        ...(m.returning ? { evading: true } : {}),
+        ...(m.hidden ? { hidden: true as const } : {}),
         ...(m.debuffs.length > 0
           ? { debuffs: m.debuffs.map((d) => ({ skill: d.skill, stat: d.stat, pct: d.pct, until: toServerTime(d.until) })) }
           : {}),
@@ -811,6 +1093,13 @@ export class World {
     return out;
   }
 
+  /** Annonces à tout le serveur (raffinage) depuis le dernier appel. */
+  drainAnnouncements(): Announcement[] {
+    const out = this.announcements;
+    this.announcements = [];
+    return out;
+  }
+
   // -------------------------------------------------------------------------
   // Joueurs
   // -------------------------------------------------------------------------
@@ -826,6 +1115,9 @@ export class World {
         p.pos = stepMovement(this.zone.info, p.pos, move.dir);
         p.facing = Math.atan2(move.dir.y, move.dir.x);
         manualMoved = true;
+        // Se déplacer annule l'incantation et relève le joueur.
+        this.cancelCast(p);
+        this.standUp(p);
       }
       if (moving) {
         this.stopQuestAuto(p);
@@ -846,20 +1138,31 @@ export class World {
     // Renforts expirés.
     const before = p.buffs.length;
     p.buffs = p.buffs.filter((b) => b.until > this.time);
-    if (p.buffs.length !== before) p.selfDirty = true;
+    if (p.buffs.length !== before) this.refreshStats(p);
     this.tickHots(p);
 
-    // Régénération hors combat.
-    const maxHp = this.effectiveStats(p).maxHp;
-    if (p.hp < maxHp && this.time - p.lastDamagedAt >= config.player.regenDelay) {
-      p.hp = Math.min(maxHp, p.hp + maxHp * config.player.regenPerSecond * dt);
+    // Régénération naturelle de Ragnarok : toutes les 6 s debout, 3 s assis, même en combat.
+    const maxHp = this.maxHpOf(p);
+    if (this.time >= p.nextRegenAt) {
+      if (p.hp < maxHp) {
+        const regen = Math.floor((regenAmount(p.stats.attributes.vit, maxHp) * (100 + p.souls.hpRegenPct)) / 100);
+        p.hp = Math.min(maxHp, p.hp + Math.max(1, regen));
+      }
+      p.nextRegenAt = this.time + (p.sitting ? REGEN.sittingIntervalMs : REGEN.intervalMs) / 1000;
     }
     if (p.hp > maxHp) p.hp = maxHp;
 
     this.autoPotion(p, maxHp);
 
+    // Incantation : rien d'autre tant qu'elle dure ; à son terme, la compétence part.
+    if (p.casting) {
+      if (this.time >= p.casting.until) this.finishCast(p);
+      return;
+    }
+
     if (manualMoved) return;
     if (p.moveToPath) {
+      this.standUp(p);
       this.followPath(p, p.moveToPath, PLAYER_SPEED, dt);
       if (p.moveToPath.length === 0) p.moveToPath = null;
       return;
@@ -939,6 +1242,7 @@ export class World {
   /** Marche automatique vers un point (chemin recalculé périodiquement). */
   private walkTo(p: Player, goal: Vec2, dt: number): void {
     p.autoTarget = null;
+    this.standUp(p);
     if (!p.autoPath || p.autoPath.length === 0 || this.time >= p.nextRepathAt) {
       p.autoPath = findPath(this.zone.info, p.pos, goal);
       p.nextRepathAt = this.time + config.auto.repathInterval;
@@ -969,7 +1273,7 @@ export class World {
   }
 
   private drinkPotion(p: Player, uid: string, def: ConsumableDef): void {
-    const maxHp = this.effectiveStats(p).maxHp;
+    const maxHp = this.maxHpOf(p);
     const amount = Math.min(def.heal, Math.max(0, Math.floor(maxHp - p.hp)));
     p.hp = Math.min(maxHp, p.hp + amount);
     p.itemCooldownUntil = this.time + POTION_COOLDOWN_MS / 1000;
@@ -981,7 +1285,7 @@ export class World {
 
   private respawnPlayer(p: Player): void {
     p.respawnAt = null;
-    p.hp = this.effectiveStats(p).maxHp;
+    p.hp = this.maxHpOf(p);
     p.pos = { ...this.zone.playerSpawn };
     p.moveToPath = null;
     p.autoTarget = null;
@@ -994,19 +1298,26 @@ export class World {
     p.respawnAt = this.time + config.player.respawnDelay;
     p.buffs = [];
     p.hots = [];
+    p.casting = null;
+    p.sitting = false;
+    this.refreshStats(p);
     p.moveToPath = null;
     p.autoPath = null;
     p.autoTarget = null;
     p.selfDirty = true;
     this.events.push({ t: "event", kind: "death", target: p.id, source });
     for (const m of this.monsters.values()) {
-      if (m.aggroTarget === p.id) this.resetMonster(m);
+      if (m.aggroTarget === p.id) this.loseTarget(m);
     }
   }
 
+  /** Recalcule les stats (équipement, attributs, renforts en cours). */
   private refreshStats(p: Player): void {
-    p.stats = computeStats(p.data);
-    const maxHp = this.effectiveStats(p).maxHp;
+    const buffs: StatBonus = {};
+    for (const b of p.buffs) addBonus(buffs, { [b.stat]: b.amount });
+    p.stats = computeStats(p.data, buffs);
+    p.souls = wornSoulEffects(wornItems(p.data));
+    const maxHp = this.maxHpOf(p);
     if (p.hp > maxHp) p.hp = maxHp;
     p.selfDirty = true;
   }
@@ -1030,11 +1341,14 @@ export class World {
     return this.time >= p.globalCooldownUntil && this.time >= (p.cooldowns.get(skill.id) ?? 0);
   }
 
-  /** Lance une compétence après toutes les vérifications. Commun au manuel et à l'automatique. */
+  /**
+   * Lance une compétence après toutes les vérifications. Commun au manuel et à l'automatique.
+   * Avec une incantation, l'effet part à la fin (`finishCast`) ; sinon tout de suite.
+   */
   private castSkill(p: Player, skill: SkillDef, target: Player | Monster | null): SkillResult {
     if (p.respawnAt !== null) return "dead";
     if (!skillUsableBy(skill, p.data.build) || skill.unlockLevel > p.data.level) return "not_unlocked";
-    if (!this.skillReady(p, skill)) return "cooldown";
+    if (p.casting || !this.skillReady(p, skill)) return "cooldown";
 
     let resolved: Player | Monster;
     if (skill.target === "self") {
@@ -1044,14 +1358,136 @@ export class World {
       if (ally.kind !== "player" || ally.respawnAt !== null) return "invalid_target";
       resolved = ally;
     } else {
-      // Un monstre qui rentre chez lui (poursuite abandonnée) ne peut pas être frappé.
-      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.returning) return "invalid_target";
+      // Un monstre camouflé ne peut pas être frappé.
+      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.hidden) return "invalid_target";
       resolved = target;
     }
     if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
 
-    p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
-    p.globalCooldownUntil = this.time + GLOBAL_COOLDOWN_MS / 1000;
+    this.standUp(p);
+    if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
+    // Monstres sensibles aux sorts : alertés dès qu'une compétence (hors attaque normale) est lancée.
+    if (!skill.basic) this.alertCastSensors(p);
+    const castMs = Math.round((skill.castMs * p.stats.derived.castPct) / 100);
+    if (castMs > 0) {
+      p.casting = { skill, target: resolved, until: this.time + castMs / 1000 };
+      p.selfDirty = true;
+      this.events.push({
+        t: "event",
+        kind: "cast",
+        source: p.id,
+        target: resolved.id,
+        skill: skill.id,
+        until: Math.round(this.now() + castMs),
+      });
+      return "ok";
+    }
+    this.applySkill(p, skill, resolved);
+    return "ok";
+  }
+
+  /** Fin d'incantation : la compétence part si la cible est encore valable, sinon elle est perdue sans recharge. */
+  private finishCast(p: Player): void {
+    const c = p.casting;
+    p.casting = null;
+    p.selfDirty = true;
+    if (!c) return;
+    const t = c.target;
+    const valid = t.kind === "player" ? t.respawnAt === null : t.respawnAt === null && t.hp > 0;
+    if (valid) this.applySkill(p, c.skill, t);
+  }
+
+  /** Annule l'incantation en cours (déplacement). */
+  private cancelCast(p: Player): void {
+    if (!p.casting) return;
+    p.casting = null;
+    p.selfDirty = true;
+  }
+
+  /** Attaquant physique : un joueur, d'après ses stats. */
+  private playerAttacker(p: Player): PhysicalAttacker {
+    const d = p.stats.derived;
+    // Sur-raffinage (Ragnarok) : 0 à `overBonusMax` d'ATK d'arme en plus par niveau au-delà du sûr, à chaque coup.
+    const w = weaponRefineInfo(p.data);
+    let over = 0;
+    for (let i = 0; i < w.overLevels; i++) over += roll(this.rng, 0, w.overMax);
+    return {
+      kind: "player",
+      atk: d.atk,
+      weaponAtk: d.weaponAtk + (d.weaponAtk > 0 ? over : 0),
+      weaponLevel: w.level,
+      ranged: p.stats.weapon === "bow",
+      dex: p.stats.attributes.dex,
+      hit: d.hit,
+      crit: d.crit,
+    };
+  }
+
+  /** Défenseur : un joueur. */
+  private playerDefender(p: Player): Defender {
+    const d = p.stats.derived;
+    return {
+      kind: "player",
+      def: d.def,
+      defSoft: d.defSoft,
+      mdef: d.mdef,
+      mdefSoft: d.mdefSoft,
+      flee: d.flee,
+      perfectDodge: d.perfectDodge,
+      attributes: p.stats.attributes,
+    };
+  }
+
+  /** Défenseur : un monstre, affaiblissement de défense compris. */
+  private monsterDefender(m: Monster): Defender {
+    const st = monsterStats(m.type);
+    const keep = 1 - this.monsterDebuffPct(m, "defense") / 100;
+    return {
+      kind: "monster",
+      def: Math.floor(st.def * keep),
+      defSoft: Math.floor(st.defSoft * keep),
+      mdef: st.mdef,
+      mdefSoft: st.mdefSoft,
+      // Accélération : l'AGI en plus donne autant de FLEE.
+      flee: st.flee + (this.time < m.hasteUntil ? m.hasteAgi : 0),
+      perfectDodge: 0,
+      attributes: keep < 1 ? { ...st.attributes, vit: Math.floor(st.attributes.vit * keep) } : st.attributes,
+    };
+  }
+
+  /**
+   * Modificateur d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât) : élément (celui de
+   * l'arme forgée pour une frappe physique, neutre sinon jusqu'aux métiers, contrat 2.10), puis âmes portées
+   * (+ % contre la race et l'élément du monstre, multipliés entre eux comme les cartes de Ragnarok).
+   */
+  private elementPctOn(m: Monster, p?: Player, physical = false): number {
+    const attack = (physical && p?.data.equipment.weapon?.equip?.weapon?.element) || "neutral";
+    const pct = elementModifier(attack, m.type.element, m.type.elementLevel);
+    if (!p || pct <= 0) return pct;
+    const race = 100 + (p.souls.damageVsRace[m.type.race] ?? 0);
+    const element = 100 + (p.souls.damageVsElement[m.type.element] ?? 0);
+    return Math.floor((((pct * race) / 100) * element) / 100);
+  }
+
+  /** Modificateur de taille d'une frappe physique de joueur (type d'arme contre taille du monstre), en %. */
+  private sizePctOn(m: Monster, p: Player): number {
+    return SIZE_MODIFIER[p.stats.weapon ?? "fist"][m.type.size];
+  }
+
+  /** Garde de monstre active : bloque une part des frappes physiques (comptées comme ratées). */
+  private guardBlocks(m: Monster): boolean {
+    return this.time < m.guardUntil && this.rng() * 100 < m.guardBlockPct;
+  }
+
+  /** Effet d'une compétence (après l'incantation éventuelle). */
+  private applySkill(p: Player, skill: SkillDef, resolved: Player | Monster): void {
+    // Attaque normale : recharge = délai d'ASPD, sans recharge globale.
+    if (skill.basic) {
+      p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
+    } else {
+      p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
+      p.globalCooldownUntil = this.time + GLOBAL_COOLDOWN_MS / 1000;
+    }
     p.selfDirty = true;
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     this.events.push({ t: "event", kind: "skill", source: p.id, target: resolved.id, skill: skill.id });
@@ -1066,23 +1502,37 @@ export class World {
       allies = skill.area ? this.playersAround(center, skill.area.radius) : [resolved as Player];
     }
 
-    const stats = this.effectiveStats(p);
-    const amountOf = (base: number, scale: Scale) => {
-      let v = base;
-      for (const [stat, ratio] of Object.entries(scale) as Array<[StatName, number]>) v += stats[stat] * ratio;
-      return v;
-    };
+    const d = p.stats.derived;
     const alive = (m: Monster) => m.respawnAt === null && m.hp > 0;
     const ticksOf = (durationMs: number) => Math.max(1, Math.round(durationMs / EFFECT_TICK_MS));
+    const heal = (factor: number) => healAmount(p.data.level, p.stats.attributes.int, factor);
 
     for (const effect of skill.effects) {
       switch (effect.kind) {
         case "damage": {
-          const raw = amountOf(effect.base, effect.scale);
           let dealt = 0;
+          const type = this.damageType(p, effect.type);
           for (const m of monsters) {
             if (!alive(m)) continue;
-            dealt += this.damageMonster(m, p, mitigate(raw, this.monsterDefense(m)), skill.id);
+            if (type === "magic") {
+              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m, p) }, this.rng);
+              dealt += this.damageMonster(m, p, amount, skill.id);
+              continue;
+            }
+            const out = this.guardBlocks(m)
+              ? ({ result: "miss", perfect: false } as const)
+              : physicalAttack(
+                  this.playerAttacker(p),
+                  this.monsterDefender(m),
+                  { ratioPct: effect.pct, basic: !!skill.basic, sizePct: this.sizePctOn(m, p), multiplierPct: this.elementPctOn(m, p, true) },
+                  this.rng,
+                );
+            if (out.result === "miss") {
+              this.engage(m, p);
+              this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+            } else {
+              dealt += this.damageMonster(m, p, out.amount, skill.id, out.crit);
+            }
           }
           if (effect.lifesteal && dealt > 0) {
             const amount = Math.round((dealt * effect.lifesteal.pct) / 100);
@@ -1093,34 +1543,41 @@ export class World {
         }
         case "dot": {
           const ticks = ticksOf(effect.durationMs);
-          const perTick = amountOf(effect.base, effect.scale) / ticks;
+          // Total avant défense : ATK de statut + ATK d'arme moyenne, ou MATK moyenne, × ratio.
+          const type = this.damageType(p, effect.type);
+          const base = type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
+          const perTick = (base * effect.pct) / 100 / ticks;
           for (const m of monsters) {
             if (!alive(m)) continue;
             // Le lanceur l'engage comme une frappe (attribution, riposte).
-            if (m.taggedBy === null) m.taggedBy = p.id;
-            m.aggroTarget = p.id;
-            m.returning = false;
-            p.lastAttackAt = this.time;
-            m.dots = m.dots.filter((d) => !(d.skill === skill.id && d.source === p.id));
-            m.dots.push({ skill: skill.id, source: p.id, perTick, ticksLeft: ticks, nextTickAt: this.time + EFFECT_TICK_MS / 1000 });
+            this.engage(m, p);
+            m.dots = m.dots.filter((x) => !(x.skill === skill.id && x.source === p.id));
+            m.dots.push({
+              skill: skill.id,
+              source: p.id,
+              type,
+              perTick,
+              ticksLeft: ticks,
+              nextTickAt: this.time + EFFECT_TICK_MS / 1000,
+            });
           }
           break;
         }
         case "debuff":
           for (const m of monsters) {
             if (!alive(m)) continue;
-            m.debuffs = m.debuffs.filter((d) => d.skill !== skill.id);
+            m.debuffs = m.debuffs.filter((x) => x.skill !== skill.id);
             m.debuffs.push({ skill: skill.id, stat: effect.stat, pct: effect.pct, until: this.time + effect.durationMs / 1000 });
           }
           break;
         case "heal": {
-          const amount = Math.round(amountOf(effect.base, effect.scale));
+          const amount = heal(effect.factor);
           for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
           break;
         }
         case "hot": {
           const ticks = ticksOf(effect.durationMs);
-          const perTick = amountOf(effect.base, effect.scale) / ticks;
+          const perTick = heal(effect.factor) / ticks;
           for (const a of allies) {
             if (a.respawnAt !== null) continue;
             a.hots = a.hots.filter((h) => h.skill !== skill.id);
@@ -1137,29 +1594,43 @@ export class World {
           break;
         }
         case "buff": {
-          const amount = Math.round(amountOf(effect.base, effect.scale));
           for (const a of allies) {
             if (a.respawnAt !== null) continue;
             a.buffs = a.buffs.filter((b) => !(b.skill === skill.id && b.stat === effect.stat));
-            a.buffs.push({ skill: skill.id, stat: effect.stat, amount, until: this.time + effect.durationMs / 1000 });
-            a.selfDirty = true;
+            a.buffs.push({ skill: skill.id, stat: effect.stat, amount: effect.amount, until: this.time + effect.durationMs / 1000 });
+            this.refreshStats(a);
           }
           break;
         }
       }
     }
-    return "ok";
+  }
+
+  /** Type de dégâts effectif : `auto` = magique si la MATK moyenne dépasse l'ATK (statut + arme). */
+  private damageType(p: Player, type: DamageType): "physical" | "magic" {
+    if (type !== "auto") return type;
+    const d = p.stats.derived;
+    return (d.matkMin + d.matkMax) / 2 > d.atk + d.weaponAtk ? "magic" : "physical";
+  }
+
+  /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
+  private engage(m: Monster, p: Player): void {
+    if (m.taggedBy === null) m.taggedBy = p.id;
+    // Ragnarok : un monstre qui « change de cible » suit son dernier agresseur, les autres gardent le premier.
+    if (m.aggroTarget === null || m.type.ai.changeTarget || !this.players.has(m.aggroTarget)) m.aggroTarget = p.id;
+    p.lastAttackAt = this.time;
+    this.callAssist(m, p);
   }
 
   /**
-   * Monstres touchés par une zone : vivants, qui ne rentrent pas, libres pour le lanceur (non
+   * Monstres touchés par une zone : vivants, visibles, libres pour le lanceur (non
    * attribués, ou à lui ou à son groupe), à `radius` tuiles au plus de `center`. La cible visée
    * est toujours comprise.
    */
   private monstersAround(p: Player, center: Vec2, radius: number, main: Monster): Monster[] {
     const out: Monster[] = [main];
     for (const m of this.monsters.values()) {
-      if (m === main || m.respawnAt !== null || m.returning || m.hp <= 0) continue;
+      if (m === main || m.respawnAt !== null || m.hidden || m.hp <= 0) continue;
       if (!this.freeFor(m, p) || distance(center, m.pos) > radius) continue;
       out.push(m);
     }
@@ -1174,25 +1645,18 @@ export class World {
   /** Soigne un joueur, sans dépasser ses PV max. `always` : annonce même un soin nul (soin direct). */
   private healPlayer(a: Player, amount: number, source: EntityId, skill: SkillId, always = false): void {
     if (a.respawnAt !== null) return;
-    const max = this.effectiveStats(a).maxHp;
+    const max = this.maxHpOf(a);
     const healed = Math.max(0, Math.min(amount, Math.floor(max - a.hp)));
     if (healed === 0 && !always) return;
     a.hp = Math.min(max, a.hp + healed);
     this.events.push({ t: "event", kind: "heal", target: a.id, source, amount: healed, skill });
   }
 
-  /** Défense d'un monstre, affaiblissements compris. */
-  private monsterDefense(m: Monster): number {
+  /** Affaiblissement le plus fort d'une stat du monstre, en %. */
+  private monsterDebuffPct(m: Monster, stat: "attack" | "defense"): number {
     let pct = 0;
-    for (const d of m.debuffs) if (d.stat === "defense") pct = Math.max(pct, d.pct);
-    return m.type.defense * (1 - pct / 100);
-  }
-
-  /** Attaque d'un monstre, affaiblissements compris. */
-  private monsterAttack(m: Monster): number {
-    let pct = 0;
-    for (const d of m.debuffs) if (d.stat === "attack") pct = Math.max(pct, d.pct);
-    return m.type.attack * (1 - pct / 100);
+    for (const d of m.debuffs) if (d.stat === stat) pct = Math.max(pct, d.pct);
+    return pct;
   }
 
   /** Soins sur la durée d'un joueur : un intervalle écoulé = un soin. */
@@ -1224,27 +1688,31 @@ export class World {
           d.ticksLeft = 0;
           break;
         }
-        this.damageMonster(m, source, mitigate(d.perTick, this.monsterDefense(m)), d.skill);
+        const def = this.monsterDefender(m);
+        const perTick = (d.perTick * this.elementPctOn(m)) / 100;
+        const raw =
+          d.type === "magic"
+            ? Math.floor((perTick * (100 - def.mdef)) / 100) - def.mdefSoft
+            : Math.floor((perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
+        this.damageMonster(m, source, perTick <= 0 ? 0 : Math.max(1, raw), d.skill);
       }
     }
     m.dots = m.dots.filter((d) => d.ticksLeft > 0);
   }
 
   /** Inflige des dégâts ; renvoie les dégâts réellement infligés. */
-  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId): number {
+  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false): number {
     // Attribution au premier qui frappe ; les autres peuvent frapper sans rien gagner.
-    if (m.taggedBy === null) m.taggedBy = attacker.id;
-    m.aggroTarget = attacker.id;
-    m.returning = false;
-    attacker.lastAttackAt = this.time;
+    this.engage(m, attacker);
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
-    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill });
+    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
     if (m.hp <= 0) this.killMonster(m, attacker.id);
     return dealt;
   }
 
   private killMonster(m: Monster, source: EntityId): void {
+    this.clearMonsterState(m);
     m.hp = 0;
     m.debuffs = [];
     m.dots = [];
@@ -1337,7 +1805,7 @@ export class World {
         p.data.huntCurrency += r.amount;
         msg.huntCurrency = r.amount;
       } else {
-        const { received, lost } = addItems(p.data, [createItem(r.item, { quantity: r.quantity, rng: this.rng })]);
+        const { received, lost } = addItems(p.data, [createItem(r.item, { quantity: r.quantity })]);
         msg.items = received;
         if (received.length > 0) p.inventoryDirty = true;
         if (lost.length > 0) msg.lost = lost;
@@ -1356,7 +1824,7 @@ export class World {
     p.selfDirty = true;
     if (levels.length === 0) return;
     this.refreshStats(p);
-    p.hp = this.effectiveStats(p).maxHp;
+    p.hp = this.maxHpOf(p);
     for (const level of levels) this.events.push({ t: "event", kind: "level_up", target: p.id, level });
   }
 
@@ -1365,11 +1833,17 @@ export class World {
     const out: ItemInstance[] = [];
     for (const entry of LOOT_TABLES[type] ?? []) {
       if (this.rng() >= entry.chance) continue;
+      if (entry.slottedFromZone !== undefined) {
+        const pool = slottedEquipmentOfZone(entry.slottedFromZone);
+        const def = pool[Math.floor(this.rng() * pool.length)];
+        if (def) out.push(createItem(def.id, { slotted: true }));
+        continue;
+      }
+      if (!entry.item) continue;
       const min = entry.min ?? 1;
       const max = entry.max ?? min;
       const quantity = min + Math.floor(this.rng() * (max - min + 1));
-      const rarity = entry.uncommonChance !== undefined && this.rng() < entry.uncommonChance ? "uncommon" : "common";
-      out.push(createItem(entry.item, { quantity, rarity, rng: this.rng }));
+      out.push(createItem(entry.item, { quantity, slotted: entry.slotted ?? false }));
     }
     return out;
   }
@@ -1385,9 +1859,9 @@ export class World {
     return targets === "all" || targets.includes(m.type.id);
   }
 
-  /** Vivant et attaquable (pas en train de rentrer à son point d'apparition). */
+  /** Vivant et attaquable (pas camouflé). */
   private isAlive(m: Monster | undefined): m is Monster {
-    return !!m && m.respawnAt === null && !m.returning;
+    return !!m && m.respawnAt === null && !m.hidden;
   }
 
   /**
@@ -1438,7 +1912,7 @@ export class World {
     for (const ally of this.players.values()) {
       if (ally.respawnAt !== null || skip(ally)) continue;
       if (ally !== p && distance(p.pos, ally.pos) > range) continue;
-      const ratio = ally.hp / this.effectiveStats(ally).maxHp;
+      const ratio = ally.hp / this.maxHpOf(ally);
       if (ratio < bestRatio) {
         best = ally;
         bestRatio = ratio;
@@ -1451,11 +1925,24 @@ export class World {
     const order = this.autoSkillOrder(p);
     if (order.length === 0) return;
 
-    // Repos : PV bas et aucun combat en cours, on attend la régénération.
-    const hpRatio = p.hp / this.effectiveStats(p).maxHp;
-    if (hpRatio < config.auto.restBelow) p.resting = true;
-    else if (hpRatio >= config.auto.restUntil) p.resting = false;
+    // Repos (Ragnarok) : sous `restBelowPct` des PV et sans monstre engagé, s'asseoir jusqu'à tous les PV.
+    const restPct = p.data.autoCombat.config.restBelowPct;
+    const hpPct = (p.hp / this.maxHpOf(p)) * 100;
+    if (restPct === null) p.resting = false;
+    else if (hpPct < restPct) p.resting = true;
+    else if (hpPct >= 100) p.resting = false;
     const engaged = p.focus !== null || [...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id);
+    if (p.resting && !engaged) {
+      if (p.autoTarget !== null) {
+        p.autoTarget = null;
+        p.autoPath = null;
+      }
+      if (!this.isInCombat(p)) this.sitDown(p);
+      // En attendant de pouvoir s'asseoir, les soins restent permis (soins de l'ordre plus bas).
+      if (p.sitting) return;
+    } else if (!p.resting && p.sitting) {
+      this.standUp(p);
+    }
 
     const target = p.resting && !engaged ? null : this.chooseTarget(p);
     if (target?.id !== p.autoTarget) {
@@ -1478,7 +1965,7 @@ export class World {
         const hasHot = (a: Player) => kinds.includes("hot") && a.hots.some((h) => h.skill === skill.id);
         let ally: Player | null;
         if (skill.target === "self" && !skill.area) {
-          ally = p.hp / this.effectiveStats(p).maxHp < config.auto.healBelow && !hasHot(p) ? p : null;
+          ally = p.hp / this.maxHpOf(p) < config.auto.healBelow && !hasHot(p) ? p : null;
         } else if (skill.target === "self") {
           ally = this.woundedAlly(p, skill.area!.radius, hasHot) ? p : null;
         } else {
@@ -1559,27 +2046,72 @@ export class World {
   // Monstres
   // -------------------------------------------------------------------------
 
-  /** Le monstre abandonne : PV rendus, attribution levée, retour au point d'apparition. */
-  private resetMonster(m: Monster): void {
-    m.debuffs = [];
-    m.dots = [];
+  /**
+   * Le monstre perd sa cible (hors de poursuite, morte ou partie), comme dans Ragnarok : il garde
+   * ses PV et ses effets, reste où il est et reprend son errance ; l'attribution est levée.
+   */
+  private loseTarget(m: Monster): void {
     m.aggroTarget = null;
     m.taggedBy = null;
-    m.hp = m.maxHp;
-    m.returning = true;
     m.path = null;
   }
 
   private respawnMonster(m: Monster): void {
+    this.clearMonsterState(m);
     m.hp = m.maxHp;
     m.pos = { ...m.spawn };
     m.respawnAt = null;
     m.aggroTarget = null;
     m.taggedBy = null;
-    m.returning = false;
     m.path = null;
     m.nextAttackAt = this.time;
     this.events.push({ t: "event", kind: "respawn", target: m.id });
+  }
+
+  /** Vitesse de déplacement, accélération comprise (tuiles/s). */
+  private monsterSpeed(m: Monster): number {
+    return this.time < m.hasteUntil ? m.type.speed * (1 + m.hasteSpeedPct / 100) : m.type.speed;
+  }
+
+  /** Oublie camouflage, garde, accélération et incantation (abandon, mort, réapparition). */
+  private clearMonsterState(m: Monster): void {
+    m.hidden = false;
+    m.guardUntil = 0;
+    m.hasteUntil = 0;
+    m.casting = null;
+  }
+
+  /** Joueur vivant le plus proche à `range` tuiles au plus de `pos`. */
+  private nearestPlayer(pos: Vec2, range: number): Player | null {
+    let best: Player | null = null;
+    let bestDist = range;
+    for (const p of this.players.values()) {
+      if (p.respawnAt !== null) continue;
+      const d = distance(pos, p.pos);
+      if (d <= bestDist) {
+        best = p;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  /** Entraide : les congénères `assist` sans cible, à portée de vue, viennent frapper l'agresseur. */
+  private callAssist(m: Monster, attacker: Player): void {
+    for (const o of this.monsters.values()) {
+      if (o === m || o.type.id !== m.type.id || !o.type.ai.assist) continue;
+      if (o.respawnAt !== null || o.aggroTarget !== null) continue;
+      if (distance(o.pos, m.pos) > o.type.viewRange) continue;
+      o.aggroTarget = attacker.id;
+    }
+  }
+
+  /** Sensibles aux incantations : un monstre au repos se jette sur le joueur qui lance une compétence près de lui. */
+  private alertCastSensors(p: Player): void {
+    for (const m of this.monsters.values()) {
+      if (!m.type.ai.castSensor || m.respawnAt !== null || m.aggroTarget !== null) continue;
+      if (distance(m.pos, p.pos) <= m.type.viewRange) m.aggroTarget = p.id;
+    }
   }
 
   private updateMonster(m: Monster, dt: number): void {
@@ -1587,35 +2119,54 @@ export class World {
     this.tickMonsterEffects(m);
     if (m.respawnAt !== null) return;
 
-    // Riposte : poursuivre et frapper le dernier agresseur, sans trop s'éloigner.
+    // Incantation d'une compétence en cours : le monstre attend, puis la déclenche.
+    if (m.casting) {
+      if (this.time < m.casting.until) return;
+      const { skill, target } = m.casting;
+      m.casting = null;
+      this.applyMonsterSkill(m, skill, target ? (this.players.get(target) ?? null) : null);
+      return;
+    }
+
+    // Agressif : prend pour cible le joueur vivant le plus proche à portée de vue.
+    if (m.aggroTarget === null && m.type.ai.aggressive) {
+      const prey = this.nearestPlayer(m.pos, m.type.viewRange);
+      if (prey) m.aggroTarget = prey.id;
+    }
+
+    // Combat : poursuivre et frapper la cible tant qu'elle reste à portée de poursuite (Ragnarok : pas de laisse).
     if (m.aggroTarget !== null) {
       const target = this.players.get(m.aggroTarget);
-      if (!target || target.respawnAt !== null || distance(m.pos, m.spawn) > config.monster.leashDistance) {
-        this.resetMonster(m);
+      const lost =
+        !target ||
+        target.respawnAt !== null ||
+        distance(m.pos, target.pos) > m.type.chaseRange;
+      if (lost) {
+        this.loseTarget(m);
       } else {
         const d = distance(m.pos, target.pos);
         if (d <= m.type.attackRange) {
           m.path = null;
           m.facing = Math.atan2(target.pos.y - m.pos.y, target.pos.x - m.pos.x);
-          if (this.time >= m.nextAttackAt) this.strikePlayer(m, target);
-        } else {
+          if (this.time >= m.nextAttackAt) {
+            m.nextAttackAt = this.time + m.type.attackCooldown;
+            if (!this.tryMonsterSkill(m, "attack", target)) this.strikePlayer(m, target, null);
+          }
+        } else if (!m.type.ai.immobile) {
+          this.rollMonsterSkills(m, "chase", target);
+          if (m.casting) return;
           if (!m.path || m.path.length === 0 || this.time >= m.nextRepathAt) {
             m.path = findPath(this.zone.info, m.pos, target.pos, radius);
             m.nextRepathAt = this.time + config.auto.repathInterval;
           }
-          if (m.path) this.followPath(m, m.path, m.type.speed, dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
+          if (m.path) this.followPath(m, m.path, this.monsterSpeed(m), dt, () => distance(m.pos, target.pos) <= m.type.attackRange, radius);
         }
         return;
       }
     }
 
-    // Retour au point d'apparition après une poursuite abandonnée.
-    if (m.returning) {
-      if (!m.path || m.path.length === 0) m.path = findPath(this.zone.info, m.pos, m.spawn, radius) ?? [];
-      this.followPath(m, m.path, m.type.speed * 1.5, dt, undefined, radius);
-      if (m.path.length === 0) m.returning = false;
-      return;
-    }
+    this.rollMonsterSkills(m, "idle", null);
+    if (m.casting || m.type.ai.immobile) return;
 
     // Errance : alterner marche au hasard et pause, sans trop s'éloigner.
     if (this.time >= m.wanderUntil) {
@@ -1637,11 +2188,105 @@ export class World {
     }
   }
 
-  private strikePlayer(m: Monster, p: Player): void {
-    m.nextAttackAt = this.time + m.type.attackCooldown;
-    const amount = Math.min(mitigate(this.monsterAttack(m), this.effectiveStats(p).defense), Math.ceil(p.hp));
-    p.hp -= amount;
+  /** Hors combat (poursuite, repos) : un jet par seconde sur les compétences de cet état. */
+  private rollMonsterSkills(m: Monster, state: "chase" | "idle", target: Player | null): void {
+    if (this.time < m.nextSkillRollAt) return;
+    m.nextSkillRollAt = this.time + 1;
+    this.tryMonsterSkill(m, state, target);
+  }
+
+  /**
+   * Tente les compétences de l'état, dans l'ordre de la fiche : la première prête dont le jet réussit
+   * est lancée (ou mise en incantation). Renvoie vrai si une compétence part.
+   */
+  private tryMonsterSkill(m: Monster, state: "attack" | "chase" | "idle", target: Player | null): boolean {
+    for (const skill of m.type.skills) {
+      if (!skill.states.includes(state)) continue;
+      if (this.time < (m.skillReadyAt.get(skill.id) ?? 0)) continue;
+      if (skill.effect.kind === "cloak" && m.hidden) continue;
+      if (skill.effect.kind === "guard" && this.time < m.guardUntil) continue;
+      if (skill.effect.kind === "haste" && this.time < m.hasteUntil) continue;
+      if (skill.effect.kind === "attack" && !target) continue;
+      if (this.rng() * 1000 >= skill.ratePermil) continue;
+      m.skillReadyAt.set(skill.id, this.time + skill.delayMs / 1000);
+      const targetId = skill.effect.kind === "attack" ? target!.id : null;
+      this.events.push({ t: "event", kind: "skill", source: m.id, target: targetId ?? m.id, skill: skill.id });
+      if (skill.castMs > 0) {
+        m.casting = { skill, target: targetId, until: this.time + skill.castMs / 1000 };
+      } else {
+        this.applyMonsterSkill(m, skill, target);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private applyMonsterSkill(m: Monster, skill: MonsterSkill, target: Player | null): void {
+    const effect = skill.effect;
+    switch (effect.kind) {
+      case "cloak":
+        m.hidden = true;
+        // Une cible qui ne le voit plus le perd ; l'auto-combat l'oublie.
+        for (const p of this.players.values()) {
+          if (p.focus === m.id) p.focus = null;
+          if (p.autoTarget === m.id) p.autoTarget = null;
+        }
+        return;
+      case "guard":
+        m.guardUntil = this.time + effect.durationMs / 1000;
+        m.guardBlockPct = effect.blockPct;
+        return;
+      case "haste":
+        m.hasteUntil = this.time + effect.durationMs / 1000;
+        m.hasteAgi = effect.agi;
+        m.hasteSpeedPct = effect.speedPct;
+        return;
+      case "attack":
+        if (!target || target.respawnAt !== null || distance(m.pos, target.pos) > m.type.attackRange + 0.5) return;
+        for (let i = 0; i < effect.hits && target.respawnAt === null; i++) this.strikePlayer(m, target, effect);
+        return;
+    }
+  }
+
+  /**
+   * Frappe d'un monstre sur un joueur. Attaque normale (`skill` nul) : HIT contre FLEE (moins de FLEE à plus
+   * de 2 assaillants), esquive parfaite, élément neutre. Compétence : touche toujours, à son ratio et son élément.
+   */
+  private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {
+    // Attaquer révèle un monstre camouflé.
+    m.hidden = false;
+    const attackElement = skill?.element ?? "neutral";
+    let elementPct = elementModifier(attackElement, PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
+    if (elementPct <= 0) return;
+    // Âmes portées : dégâts reçus réduits selon la race du monstre et l'élément de la frappe.
+    const fromRace = Math.min(100, p.souls.reduceFromRace[m.type.race] ?? 0);
+    const fromElement = Math.min(100, p.souls.reduceFromElement[attackElement] ?? 0);
+    elementPct = Math.floor((((elementPct * (100 - fromRace)) / 100) * (100 - fromElement)) / 100);
+    const st = monsterStats(m.type);
+    const keep = 1 - this.monsterDebuffPct(m, "attack") / 100;
+    const attacker: PhysicalAttacker = {
+      kind: "monster",
+      atkMin: Math.floor(st.atkMin * keep),
+      atkMax: Math.floor(st.atkMax * keep),
+      hit: st.hit,
+    };
+    let attackers = 0;
+    for (const o of this.monsters.values()) if (o.respawnAt === null && o.aggroTarget === p.id) attackers++;
+    const defender = this.playerDefender(p);
+    const out = physicalAttack(
+      attacker,
+      defender,
+      { ratioPct: skill?.ratioPct ?? 100, basic: skill === null, multiplierPct: elementPct, flee: fleeUnderPressure(defender.flee, attackers) },
+      this.rng,
+    );
     p.lastDamagedAt = this.time;
+    this.standUp(p);
+    if (out.result === "miss") {
+      this.events.push({ t: "event", kind: "miss", target: p.id, source: m.id, ...(out.perfect ? { perfect: true as const } : {}) });
+      return;
+    }
+    const amount = Math.min(out.amount, Math.ceil(p.hp));
+    p.hp -= amount;
     this.events.push({ t: "event", kind: "damage", target: p.id, source: m.id, amount });
     if (p.hp <= 0) this.killPlayer(p, m.id);
   }

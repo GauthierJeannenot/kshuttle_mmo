@@ -222,13 +222,13 @@ describe("auto-combat", () => {
     expect(sender.last("auto_config")?.config.targets).toBe("all");
     session.toggleAutoTarget("imp");
     session.targetAllMonsters();
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null, restBelowPct: 50 });
   });
 
   it("configuration : seuil de potion borné à 1–99", () => {
     const { sender, session } = readySession();
-    session.setAutoConfig({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 150 });
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 99 });
+    session.setAutoConfig({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 150, restBelowPct: 50 });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 99, restBelowPct: 50 });
   });
 
   it("refus du serveur : retour à l'état serveur", () => {
@@ -241,17 +241,26 @@ describe("auto-combat", () => {
 });
 
 describe("objets, attributs et chat", () => {
-  it("equip, unequip, assign_points", () => {
-    const { sender, session } = readySession({ unspentPoints: 2 });
+  it("equip, unequip, raise_attribute au coût de Ragnarok, sit", () => {
+    // FOR 10 → 12 coûte 2 + 3 = 5 points.
+    const { sender, session } = readySession({ unspentPoints: 5, attributes: { str: 10, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 } });
     session.equip("it1");
     session.unequip("weapon");
-    expect(session.assignPoints("attack", 3)).toBe(false);
-    expect(session.assignPoints("attack", 2)).toBe(true);
-    expect(sender.sent.slice(-3)).toEqual([
+    expect(session.raiseAttribute("str", 3)).toBe(false);
+    expect(session.raiseAttribute("str", 2)).toBe(true);
+    expect(session.sit(true)).toBe(true);
+    expect(sender.sent.slice(-4)).toEqual([
       { t: "equip", item: "it1" },
       { t: "unequip", slot: "weapon" },
-      { t: "assign_points", stat: "attack", points: 2 },
+      { t: "raise_attribute", attribute: "str", amount: 2 },
+      { t: "sit", sitting: true },
     ]);
+  });
+
+  it("raise_attribute : refus local au maximum", () => {
+    const { sender, session } = readySession({ unspentPoints: 500, attributes: { str: 99, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 } });
+    expect(session.raiseAttribute("str", 1)).toBe(false);
+    expect(sender.last("raise_attribute")).toBeUndefined();
   });
 
   it("chat : canal, nettoyage, limite de longueur", () => {
@@ -282,7 +291,7 @@ describe("objets, attributs et chat", () => {
   });
 
   it("tous les messages envoyés passent la validation stricte du serveur factice", () => {
-    const { sender, session } = readySession({ level: 3, unspentPoints: 1 });
+    const { sender, session } = readySession({ level: 3, unspentPoints: 2 });
     session.update(TICK_MS * 2, { x: Math.SQRT1_2, y: -Math.SQRT1_2 }, 0);
     session.update(TICK_MS, { x: 0, y: 0 }, 100);
     session.moveTo({ x: 12.5, y: 3.5 });
@@ -291,13 +300,20 @@ describe("objets, attributs et chat", () => {
     session.useSkill("oak");
     session.toggleAuto();
     session.toggleAutoTarget("imp");
-    session.setAutoConfig({ skillOrder: ["strike"], targets: ["imp"], potionBelowPct: 40 });
+    session.setAutoConfig({ skillOrder: ["strike"], targets: ["imp"], potionBelowPct: 40, restBelowPct: 50 });
     session.equip("it1");
-    session.unequip("head");
-    session.assignPoints("heal");
+    session.unequip("head_top");
+    session.craft("eq_ash_sword", 1, "fire");
+    session.craft("eq_ash_sword", 0);
+    session.refine("it1");
+    session.forgeAffix("it1");
+    session.insertSoul("it2", "it1");
+    session.salvage("it1", 1);
+    session.raiseAttribute("int");
+    session.sit(true);
     session.chat("global", "salut");
     for (const m of sender.sent) expect(validateClientMessage(JSON.parse(JSON.stringify(m)))).toBeNull();
-    expect(new Set(sender.sent.map((m) => m.t)).size).toBeGreaterThanOrEqual(11);
+    expect(new Set(sender.sent.map((m) => m.t)).size).toBeGreaterThanOrEqual(16);
   });
 });
 

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { LIMITS, type Build } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
-import { createItem, newCharacterData } from "../src/character.ts";
+import { createItem, newCharacterData, STARTER_WEAPON, unspent } from "../src/character.ts";
+import { botAllocate } from "./sim-helpers.ts";
 import { huntInfo } from "../src/content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { xpToNext } from "../src/content/progression.ts";
@@ -31,8 +32,14 @@ function setup(options: { role?: Build; rng?: () => number; monsters?: boolean }
   return { world, p, wight, boar };
 }
 
+/** Joueur de niveau 1 aux attributs répartis façon Ragnarok, avec une arme de départ. */
 function addPlayer(world: World, id: number, role: Build = "hunter") {
-  return world.addPlayer({ characterId: id, name: `J${id}`, data: newCharacterData("t", zone.playerSpawn, role) });
+  const data = newCharacterData("t", zone.playerSpawn, role);
+  botAllocate(data);
+  const weapon = createItem(STARTER_WEAPON[role]);
+  data.equipment.weapon = weapon;
+  data.hp = Number.MAX_SAFE_INTEGER;
+  return world.addPlayer({ characterId: id, name: `J${id}`, data });
 }
 
 function ticks(world: World, n: number) {
@@ -175,17 +182,19 @@ describe("compétences", () => {
     for (let l = 1; l < 8; l++) xp += xpToNext(l);
     world.grantXp(p, xp);
     const ally = addPlayer(world, 2, "bulwark");
-    ally.hp = 50;
+    ally.hp = 10;
     assert.equal(world.useSkill(p.id, "eir_breath", ally.id), "ok");
-    assert.ok(ally.hp > 50);
+    assert.ok(ally.hp > 10);
     ticks(world, 20);
-    const atk = world.effectiveStats(p).attack;
-    const allyAtk = world.effectiveStats(ally).attack;
+    const allyAtk = ally.stats.derived.atk;
     assert.equal(world.useSkill(p.id, "battle_chant", null), "ok");
-    assert.ok(world.effectiveStats(p).attack > atk);
-    assert.ok(world.effectiveStats(ally).attack > allyAtk, "chant de zone : l'allié proche aussi");
+    assert.deepEqual(world.selfState(p, 0).buffs.map((b) => [b.stat, b.amount]), [["atkPct", 10]]);
+    assert.deepEqual(world.selfState(ally, 0).buffs.map((b) => b.stat), ["atkPct"], "chant de zone : l'allié proche aussi");
+    assert.ok(ally.stats.derived.atk >= allyAtk);
     ticks(world, 20 * 16);
-    assert.equal(world.effectiveStats(p).attack, atk, "le renfort expire");
+    assert.equal(ally.stats.derived.atk, allyAtk, "le renfort expire");
+    assert.equal(ally.buffs.length, 0);
+    assert.equal(p.buffs.length, 0);
   });
 });
 
@@ -194,9 +203,9 @@ describe("combat automatique", () => {
     const { world, p, wight, boar } = setup();
     world.setAutoEnabled(p.id, true);
     assert.equal(world.chooseTarget(p)?.id, wight.id);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null });
     assert.equal(world.chooseTarget(p)?.id, boar.id);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["iron_wolf"], potionBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null });
     assert.equal(world.chooseTarget(p), null);
   });
 
@@ -215,8 +224,10 @@ describe("combat automatique", () => {
 
   it("s'approche par le chemin, tire à portée, tue et gagne XP et butin sans autre commande", () => {
     const { world, p, boar } = setup({ rng: () => 0.01 });
+    // Fiche brute de Ragnarok : trop solide pour un niveau 1 en une minute ; on teste l'auto, pas l'équilibrage.
+    boar.hp = 30;
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null });
     let killed = false;
     for (let i = 0; i < 20 * 60 && !killed; i++) {
       world.step();
@@ -261,7 +272,7 @@ describe("combat automatique", () => {
     const { world, p, wight } = setup({ monsters: true });
     world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3));
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null, restBelowPct: null });
     assert.equal(world.useSkill(p.id, "frost_volley", wight.id), "ok");
     world.drainEvents();
     assert.ok(world.autoSkillOrder(p).every((s) => s.id === "ash_arrow"));
@@ -274,7 +285,8 @@ describe("combat automatique", () => {
     ally.hp = 20;
     ally.lastDamagedAt = world.time + 100; // pas de régénération pendant le test
     world.setAutoEnabled(p.id, true);
-    ticks(world, 25);
+    // Bénédiction d'Eir : incantation d'environ 1 s, puis un soin par seconde.
+    ticks(world, 60);
     assert.ok(world.drainEvents().some((e) => e.kind === "heal" && e.target === ally.id));
   });
 });
@@ -295,15 +307,16 @@ describe("attribution, XP et butin", () => {
     assert.equal(other.data.inventory.length, 0);
   });
 
-  it("le monstre riposte contre son agresseur puis abandonne à sa mort (PV rendus, attribution levée)", () => {
+  it("le monstre riposte contre son agresseur puis abandonne à sa mort (attribution levée, PV gardés comme dans Ragnarok)", () => {
     const { world, p, wight } = setup();
     p.pos = { x: 3.5, y: 1.5 };
     world.useSkill(p.id, "ash_arrow", wight.id);
+    const hpAfterHit = wight.hp;
     p.hp = 1;
     ticks(world, 40);
     assert.ok(p.respawnAt !== null, "le joueur est mort");
     assert.equal(wight.taggedBy, null);
-    assert.equal(wight.hp, wight.maxHp);
+    assert.ok(wight.hp <= hpAfterHit && wight.hp < wight.maxHp, "pas de soin à l'abandon");
     assert.equal(wight.aggroTarget, null);
     ticks(world, 20 * 6);
     assert.equal(p.respawnAt, null, "réapparition");
@@ -320,40 +333,45 @@ describe("attribution, XP et butin", () => {
   it("level_up : événement, PV rendus, points gagnés, stats en hausse", () => {
     const { world, p } = setup({ monsters: false });
     p.hp = 10;
-    const before = world.effectiveStats(p);
+    const before = p.stats.derived;
+    const points = unspent(p.data);
     world.grantXp(p, xpToNext(1));
     const ev = world.drainEvents();
     assert.deepEqual(ev, [{ t: "event", kind: "level_up", target: p.id, level: 2 }]);
-    assert.equal(p.hp, world.effectiveStats(p).maxHp);
-    assert.ok(world.effectiveStats(p).maxHp > before.maxHp);
-    assert.equal(world.selfState(p, 0).unspentPoints, 3);
+    assert.equal(p.hp, world.maxHpOf(p));
+    assert.ok(p.stats.derived.maxHp > before.maxHp);
+    assert.ok(p.stats.derived.hit > before.hit, "HIT et FLEE suivent le niveau");
+    assert.equal(world.selfState(p, 0).unspentPoints, points + 3);
   });
 
   it("l'XP baisse sur un monstre trop faible", () => {
     const { world, p, wight } = setup();
-    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4) + xpToNext(5) + xpToNext(6));
+    // Niveau 5 contre un monstre de niveau 1 : 60 % de son XP.
+    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4));
     const xp = p.data.xp;
     world.useSkill(p.id, "ash_arrow", wight.id);
     wight.hp = 1;
-    ticks(world, 20);
-    world.useSkill(p.id, "ash_arrow", wight.id);
+    ticks(world, 40); // délai d'ASPD
+    assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     const gained = p.data.xp - xp;
     assert.ok(gained > 0 && gained < MONSTER_TYPES_BY_ID.get("moss_wight")!.xp);
   });
 
   it("équiper par la simulation : stats, self, inventory, instantané", () => {
     const { world, p } = setup({ monsters: false });
-    const item = createItem("rime_tunic", { rarity: "common", rng: () => 0 });
+    const item = createItem("linen_tunic");
     p.data.inventory.push(item);
     assert.equal(world.equipItem(p.id, item.uid), "ok");
     assert.ok(p.selfDirty && p.inventoryDirty);
     const me = world.snapshot().find((e) => e.id === p.id)!;
-    assert.equal(me.maxHp, world.effectiveStats(p).maxHp);
-    assert.equal(world.selfState(p, 0).equipment.body?.uid, item.uid);
+    assert.equal(me.maxHp, world.maxHpOf(p));
+    assert.equal(world.selfState(p, 0).derived.def, item.equip!.total.def);
+    assert.equal(world.selfState(p, 0).equipment.armor?.uid, item.uid);
     assert.equal(world.equipItem(p.id, item.uid), "invalid_item");
-    assert.equal(world.unequipItem(p.id, "body"), "ok");
-    assert.equal(world.unequipItem(p.id, "body"), "invalid_item");
-    assert.equal(world.assignPoints(p.id, "attack", 1), "not_enough_points");
+    assert.equal(world.unequipItem(p.id, "armor"), "ok");
+    assert.equal(world.unequipItem(p.id, "armor"), "invalid_item");
+    assert.equal(world.raiseAttribute(p.id, "str", 60), "not_enough_points");
+    assert.equal(world.raiseAttribute(p.id, "str", 99), "attribute_max");
   });
 
   it("instantané : niveau, type, attribution et rôle", () => {
@@ -362,7 +380,7 @@ describe("attribution, XP et butin", () => {
     const snap = world.snapshot();
     const m = snap.find((e) => e.id === wight.id)!;
     assert.equal(m.monsterType, "moss_wight");
-    assert.equal(m.level, 2);
+    assert.equal(m.level, MONSTER_TYPES_BY_ID.get("moss_wight")!.level);
     assert.equal(m.taggedBy, p.id);
     const me = snap.find((e) => e.id === p.id)!;
     assert.equal(me.role, "striker");
@@ -389,7 +407,7 @@ describe("contrat 2.1", () => {
     const self = world.selfState(q, 0);
     assert.equal(self.role, "guardian");
     assert.equal(self.build, "bulwark");
-    assert.ok(q.stats.maxHp > 0);
+    assert.ok(q.stats.derived.maxHp > 0);
   });
 
   it("inCombat qui change renvoie self", () => {
@@ -413,18 +431,21 @@ describe("contrat 2.1", () => {
     world.step();
     const s = world.selfState(p, 1_000_000);
     assert.equal(s.autoCombat.target, wight.id);
-    assert.ok(s.globalCooldownUntil > 1_000_000 && s.globalCooldownUntil <= 1_000_500);
+    // Attaque normale : recharge = délai d'ASPD, sans recharge globale.
+    assert.equal(s.globalCooldownUntil, 0);
+    assert.equal(s.cooldownsUntil.ash_arrow, 1_000_000 + s.derived.attackDelayMs);
     let xp = 0;
     for (let l = 1; l < 8; l++) xp += xpToNext(l);
     world.grantXp(p, xp);
-    assert.equal(world.assignPoints(p.id, "attack", 2), "ok");
+    const str = p.data.attributes.str;
+    assert.equal(world.raiseAttribute(p.id, "str", 2), "ok");
     world.setAutoEnabled(p.id, false);
     ticks(world, 30);
     assert.equal(world.useSkill(p.id, "raven_eye", null), "ok");
     const s2 = world.selfState(p, 2_000_000);
-    assert.equal(s2.assigned.attack, 2);
+    assert.equal(s2.attributes.str, str + 2);
     assert.equal(s2.buffs.length, 1);
-    assert.equal(s2.buffs[0]!.stat, "attack");
+    assert.equal(s2.buffs[0]!.stat, "atkPct");
     assert.equal(s2.buffs[0]!.until, 2_000_000 + 10_000);
   });
 
@@ -438,16 +459,30 @@ describe("contrat 2.1", () => {
     assert.equal(wight.taggedBy, p.id);
   });
 
-  it("monstre qui rentre : evading dans l'instantané, inattaquable", () => {
+  it("poursuite façon Ragnarok : hors de portée de poursuite, le monstre lâche sa cible sur place, sans soin ni retour", () => {
     const { world, p, wight } = setup();
     world.useSkill(p.id, "ash_arrow", wight.id);
-    world.removePlayer(p.id);
-    const snap = world.snapshot().find((e) => e.id === wight.id)!;
-    assert.equal(snap.evading, true);
+    assert.equal(wight.aggroTarget, p.id);
+    const hp = wight.hp;
+    p.pos = { x: wight.pos.x + wight.type.chaseRange + 1, y: wight.pos.y };
+    const where = { ...wight.pos };
+    world.step();
+    assert.equal(wight.aggroTarget, null, "cible perdue");
+    assert.equal(wight.hp, hp, "PV gardés");
+    assert.ok(Math.hypot(wight.pos.x - where.x, wight.pos.y - where.y) < 0.5, "reste sur place");
+    assert.equal(world.snapshot().find((e) => e.id === wight.id)!.evading, undefined, "jamais inattaquable");
     const q = addPlayer(world, 2);
-    assert.equal(world.useSkill(q.id, "ash_arrow", wight.id), "invalid_target");
-    ticks(world, 200);
-    assert.equal(world.snapshot().find((e) => e.id === wight.id)!.evading, undefined, "rentré : de nouveau attaquable");
+    q.pos = { x: wight.pos.x + 2, y: wight.pos.y };
+    assert.equal(world.useSkill(q.id, "ash_arrow", wight.id), "ok", "attaquable aussitôt");
+  });
+
+  it("poursuite façon Ragnarok : pas de laisse autour du point d'apparition", () => {
+    const { world, p, wight } = setup();
+    world.useSkill(p.id, "ash_arrow", wight.id);
+    wight.pos = { x: wight.spawn.x + 15, y: wight.spawn.y };
+    p.pos = { x: wight.pos.x + 2, y: wight.pos.y };
+    world.step();
+    assert.equal(wight.aggroTarget, p.id, "loin de son point d'apparition, il poursuit toujours");
   });
 
   it("zone : types de monstres présents", () => {
@@ -461,6 +496,15 @@ describe("contrat 2.1", () => {
       name: boar.name,
       minLevel: boar.level,
       maxLevel: boar.level,
+      level: boar.level,
+      element: "earth",
+      elementLevel: 1,
+      race: "brute",
+      size: "small",
+      aggressive: false,
+      assist: false,
+      immobile: false,
+      boss: false,
       hunt: huntInfo("rime_boar"),
     });
   });

@@ -56,18 +56,21 @@ describe("passerelle WebSocket", () => {
     assert.ok(welcome.self.xpToNext > 0);
     assert.deepEqual(welcome.self.autoCombat, {
       enabled: false,
-      config: { skillOrder: [], targets: "all", potionBelowPct: null },
+      config: { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50 },
       target: null,
     });
     assert.deepEqual(welcome.inventory, []);
-    // Contrat 2.1 : types de monstres, valeur des points, taille d'inventaire, descriptions.
+    // Contrat 2.1 : types de monstres, taille d'inventaire, descriptions.
     // On démarre en ville, zone sûre : aucun type de monstre.
     assert.deepEqual(welcome.zone.monsterTypes, []);
-    assert.equal(welcome.pointValues.maxHp, 8);
-    assert.equal(welcome.pointValues.attack, 1);
     assert.equal(welcome.inventorySize, 100);
     assert.ok(welcome.skills.every((s) => s.description.length > 0));
-    assert.deepEqual(welcome.self.assigned, { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 });
+    // Contrat 2.7 : attributs à 1, 48 points, stats dérivées.
+    assert.deepEqual(welcome.self.attributes, { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 });
+    assert.equal(welcome.self.unspentPoints, 48);
+    assert.ok(welcome.self.derived.maxHp > 0 && welcome.self.derived.aspd > 0);
+    assert.equal(welcome.self.casting, null);
+    assert.equal(welcome.self.sitting, false);
     assert.deepEqual(welcome.self.buffs, []);
     assert.equal(welcome.self.inCombat, false);
     assert.equal(welcome.self.globalCooldownUntil, 0);
@@ -131,8 +134,8 @@ describe("passerelle WebSocket", () => {
     const { c } = await join("Rex");
     c.send({ t: "use_skill", skill: "mist_piercer", target: null });
     assert.deepEqual(await c.waitFor(is("rejected")), { t: "rejected", action: "use_skill", reason: "not_unlocked" });
-    c.send({ t: "assign_points", stat: "attack", points: 1 });
-    const r2 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "assign_points");
+    c.send({ t: "raise_attribute", attribute: "str", amount: 40 });
+    const r2 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "raise_attribute");
     assert.equal(r2.reason, "not_enough_points");
     c.send({ t: "move_to", pos: { x: 0.5, y: 0.5 } });
     const r3 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "move_to");
@@ -154,10 +157,10 @@ describe("passerelle WebSocket", () => {
 
   it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {
     const first = await join("Ivy");
-    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30 } });
+    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null } });
     first.c.send({ t: "auto_toggle", enabled: true });
     const self = await first.c.waitFor((m): m is Self => m.t === "self" && m.self.autoCombat.enabled);
-    assert.deepEqual(self.self.autoCombat.config, { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30 });
+    assert.deepEqual(self.self.autoCombat.config, { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null });
     first.c.close();
     await first.c.waitClose();
     await new Promise((r) => setTimeout(r, 50));
@@ -234,17 +237,19 @@ describe("intégration : auto-combat", () => {
     // Petite zone : un vættelin à quelques tuiles du point d'apparition.
     const zone = zoneFromMap("arena", "Arène", ["##########", "#P.....w.#", "#........#", "##########"], { w: "moss_wight" });
     const store = new MemoryCharacterStore();
-    // Aléa bas : le monstre ne bouge pas et lâche son butin.
-    const server = new GameServer({ port: 0, store, logger: silentLogger, zone, rng: () => 0.01, manualTicks: true });
+    // Aléa fixe à 0,3 : le monstre lâche son butin ; un aléa plus bas ferait toujours rater le joueur
+    // (attributs à 1) et toucher le monstre (fiche brute de Ragnarok).
+    const server = new GameServer({ port: 0, store, logger: silentLogger, zone, rng: () => 0.3, manualTicks: true });
     const p = await server.start();
     const c = await TestClient.connect(p);
     try {
       c.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Idle" });
       const welcome = await c.waitFor(is("welcome"));
       c.send({ t: "auto_toggle", enabled: true });
-      // Laisser le serveur traiter le message, puis faire tourner 30 s de jeu.
+      // Laisser le serveur traiter le message, puis faire tourner 90 s de jeu (personnage de niveau 1,
+      // attributs à 1 et sans arme : il frappe peu fort).
       await new Promise((r) => setTimeout(r, 50));
-      for (let i = 0; i < 20 * 30; i++) server.runTick();
+      for (let i = 0; i < 20 * 90; i++) server.runTick();
 
       const self = await c.waitFor((m): m is Self => m.t === "self" && m.self.xp > 0);
       assert.ok(self.self.xp > 0);

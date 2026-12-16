@@ -6,35 +6,43 @@
  * Liste validée par le propriétaire le 16/12/2026 (lot « deux builds par classe »).
  */
 
-import { BUILD_ROLE, type Build, type SkillId, type SkillInfo, type StatName } from "../../../shared/protocol.ts";
+import { BUILD_ROLE, type Build, type SkillId, type SkillInfo, type StatKey } from "../../../shared/protocol.ts";
 
-/** Coefficients par statistique : `base + Σ stat × coefficient`. */
-export type Scale = Partial<Record<StatName, number>>;
+/**
+ * Type de dégâts : `physical` (ATK, réduits par DEF, peuvent rater), `magic` (MATK, réduits par MDEF,
+ * touchent toujours). `auto` (attaques normales communes à un rôle, en attendant le lot métiers) :
+ * magique si la MATK moyenne du lanceur dépasse son ATK, sinon physique.
+ */
+export type DamageType = "physical" | "magic" | "auto";
 
 export type SkillEffect =
   /**
-   * Dégâts immédiats, réduits par la défense de la cible. `holy` : dégâts sacrés (texte seulement).
-   * `lifesteal` : le lanceur récupère `pct` % des dégâts infligés, et avec `radius`, les autres joueurs
-   * vivants à `radius` tuiles du lanceur aussi.
+   * Dégâts immédiats : `pct` % de l'ATK (physique) ou d'un jet de MATK (magique), comme les ratios de
+   * Ragnarok. `holy` : dégâts sacrés (texte seulement). `lifesteal` : le lanceur récupère `pct` % des
+   * dégâts infligés, et avec `radius`, les autres joueurs vivants à `radius` tuiles du lanceur aussi.
    */
-  | { kind: "damage"; base: number; scale: Scale; holy?: boolean; lifesteal?: { pct: number; radius?: number } }
-  /** Dégâts sur la durée : le total est réparti sur les intervalles de `durationMs`, chacun réduit par la défense. */
-  | { kind: "dot"; base: number; scale: Scale; durationMs: number }
+  | { kind: "damage"; type: DamageType; pct: number; holy?: boolean; lifesteal?: { pct: number; radius?: number } }
+  /** Dégâts sur la durée : `pct` % au total, répartis sur les intervalles de `durationMs`, chacun réduit par la défense. */
+  | { kind: "dot"; type: DamageType; pct: number; durationMs: number }
   /** Affaiblissement : la statistique du monstre baisse de `pct` % pendant `durationMs`. */
   | { kind: "debuff"; stat: "attack" | "defense"; pct: number; durationMs: number }
-  /** Soin immédiat. */
-  | { kind: "heal"; base: number; scale: Scale }
-  /** Soin sur la durée : le total est réparti sur les intervalles de `durationMs`. */
-  | { kind: "hot"; base: number; scale: Scale; durationMs: number }
-  /** Renfort temporaire d'une statistique. */
-  | { kind: "buff"; stat: StatName; base: number; scale: Scale; durationMs: number };
+  /** Soin immédiat, formule de Ragnarok : `floor((niveau + INT) / 8) × factor`. */
+  | { kind: "heal"; factor: number }
+  /** Soin sur la durée : même formule au total, réparti sur les intervalles de `durationMs`. */
+  | { kind: "hot"; factor: number; durationMs: number }
+  /** Renfort temporaire d'un attribut ou d'une stat dérivée. */
+  | { kind: "buff"; stat: StatKey; amount: number; durationMs: number };
 
 export interface SkillDef extends SkillInfo {
   effects: SkillEffect[];
 }
 
 /** Définition sans description ni rôle : la description est générée, le rôle vient du build. */
-type SkillSource = Omit<SkillDef, "description" | "role" | "build"> & { build: Build | null; role?: SkillInfo["role"] };
+type SkillSource = Omit<SkillDef, "description" | "role" | "build" | "castMs"> & {
+  build: Build | null;
+  role?: SkillInfo["role"];
+  castMs?: number;
+};
 
 const GUARDIAN = "guardian" as const;
 const STRIKER = "striker" as const;
@@ -51,8 +59,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 1,
     range: 1.6,
     cooldownMs: 1000,
+    basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", base: 9, scale: { attack: 1.25 } }],
+    effects: [{ kind: "damage", type: "physical", pct: 100 }],
   },
   {
     id: "ember_vow",
@@ -63,7 +72,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 0,
     cooldownMs: 25_000,
     target: "self",
-    effects: [{ kind: "heal", base: 30, scale: { heal: 3 } }],
+    effects: [{ kind: "heal", factor: 27 }],
   },
   // --- Rempart : tank pur ---
   {
@@ -74,7 +83,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 0,
     cooldownMs: 20_000,
     target: "self",
-    effects: [{ kind: "buff", stat: "defense", base: 6, scale: { defense: 0.3 }, durationMs: 10_000 }],
+    effects: [{ kind: "buff", stat: "def", amount: 10, durationMs: 10_000 }],
   },
   {
     id: "yggdrasil_bark",
@@ -84,7 +93,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 0,
     cooldownMs: 18_000,
     target: "self",
-    effects: [{ kind: "hot", base: 40, scale: { heal: 4, defense: 1 }, durationMs: 8000 }],
+    effects: [{ kind: "hot", factor: 36, durationMs: 8000 }],
   },
   {
     id: "stunning_blow",
@@ -95,7 +104,7 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 8000,
     target: "enemy",
     effects: [
-      { kind: "damage", base: 14, scale: { attack: 1.6 } },
+      { kind: "damage", type: "physical", pct: 160 },
       { kind: "debuff", stat: "attack", pct: 30, durationMs: 6000 },
     ],
   },
@@ -107,7 +116,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 0,
     cooldownMs: 30_000,
     target: "self",
-    effects: [{ kind: "buff", stat: "maxHp", base: 40, scale: { defense: 3 }, durationMs: 12_000 }],
+    effects: [{ kind: "buff", stat: "maxHpPct", amount: 20, durationMs: 12_000 }],
   },
   // --- Fils du tonnerre : tank de zone ---
   {
@@ -118,7 +127,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 1.6,
     cooldownMs: 6000,
     target: "enemy",
-    effects: [{ kind: "damage", base: 18, scale: { attack: 2.2, power: 0.4 } }],
+    effects: [{ kind: "damage", type: "physical", pct: 260 }],
   },
   {
     id: "mjolnir_wave",
@@ -129,7 +138,7 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 7000,
     target: "enemy",
     area: { radius: 2.5, center: "self" },
-    effects: [{ kind: "damage", base: 10, scale: { attack: 0.9, power: 0.5 }, lifesteal: { pct: 25 } }],
+    effects: [{ kind: "damage", type: "physical", pct: 140, lifesteal: { pct: 25 } }],
   },
   {
     id: "storm_sky",
@@ -138,8 +147,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 14,
     range: 4,
     cooldownMs: 10_000,
+    castMs: 1500,
     target: "enemy",
-    effects: [{ kind: "dot", base: 16, scale: { attack: 1.2, power: 1.2 }, durationMs: 6000 }],
+    effects: [{ kind: "dot", type: "magic", pct: 240, durationMs: 6000 }],
   },
   {
     id: "asgard_wrath",
@@ -151,7 +161,7 @@ const SKILL_SOURCES: SkillSource[] = [
     target: "enemy",
     area: { radius: 3, center: "self" },
     effects: [
-      { kind: "damage", base: 16, scale: { attack: 1.1, power: 0.7 }, lifesteal: { pct: 15 } },
+      { kind: "damage", type: "physical", pct: 180, lifesteal: { pct: 15 } },
       { kind: "debuff", stat: "defense", pct: 25, durationMs: 8000 },
     ],
   },
@@ -166,8 +176,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 1,
     range: 6,
     cooldownMs: 1000,
+    basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", base: 6, scale: { attack: 0.6, power: 0.6 } }],
+    effects: [{ kind: "damage", type: "auto", pct: 100 }],
   },
   {
     id: "frost_volley",
@@ -178,7 +189,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 6,
     cooldownMs: 5000,
     target: "enemy",
-    effects: [{ kind: "damage", base: 10, scale: { attack: 1, power: 1 } }],
+    effects: [{ kind: "damage", type: "physical", pct: 200 }],
   },
   // --- Chasseur d'Ullr : arc, attaque physique ---
   {
@@ -189,7 +200,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 6,
     cooldownMs: 4000,
     target: "enemy",
-    effects: [{ kind: "damage", base: 8, scale: { attack: 1.3 } }],
+    effects: [{ kind: "damage", type: "physical", pct: 130 }],
   },
   {
     id: "raven_eye",
@@ -199,7 +210,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 0,
     cooldownMs: 20_000,
     target: "self",
-    effects: [{ kind: "buff", stat: "attack", base: 6, scale: { attack: 0.3 }, durationMs: 10_000 }],
+    effects: [{ kind: "buff", stat: "atkPct", amount: 15, durationMs: 10_000 }],
   },
   {
     id: "barbed_arrow",
@@ -210,8 +221,8 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 9000,
     target: "enemy",
     effects: [
-      { kind: "damage", base: 8, scale: { attack: 0.8 } },
-      { kind: "dot", base: 15, scale: { attack: 1.5 }, durationMs: 6000 },
+      { kind: "damage", type: "physical", pct: 80 },
+      { kind: "dot", type: "physical", pct: 150, durationMs: 6000 },
     ],
   },
   {
@@ -222,7 +233,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 7,
     cooldownMs: 8000,
     target: "enemy",
-    effects: [{ kind: "damage", base: 20, scale: { attack: 2.3 } }],
+    effects: [{ kind: "damage", type: "physical", pct: 230 }],
   },
   // --- Runiste : runes, puissance ---
   {
@@ -232,8 +243,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 1,
     range: 6,
     cooldownMs: 4000,
+    castMs: 1000,
     target: "enemy",
-    effects: [{ kind: "damage", base: 8, scale: { power: 1.3 } }],
+    effects: [{ kind: "damage", type: "magic", pct: 130 }],
   },
   {
     id: "isa_rune",
@@ -242,9 +254,10 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 8,
     range: 6,
     cooldownMs: 9000,
+    castMs: 1500,
     target: "enemy",
     effects: [
-      { kind: "damage", base: 12, scale: { power: 1.4 } },
+      { kind: "damage", type: "magic", pct: 140 },
       { kind: "debuff", stat: "defense", pct: 25, durationMs: 8000 },
     ],
   },
@@ -255,11 +268,12 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 14,
     range: 6,
     cooldownMs: 12_000,
+    castMs: 2000,
     target: "enemy",
     area: { radius: 1.2, center: "target" },
     effects: [
-      { kind: "damage", base: 8, scale: { power: 0.8 } },
-      { kind: "dot", base: 15, scale: { power: 1.5 }, durationMs: 6000 },
+      { kind: "damage", type: "magic", pct: 80 },
+      { kind: "dot", type: "magic", pct: 150, durationMs: 6000 },
     ],
   },
   {
@@ -269,9 +283,10 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 22,
     range: 6,
     cooldownMs: 15_000,
+    castMs: 3000,
     target: "enemy",
     area: { radius: 1.5, center: "target" },
-    effects: [{ kind: "damage", base: 26, scale: { power: 2.6 } }],
+    effects: [{ kind: "damage", type: "magic", pct: 260 }],
   },
 
   // ===== Soutien : soins et renforts =========================================
@@ -284,8 +299,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 1,
     range: 5,
     cooldownMs: 1000,
+    basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", base: 5, scale: { power: 1 } }],
+    effects: [{ kind: "damage", type: "auto", pct: 100 }],
   },
   {
     id: "eir_breath",
@@ -296,7 +312,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 5,
     cooldownMs: 4000,
     target: "ally",
-    effects: [{ kind: "heal", base: 12, scale: { heal: 1.5 } }],
+    effects: [{ kind: "heal", factor: 13 }],
   },
   // --- Völva : soins et chants de groupe ---
   {
@@ -306,8 +322,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 1,
     range: 5,
     cooldownMs: 8000,
+    castMs: 1000,
     target: "ally",
-    effects: [{ kind: "hot", base: 20, scale: { heal: 2.5 }, durationMs: 8000 }],
+    effects: [{ kind: "hot", factor: 22, durationMs: 8000 }],
   },
   {
     id: "battle_chant",
@@ -318,7 +335,7 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 25_000,
     target: "self",
     area: { radius: 5, center: "self" },
-    effects: [{ kind: "buff", stat: "attack", base: 4, scale: { heal: 0.4 }, durationMs: 15_000 }],
+    effects: [{ kind: "buff", stat: "atkPct", amount: 10, durationMs: 15_000 }],
   },
   {
     id: "urd_spring",
@@ -327,9 +344,10 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 14,
     range: 5,
     cooldownMs: 12_000,
+    castMs: 1500,
     target: "ally",
     area: { radius: 3, center: "target" },
-    effects: [{ kind: "heal", base: 15, scale: { heal: 1.8 } }],
+    effects: [{ kind: "heal", factor: 16 }],
   },
   {
     id: "bragi_hymn",
@@ -338,9 +356,10 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 22,
     range: 0,
     cooldownMs: 25_000,
+    castMs: 2000,
     target: "self",
     area: { radius: 5, center: "self" },
-    effects: [{ kind: "hot", base: 30, scale: { heal: 3 }, durationMs: 10_000 }],
+    effects: [{ kind: "hot", factor: 27, durationMs: 10_000 }],
   },
   // --- Valkyrie : mêlée, arme et bouclier, se renforce ---
   {
@@ -350,8 +369,9 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 1,
     range: 1.6,
     cooldownMs: 1000,
+    basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", base: 7, scale: { attack: 1.1, heal: 0.3 } }],
+    effects: [{ kind: "damage", type: "auto", pct: 100 }],
   },
   {
     id: "freyja_oath",
@@ -361,7 +381,7 @@ const SKILL_SOURCES: SkillSource[] = [
     range: 0,
     cooldownMs: 20_000,
     target: "self",
-    effects: [{ kind: "buff", stat: "attack", base: 5, scale: { heal: 0.5 }, durationMs: 12_000 }],
+    effects: [{ kind: "buff", stat: "atkPct", amount: 15, durationMs: 12_000 }],
   },
   {
     id: "hildr_aegis",
@@ -372,8 +392,8 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 22_000,
     target: "self",
     effects: [
-      { kind: "buff", stat: "defense", base: 5, scale: { heal: 0.4 }, durationMs: 10_000 },
-      { kind: "hot", base: 20, scale: { heal: 2 }, durationMs: 10_000 },
+      { kind: "buff", stat: "def", amount: 10, durationMs: 10_000 },
+      { kind: "hot", factor: 18, durationMs: 10_000 },
     ],
   },
   {
@@ -383,9 +403,10 @@ const SKILL_SOURCES: SkillSource[] = [
     unlockLevel: 22,
     range: 4,
     cooldownMs: 12_000,
+    castMs: 2000,
     target: "enemy",
     area: { radius: 2.5, center: "target" },
-    effects: [{ kind: "damage", base: 15, scale: { heal: 2.2 }, holy: true, lifesteal: { pct: 30, radius: 5 } }],
+    effects: [{ kind: "damage", type: "magic", pct: 220, holy: true, lifesteal: { pct: 30, radius: 5 } }],
   },
 ];
 
@@ -393,31 +414,44 @@ const SKILL_SOURCES: SkillSource[] = [
 // Descriptions
 // ---------------------------------------------------------------------------
 
-const STAT_OF: Record<StatName, string> = {
-  maxHp: "des PV max",
-  attack: "de l'attaque",
-  defense: "de la défense",
-  power: "de la puissance",
-  heal: "du soin",
-};
-const STAT_NAME: Record<StatName, string> = {
+/** Nom d'une stat renforcée, dans « Augmente … de ». */
+const STAT_LABEL: Record<StatKey, string> = {
+  str: "la FOR",
+  agi: "l'AGI",
+  vit: "la VIT",
+  int: "l'INT",
+  dex: "la DEX",
+  luk: "la CHA",
   maxHp: "les PV max",
-  attack: "l'attaque",
-  defense: "la défense",
-  power: "la puissance",
-  heal: "le soin",
+  maxHpPct: "les PV max",
+  atk: "l'ATK",
+  atkPct: "l'ATK",
+  matk: "la MATK",
+  matkPct: "la MATK",
+  def: "la DEF",
+  mdef: "la MDEF",
+  defSoft: "la DEF douce",
+  mdefSoft: "la MDEF douce",
+  hit: "le HIT",
+  flee: "la FLEE",
+  perfectDodge: "l'esquive parfaite",
+  crit: "le critique",
+  aspd: "l'ASPD",
+  aspdPct: "l'ASPD",
+  castPct: "la vitesse d'incantation",
+  healPct: "les soins",
 };
 
-/** Pourcentage lisible : 1.25 → « 125 % ». */
-function pct(ratio: number): string {
-  return `${Math.round(ratio * 100)} %`;
+const DEBUFF_LABEL = { attack: "l'attaque", defense: "la défense" } as const;
+
+/** Montant d'un renfort : « 15 % » pour les stats en pourcentage, sinon « 10 ». */
+function buffAmount(stat: StatKey, amount: number): string {
+  return stat.endsWith("Pct") || stat === "def" || stat === "mdef" ? `${amount} %` : String(amount);
 }
 
-/** « base + x % de l'attaque + y % de la puissance », en omettant les termes nuls. */
-function formula(base: number, scale: Scale): string {
-  const order: StatName[] = ["attack", "power", "heal", "defense", "maxHp"];
-  const parts = [String(base), ...order.filter((s) => (scale[s] ?? 0) > 0).map((s) => `${pct(scale[s]!)} ${STAT_OF[s]}`)];
-  return parts.join(" + ");
+function ratio(type: DamageType, pct: number): string {
+  const of = type === "physical" ? "de l'ATK" : type === "magic" ? "de la MATK" : "de l'ATK ou de la MATK (la plus forte)";
+  return `${pct} % ${of}`;
 }
 
 function seconds(ms: number): string {
@@ -429,7 +463,7 @@ function radius(r: number): string {
 }
 
 /** Texte d'aide d'une compétence, effets chiffrés compris (`SkillInfo.description`). */
-export function describeSkill(s: Pick<SkillDef, "target" | "area" | "effects">): string {
+export function describeSkill(s: Pick<SkillDef, "target" | "area" | "effects" | "castMs" | "basic">): string {
   const area = s.area;
   const zoneEnemies = area
     ? `tous les monstres à ${radius(area.radius)} tuiles ${area.center === "self" ? "autour de vous" : "autour de la cible"}`
@@ -442,8 +476,9 @@ export function describeSkill(s: Pick<SkillDef, "target" | "area" | "effects">):
   const sentences = s.effects.map((e) => {
     switch (e.kind) {
       case "damage": {
-        const kind = e.holy ? "dégâts sacrés" : "dégâts";
-        let txt = `Inflige ${formula(e.base, e.scale)} en ${kind} à ${zoneEnemies}, réduits par la défense.`;
+        const kind = e.holy ? "dégâts sacrés" : e.type === "magic" ? "dégâts magiques" : e.type === "physical" ? "dégâts physiques" : "dégâts";
+        const def = e.type === "magic" ? "la MDEF" : e.type === "physical" ? "la DEF" : "la défense";
+        let txt = `Inflige ${ratio(e.type, e.pct)} en ${kind} à ${zoneEnemies}, réduits par ${def}.`;
         if (e.lifesteal) {
           const who = e.lifesteal.radius ? `vous et les joueurs à ${radius(e.lifesteal.radius)} tuiles de vous` : "vous";
           txt += ` ${e.lifesteal.pct} % des dégâts infligés soignent ${who}.`;
@@ -451,17 +486,19 @@ export function describeSkill(s: Pick<SkillDef, "target" | "area" | "effects">):
         return txt;
       }
       case "dot":
-        return `Inflige ${formula(e.base, e.scale)} en dégâts sur ${seconds(e.durationMs)} à ${zoneEnemies}.`;
+        return `Inflige ${ratio(e.type, e.pct)} en dégâts sur ${seconds(e.durationMs)} à ${zoneEnemies}.`;
       case "debuff":
-        return `Réduit ${STAT_NAME[e.stat]} de ${area ? "ces monstres" : "la cible"} de ${e.pct} % pendant ${seconds(e.durationMs)}.`;
+        return `Réduit ${DEBUFF_LABEL[e.stat]} de ${area ? "ces monstres" : "la cible"} de ${e.pct} % pendant ${seconds(e.durationMs)}.`;
       case "heal":
-        return `Rend ${formula(e.base, e.scale)} PV à ${allies}.`;
+        return `Rend (niveau + INT) / 8 × ${e.factor} PV à ${allies}.`;
       case "hot":
-        return `Rend ${formula(e.base, e.scale)} PV sur ${seconds(e.durationMs)} à ${allies}.`;
+        return `Rend (niveau + INT) / 8 × ${e.factor} PV sur ${seconds(e.durationMs)} à ${allies}.`;
       case "buff":
-        return `Augmente ${STAT_NAME[e.stat]} de ${allies} de ${formula(e.base, e.scale)} pendant ${seconds(e.durationMs)}.`;
+        return `Augmente ${STAT_LABEL[e.stat]} de ${allies} de ${buffAmount(e.stat, e.amount)} pendant ${seconds(e.durationMs)}.`;
     }
   });
+  if (s.basic) sentences.unshift("Attaque normale, au rythme de l'ASPD.");
+  if (s.castMs > 0) sentences.push(`Incantation : ${seconds(s.castMs)}, réduite par la DEX.`);
   return sentences.join(" ");
 }
 
@@ -475,11 +512,13 @@ export const SKILLS: SkillDef[] = SKILL_SOURCES.map((s) => {
     unlockLevel: s.unlockLevel,
     range: s.range,
     cooldownMs: s.cooldownMs,
+    castMs: s.castMs ?? 0,
     target: s.target,
     description: "",
     effects: s.effects,
   };
   if (s.area) def.area = s.area;
+  if (s.basic) def.basic = true;
   def.description = describeSkill(def);
   return def;
 });

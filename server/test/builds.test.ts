@@ -5,9 +5,10 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { EFFECT_TICK_MS, type Build } from "../../shared/protocol.ts";
-import { addXp, createItem, equip, newCharacterData, switchBuild, syncActivePreset, unequip, wornByInactive } from "../src/character.ts";
-import { BUILDS, POINTS_PER_LEVEL, xpToNext } from "../src/content/progression.ts";
+import { attributePointsAt, EFFECT_TICK_MS, type Build } from "../../shared/protocol.ts";
+import { addXp, createItem, equip, newCharacterData, raiseAttribute, switchBuild, syncActivePreset, unequip, unspent, wornByInactive } from "../src/character.ts";
+import { baseAttributes } from "../src/combat/stats.ts";
+import { BUILDS, xpToNext } from "../src/content/progression.ts";
 import { defaultSkillOrder, SKILLS, skillUsableBy } from "../src/content/skills.ts";
 import { itemsToRows, parsePresets, rowsToItems } from "../src/persistence.ts";
 import { World, type Monster, type Player } from "../src/world.ts";
@@ -44,19 +45,19 @@ describe("compétences des builds", () => {
 });
 
 describe("préréglages par build", () => {
-  it("chaque build a ses propres points, gagnés à chaque niveau", () => {
+  it("chaque build a ses propres attributs, avec tous les points de son niveau", () => {
     const c = fresh("hunter");
     levelUp(c, 3);
-    assert.equal(c.unspentPoints, 2 * POINTS_PER_LEVEL);
-    c.allocated.attack = 4;
-    c.unspentPoints -= 4;
+    assert.equal(unspent(c), attributePointsAt(3));
+    assert.equal(raiseAttribute(c, "dex", 4), "ok"); // 1 → 5 : 4 × 2 points
+    assert.equal(unspent(c), attributePointsAt(3) - 8);
     switchBuild(c, "runecaster");
-    assert.equal(c.unspentPoints, 2 * POINTS_PER_LEVEL, "le Runiste a tous ses points");
-    assert.equal(c.allocated.attack, 0);
+    assert.equal(unspent(c), attributePointsAt(3), "le Runiste a tous ses points");
+    assert.equal(c.attributes.dex, 1);
     levelUp(c, 4);
     switchBuild(c, "hunter");
-    assert.equal(c.allocated.attack, 4, "le Chasseur retrouve sa répartition");
-    assert.equal(c.unspentPoints, 3 * POINTS_PER_LEVEL - 4);
+    assert.equal(c.attributes.dex, 5, "le Chasseur retrouve sa répartition");
+    assert.equal(unspent(c), attributePointsAt(4) - 8);
   });
 
   it("l'ordre des compétences suit le build", () => {
@@ -71,34 +72,44 @@ describe("préréglages par build", () => {
   });
 
   it("un objet peut être porté par plusieurs builds ; il ne revient à l'inventaire que s'il n'est plus porté", () => {
-    const c = fresh("hunter");
-    const blade = createItem("ash_blade", { rng: () => 0 });
-    const wand = createItem("seidr_wand", { rng: () => 0 });
-    c.inventory.push(blade, wand);
+    const c = fresh("valkyrie");
+    c.equipment.weapon = undefined; // sans l'arme de départ
+    const blade = createItem("ash_blade");
+    const spear = createItem("ironwood_spear");
+    c.inventory.push(blade, spear);
     assert.equal(equip(c, blade.uid), "ok");
-    switchBuild(c, "runecaster");
-    assert.equal(c.equipment.weapon, undefined, "le Runiste n'a rien d'équipé");
+    switchBuild(c, "bulwark");
+    assert.equal(c.equipment.weapon, undefined, "le Rempart n'a rien d'équipé");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid], "la lame est dans la garde-robe");
-    assert.deepEqual(wornByInactive(c, blade.uid), ["hunter"]);
-    // Le Runiste équipe la même lame, directement depuis la garde-robe.
+    assert.deepEqual(wornByInactive(c, blade.uid), ["valkyrie"]);
+    // Le Rempart équipe la même lame, directement depuis la garde-robe.
     assert.equal(equip(c, blade.uid), "ok");
     assert.equal(c.equipment.weapon?.uid, blade.uid);
     assert.equal(c.wardrobe.length, 0);
-    // Il prend la baguette : la lame, encore portée par le Chasseur, retourne en garde-robe.
-    assert.equal(equip(c, wand.uid), "ok");
+    // Il prend la lance : la lame, encore portée par la Valkyrie, retourne en garde-robe.
+    assert.equal(equip(c, spear.uid), "ok");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.ok(!c.inventory.some((i) => i.uid === blade.uid));
-    // La baguette n'est portée que par le Runiste : la retirer la renvoie à l'inventaire.
+    // La lance n'est portée que par le Rempart : la retirer la renvoie à l'inventaire.
     assert.equal(unequip(c, "weapon"), "ok");
-    assert.ok(c.inventory.some((i) => i.uid === wand.uid));
-    switchBuild(c, "hunter");
-    assert.equal(c.equipment.weapon?.uid, blade.uid, "le Chasseur a gardé sa lame");
+    assert.ok(c.inventory.some((i) => i.uid === spear.uid));
+    switchBuild(c, "valkyrie");
+    assert.equal(c.equipment.weapon?.uid, blade.uid, "la Valkyrie a gardé sa lame");
     assert.equal(c.wardrobe.length, 0);
   });
 
-  it("conversion en lignes : garde-robe et préréglages survivent à la sauvegarde", () => {
+  it("un build ne porte pas les armes d'un autre (wrong_build)", () => {
     const c = fresh("hunter");
-    const blade = createItem("ash_blade", { rng: () => 0 });
+    const blade = createItem("ash_blade");
+    c.inventory.push(blade);
+    assert.equal(equip(c, blade.uid), "wrong_build");
+    assert.ok(c.inventory.some((i) => i.uid === blade.uid));
+  });
+
+  it("conversion en lignes : garde-robe et préréglages survivent à la sauvegarde", () => {
+    const c = fresh("valkyrie");
+    c.equipment.weapon = undefined;
+    const blade = createItem("ash_blade");
     c.inventory.push(blade);
     equip(c, blade.uid);
     switchBuild(c, "bulwark");
@@ -107,13 +118,13 @@ describe("préréglages par build", () => {
     assert.deepEqual(back.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.deepEqual(back.inventory, []);
     const presets = parsePresets(JSON.parse(JSON.stringify(c.presets)), c.level, {});
-    assert.equal(presets.hunter.equipment.weapon, blade.uid);
+    assert.equal(presets.valkyrie.equipment.weapon, blade.uid);
   });
 
   it("préréglages manquants (personnage d'avant les builds) : tous les points et l'équipement actif", () => {
     const presets = parsePresets({}, 5, { weapon: "u1" });
     for (const b of BUILDS) {
-      assert.equal(presets[b].unspentPoints, 4 * POINTS_PER_LEVEL);
+      assert.deepEqual(presets[b].attributes, baseAttributes());
       assert.equal(presets[b].equipment.weapon, "u1");
     }
   });
@@ -136,6 +147,12 @@ function ticks(world: World, n: number) {
   for (let i = 0; i < n; i++) world.step();
 }
 
+/** Laisse finir l'incantation en cours du joueur. */
+function finishCast(world: World, p: Player) {
+  for (let i = 0; i < 20 * 10 && p.casting; i++) world.step();
+  assert.equal(p.casting, null, "incantation terminée");
+}
+
 const TICKS_PER_EFFECT = Math.round(EFFECT_TICK_MS / 50);
 
 describe("effets des compétences", () => {
@@ -156,6 +173,7 @@ describe("effets des compétences", () => {
     b.pos = { x: 6.5, y: 2.5 };
     c.pos = { x: 5.5, y: 3.5 };
     assert.equal(world.useSkill(p.id, "rune_storm", a.id), "ok");
+    finishCast(world, p);
     const hit = new Set(world.drainEvents().filter((e) => e.kind === "damage").map((e) => e.target));
     assert.ok(hit.has(a.id) && hit.has(c.id), "la cible et le monstre libre voisin");
     assert.ok(!hit.has(b.id), "le monstre d'un autre joueur est épargné");
@@ -165,7 +183,10 @@ describe("effets des compétences", () => {
     const { world, p, monsters } = setup("thunder", 14);
     const m = monsters[0]!;
     m.pos = { x: 3.5, y: 1.5 };
+    // Assez de PV pour survivre à tout l'effet.
+    m.hp = m.maxHp = 100_000;
     assert.equal(world.useSkill(p.id, "storm_sky", m.id), "ok");
+    finishCast(world, p);
     world.drainEvents();
     ticks(world, TICKS_PER_EFFECT * 6 + 2);
     const dots = world.drainEvents().filter((e) => e.kind === "damage" && e.target === m.id && e.skill === "storm_sky");
@@ -177,6 +198,8 @@ describe("effets des compétences", () => {
     const { world, p, monsters } = setup("bulwark", 14);
     const m = monsters[0]!;
     m.pos = { x: 2.5, y: 1.5 };
+    // Assez de PV pour survivre à tout l'effet.
+    m.hp = m.maxHp = 100_000;
     assert.equal(world.useSkill(p.id, "stunning_blow", m.id), "ok");
     const snap = world.snapshot(1_000_000).find((e) => e.id === m.id)!;
     assert.equal(snap.debuffs?.length, 1);
@@ -196,17 +219,23 @@ describe("effets des compétences", () => {
     const m = monsters[0]!;
     m.pos = { x: 3.5, y: 1.5 };
     assert.equal(world.useSkill(p.id, "baldr_light", m.id), "ok");
+    finishCast(world, p);
     const heals = world.drainEvents().filter((e) => e.kind === "heal" && e.skill === "baldr_light");
     assert.deepEqual(new Set(heals.map((e) => e.target)), new Set([p.id, ally.id]));
     assert.ok(p.hp > 10 && ally.hp > 10);
   });
 
   it("soin sur la durée : visible dans self, soigne à chaque intervalle", () => {
-    const { world, p } = setup("volva");
-    const ally = world.addPlayer({ characterId: 2, name: "J2", data: newCharacterData("t", zone.playerSpawn, "bulwark") });
+    const { world, p } = setup("volva", 10);
+    // Soin de Ragnarok : (niveau + INT) / 8 × facteur, nul aux tout premiers niveaux sans INT.
+    assert.equal(world.raiseAttribute(p.id, "int", 20), "ok");
+    const allyData = newCharacterData("t", zone.playerSpawn, "bulwark");
+    levelUp(allyData, 20);
+    const ally = world.addPlayer({ characterId: 2, name: "J2", data: allyData });
     ally.hp = 20;
     ally.lastDamagedAt = world.time + 100;
     assert.equal(world.useSkill(p.id, "eir_blessing", ally.id), "ok");
+    finishCast(world, p);
     assert.equal(world.selfState(ally, 0).hots.length, 1);
     world.drainEvents();
     ticks(world, TICKS_PER_EFFECT * 8 + 2);

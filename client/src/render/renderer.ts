@@ -300,6 +300,11 @@ export class Renderer {
     const mate = e.kind === "player" && e.id !== view.you && (view.isPartyMember?.(e.id) ?? false);
     const base = e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
+    // Monstre camouflé (contrat 2.8) : presque transparent, sans étiquette.
+    const hidden = e.hidden === true;
+    v.material.transparent = hidden;
+    v.material.opacity = hidden ? 0.15 : 1;
+    v.label.style.visibility = hidden ? "hidden" : "";
     v.label.classList.toggle("tagged-other", tagger !== null);
     v.label.classList.toggle("evading", evading);
     const debuffs = debuffText(e.debuffs);

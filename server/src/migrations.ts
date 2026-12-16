@@ -97,6 +97,21 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN worn BOOLEAN NOT NULL DEFAULT false;
     `,
   },
+  {
+    version: 6,
+    name: "stats de Ragnarok : attributs par build",
+    // allocated (build actif) et presets.<build>.attributes : { str, agi, vit, int, dex, luk } de 1 à 99.
+    // Les anciens points répartis (maxHp, attack, …) sont rendus : tous les builds repartent de 1 partout
+    // avec les points de leur niveau. Les stats d'objets d'avant (attack, defense, power, heal) sont
+    // converties au chargement (`convertLegacyStats`).
+    sql: `
+      UPDATE characters SET allocated = '{}'::jsonb, unspent_points = 0;
+      UPDATE characters SET presets = COALESCE(
+        (SELECT jsonb_object_agg(key, value - 'allocated' - 'unspentPoints') FROM jsonb_each(presets)),
+        '{}'::jsonb
+      );
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

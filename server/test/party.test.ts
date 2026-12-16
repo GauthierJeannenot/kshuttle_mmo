@@ -8,7 +8,15 @@ import { after, before, describe, it } from "node:test";
 import { PARTY, PROTOCOL_VERSION, type ServerMessage } from "../../shared/protocol.ts";
 import { newCharacterData } from "../src/character.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
-import { xpFactor } from "../src/content/progression.ts";
+import { xpFactor, xpToNext } from "../src/content/progression.ts";
+import type { CharacterData } from "../src/character.ts";
+
+/** XP cumulée depuis le niveau 1 (la table de Ragnarok fait passer des niveaux dès 9 XP). */
+function totalXp(d: CharacterData): number {
+  let xp = d.xp;
+  for (let l = 1; l < d.level; l++) xp += xpToNext(l);
+  return xp;
+}
 import { GameServer, silentLogger } from "../src/gateway.ts";
 import { PartyManager } from "../src/party.ts";
 import { World, type Monster } from "../src/world.ts";
@@ -103,7 +111,9 @@ const zone = zoneFromMap("t", "Test", MAP, { w: "moss_wight" });
 describe("partage d'une victoire en groupe", () => {
   function setup(rng: () => number) {
     const pm = new PartyManager();
-    const world = new World(zone, { rng, partyOf: (id) => pm.partyOf(id)?.members ?? null });
+    // Tirages forcés avant ceux de `rng` : le coup qui achève touche à coup sûr (jets de critique et de toucher à 0).
+    const forced: number[] = [];
+    const world = new World(zone, { rng: () => forced.shift() ?? rng(), partyOf: (id) => pm.partyOf(id)?.members ?? null });
     const add = (id: number) =>
       world.addPlayer({ characterId: id, name: `J${id}`, data: newCharacterData("t", zone.playerSpawn, "hunter") });
     const [a, b, c] = [add(1), add(2), add(3)];
@@ -116,6 +126,7 @@ describe("partage d'une victoire en groupe", () => {
     };
     const kill = () => {
       wight.hp = 1;
+      forced.push(0, 0);
       assert.equal(world.useSkill(a.id, "ash_arrow", wight.id), "ok");
       assert.equal(wight.hp, 0);
     };
@@ -132,7 +143,7 @@ describe("partage d'une victoire en groupe", () => {
     kill();
     const expected = Math.round((baseXp * 1.5) / 3);
     for (const p of [a, b, c]) {
-      assert.equal(p.data.xp, expected, p.name);
+      assert.equal(totalXp(p.data), expected, p.name);
       assert.equal(p.data.hunts.moss_wight?.kills, 1, p.name);
     }
   });
@@ -144,9 +155,9 @@ describe("partage d'une victoire en groupe", () => {
     c.respawnAt = world.time + 60;
     b.pos = { x: wight.pos.x + PARTY.shareRange + 1, y: 1.5 };
     kill();
-    assert.equal(a.data.xp, Math.round(baseXp), "seul proche : XP entière");
-    assert.equal(b.data.xp, 0);
-    assert.equal(c.data.xp, 0);
+    assert.equal(totalXp(a.data), Math.round(baseXp), "seul proche : XP entière");
+    assert.equal(totalXp(b.data), 0);
+    assert.equal(totalXp(c.data), 0);
     assert.deepEqual(world.sharers(a, wight).map((p) => p.id), [a.id]);
   });
 
@@ -154,9 +165,15 @@ describe("partage d'une victoire en groupe", () => {
     // Aléa cyclique : tout tombe (valeurs basses) et les destinataires alternent.
     const seq = [0.001, 0.001, 0.001, 0.4, 0.001, 0.001, 0.7, 0.001, 0.001, 0.001];
     let i = 0;
-    const { world, a, b, group, kill } = setup(() => seq[i++ % seq.length]!);
+    const { world, a, b, wight, group, kill } = setup(() => seq[i++ % seq.length]!);
     group(b.id);
-    kill();
+    // Plusieurs victoires : le tirage du destinataire ne dépend pas de l'ordre exact des jets.
+    for (let k = 0; k < 4; k++) {
+      kill();
+      wight.respawnAt = null;
+      wight.hp = wight.maxHp;
+      for (let t = 0; t < 60; t++) world.step();
+    }
     const loot = world.drainOutbox().filter((o) => o.msg.t === "loot");
     const total = loot.reduce((n, o) => n + o.msg.items.length, 0);
     assert.ok(total > 0);
