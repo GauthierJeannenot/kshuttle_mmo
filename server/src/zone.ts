@@ -169,6 +169,32 @@ export function checkGateLinks(zones: Zone[]): void {
   }
 }
 
+/**
+ * Itinéraire entre zones par les portes du contenu (`content/zones.ts`) : identifiant de la porte de
+ * `from` à prendre pour rejoindre `to` par le plus court chemin (en nombre de portes), `null` si
+ * l'on y est déjà ou si `to` est inaccessible.
+ */
+export function gateToward(from: ZoneId, to: ZoneId, defs: readonly ZoneDef[] = ZONES): string | null {
+  if (from === to) return null;
+  const firstGate = new Map<ZoneId, string>([[from, ""]]);
+  const queue: ZoneId[] = [from];
+  while (queue.length > 0) {
+    const z = queue.shift()!;
+    for (const [gateId, link] of Object.entries(defs.find((d) => d.id === z)?.gates ?? {})) {
+      if (firstGate.has(link.to)) continue;
+      firstGate.set(link.to, z === from ? gateId : firstGate.get(z)!);
+      if (link.to === to) return firstGate.get(to)!;
+      queue.push(link.to);
+    }
+  }
+  return null;
+}
+
+/** Zone où apparaît un type de monstre (la première du contenu), `null` s'il n'apparaît nulle part. */
+export function monsterZone(type: MonsterTypeId, defs: readonly ZoneDef[] = ZONES): ZoneId | null {
+  return defs.find((d) => Object.values(d.spawns).includes(type))?.id ?? null;
+}
+
 export function distance(a: Vec2, b: Vec2): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }

@@ -1,5 +1,8 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.5 (`PROTOCOL_VERSION` 7).
+ * Contrat de protocole client <-> serveur — version 2.6 (`PROTOCOL_VERSION` 8).
+ *
+ * Nouveautés de la 2.6 : quêtes journalières automatisées (`quest_take`, `quest_auto`,
+ * `SelfState.questsTaken`, `SelfState.questAuto`, refus `quests_not_taken`).
  *
  * Nouveautés de la 2.5 : builds, deux par rôle (`Build`, `BUILD_ROLE`, `set_build` qui remplace
  * `set_role`), préréglage complet par build (points, ordre des compétences, équipement), objets portés
@@ -36,7 +39,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** Intervalle des effets sur la durée (dégâts et soins), en ms. Le premier effet tombe un intervalle après le lancer. */
 export const EFFECT_TICK_MS = 1000;
@@ -414,6 +417,16 @@ export interface SelfState {
   quests: DailyQuest[];
   /** Prochaine remise à zéro des quêtes (minuit, heure de Paris), en ms Unix. */
   questsResetAt: number;
+  /** Quêtes du jour prises auprès de la messagère (`quest_take`) : les victoires ne comptent qu'ensuite. */
+  questsTaken: boolean;
+  /**
+   * Automatisation des quêtes en cours : pour la plus faible pas encore rendue, le personnage rejoint
+   * la zone du monstre par les portes, le chasse en auto-combat (ce monstre seul, potions selon
+   * `potionBelowPct`), revient en ville la rendre à la messagère, puis passe à la suivante ; toutes
+   * rendues, il s'arrête en ville. Coupée par un `move` non nul, `move_to`, `use_skill`, `auto_toggle`,
+   * `auto_config` (pas par `focus`), et à la remise à zéro de minuit.
+   */
+  questAuto: boolean;
 }
 
 export interface ActiveBuff {
@@ -540,6 +553,16 @@ export type ClientMessage =
    * Refus : `too_far`, `quest_not_done` (inconnue, pas finie ou déjà rendue), `inventory_full`, `dead`.
    */
   | { t: "quest_claim"; quest: string }
+  /**
+   * Prendre les quêtes du jour, à `NPC.range` au plus de la messagère ; l'automatisation démarre.
+   * Refus : `too_far`, `quest_not_done` (toutes déjà rendues), `dead`.
+   */
+  | { t: "quest_take" }
+  /**
+   * Relancer (`true`, de n'importe où) ou couper l'automatisation des quêtes.
+   * Refus : `quests_not_taken`, `quest_not_done` (plus rien à faire), `dead`.
+   */
+  | { t: "quest_auto"; enabled: boolean }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -567,7 +590,8 @@ export type RejectReason =
   | "no_party"
   | "too_far"
   | "storage_full"
-  | "quest_not_done";
+  | "quest_not_done"
+  | "quests_not_taken";
 
 export type ServerMessage =
   | {

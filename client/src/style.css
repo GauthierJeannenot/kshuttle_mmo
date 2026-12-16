@@ -294,3 +294,14 @@ h3.full { color: #ffb3ad; }
 .label-gate .label-name { color: #9fd0f0; }
 .label-npc .label-name { color: #8ff0a4; }
 .quest-foot .buy-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Quêtes automatisées (contrat 2.6) */
+.quest-head { display: flex; justify-content: center; margin-bottom: 8px; }
+.quest-take { padding: 6px 14px; }
+.quest-tracker { position: absolute; right: 10px; top: 45%; width: 190px; padding: 6px 8px; border-radius: 6px;
+  background: #000a; border-left: 3px solid #6fcf97; font-size: 12px; color: #e8ecf4; }
+.quest-tracker.paused { border-left-color: #f0c44c; cursor: pointer; }
+.quest-tracker.paused:hover { background: #000c; }
+.qt-title { font-size: 11px; color: #a8b1c7; text-transform: uppercase; letter-spacing: 0.05em; }
+.qt-text { margin: 2px 0 4px; }
+.qt-state { color: #a8b1c7; }

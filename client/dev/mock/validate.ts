@@ -64,6 +64,8 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   storage_deposit: { shape: { t: isStr, item: isStr, quantity: isNum } },
   storage_withdraw: { shape: { t: isStr, item: isStr, quantity: isNum } },
   quest_claim: { shape: { t: isStr, quest: isStr } },
+  quest_take: { shape: { t: isStr } },
+  quest_auto: { shape: { t: isStr, enabled: isBool } },
   chat: { shape: { t: isStr, channel: oneOf("zone", "global", "party"), text: isStr } },
   party_invite: { shape: { t: isStr, name: isStr } },
   party_answer: { shape: { t: isStr, from: isStr, accept: isBool } },

@@ -62,11 +62,11 @@ import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
 import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
 import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type Scale, type SkillDef } from "./content/skills.ts";
 import { findPath } from "./pathfinding.ts";
-import { advanceQuests, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
-import { distance, gateAt, type Gate, type Zone } from "./zone.ts";
+import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
+import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
-export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" | "quest_reward" }>;
+export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" | "quest_reward" | "rejected" }>;
 
 /** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
 export interface ZoneTransfer {
@@ -164,6 +164,8 @@ export interface Player {
   selfDirty: boolean;
   inventoryDirty: boolean;
   storageDirty: boolean;
+  /** Quêtes automatisées : type de monstre chassé en ce moment (remplace le filtre de l'auto-combat). */
+  questHunt: MonsterTypeId | null;
 }
 
 export interface Monster {
@@ -300,6 +302,7 @@ export class World {
       selfDirty: false,
       inventoryDirty: false,
       storageDirty: false,
+      questHunt: null,
     };
     ensureQuests(data, this.now());
     this.players.set(player.id, player);
@@ -423,6 +426,8 @@ export class World {
       hunts: structuredClone(d.hunts),
       quests: d.quests.list.map(toDailyQuest),
       questsResetAt: nextQuestReset(nowMs),
+      questsTaken: d.quests.taken,
+      questAuto: d.quests.auto,
     };
   }
 
@@ -450,6 +455,7 @@ export class World {
     if (isBlockedTile(this.zone.info, Math.floor(pos.x), Math.floor(pos.y))) return "unreachable";
     const path = findPath(this.zone.info, p.pos, pos);
     if (!path) return "unreachable";
+    this.stopQuestAuto(p);
     p.moveToPath = path;
     p.autoTarget = null;
     p.autoPath = null;
@@ -478,6 +484,7 @@ export class World {
     const p = this.players.get(playerId);
     if (!p) return;
     p.data.autoCombat.enabled = enabled;
+    this.stopQuestAuto(p);
     if (!enabled) {
       p.autoTarget = null;
       p.autoPath = null;
@@ -489,6 +496,7 @@ export class World {
     const p = this.players.get(playerId);
     if (!p) return;
     p.data.autoCombat.config = structuredClone(cfg);
+    this.stopQuestAuto(p);
     // Les cibles autorisées ont pu changer : on rechoisit.
     p.autoTarget = null;
     p.autoPath = null;
@@ -503,6 +511,8 @@ export class World {
     if (!skill) return "not_unlocked";
     // Rôle et niveau d'abord, pour que le refus reste `not_unlocked` quelle que soit la cible.
     if (!skillUsableBy(skill, p.data.build) || skill.unlockLevel > p.data.level) return "not_unlocked";
+    // Lancer une compétence soi-même, c'est reprendre la main.
+    this.stopQuestAuto(p);
     let target: Player | Monster | null;
     if (targetId === null) {
       // `enemy` sans cible : la cible de l'auto-combat, à défaut le monstre autorisé le plus proche à portée.
@@ -618,6 +628,44 @@ export class World {
     p.inventoryDirty = true;
     p.storageDirty = true;
     return "ok";
+  }
+
+  /** Prendre les quêtes du jour auprès de la messagère : les victoires comptent, l'automatisation démarre. */
+  takeQuests(playerId: EntityId): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "quest_not_done";
+    if (p.respawnAt !== null) return "dead";
+    if (!this.npcNear(p, "quests")) return "too_far";
+    if (ensureQuests(p.data, this.now())) p.selfDirty = true;
+    if (!currentQuest(p.data)) return "quest_not_done";
+    p.data.quests.taken = true;
+    this.startQuestAuto(p);
+    return "ok";
+  }
+
+  /** Relancer (ou couper) l'automatisation des quêtes, de n'importe où. */
+  setQuestAuto(playerId: EntityId, enabled: boolean): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "quest_not_done";
+    if (!enabled) {
+      this.stopQuestAuto(p);
+      return "ok";
+    }
+    if (p.respawnAt !== null) return "dead";
+    if (ensureQuests(p.data, this.now())) p.selfDirty = true;
+    if (!p.data.quests.taken) return "quests_not_taken";
+    if (!currentQuest(p.data)) return "quest_not_done";
+    this.startQuestAuto(p);
+    return "ok";
+  }
+
+  private startQuestAuto(p: Player): void {
+    p.data.quests.auto = true;
+    p.moveToPath = null;
+    p.autoPath = null;
+    p.autoTarget = null;
+    p.manualUntilTick = this.tick;
+    p.selfDirty = true;
   }
 
   /** Rendre une quête journalière terminée, près du donneur de quêtes. */
@@ -780,6 +828,7 @@ export class World {
         manualMoved = true;
       }
       if (moving) {
+        this.stopQuestAuto(p);
         p.manualUntilTick = this.tick + config.player.autoResumeTicks;
         p.moveToPath = null;
         p.autoPath = null;
@@ -815,7 +864,87 @@ export class World {
       if (p.moveToPath.length === 0) p.moveToPath = null;
       return;
     }
+    if (p.data.quests.auto && this.tick >= p.manualUntilTick) {
+      this.questAutoAct(p, dt);
+      return;
+    }
     if (p.data.autoCombat.enabled && this.tick >= p.manualUntilTick) this.autoAct(p, dt);
+  }
+
+  /** Coupe l'automatisation des quêtes (action active du joueur). */
+  stopQuestAuto(p: Player): void {
+    if (!p.data.quests.auto) return;
+    p.data.quests.auto = false;
+    p.questHunt = null;
+    p.autoTarget = null;
+    p.autoPath = null;
+    p.selfDirty = true;
+  }
+
+  /**
+   * Quêtes automatisées : pour la quête en cours (la plus faible pas encore rendue), rejoindre la zone
+   * du monstre par les portes et le chasser ; quête finie, revenir en ville la rendre à la messagère.
+   * Toutes rendues : arrêt en ville.
+   */
+  private questAutoAct(p: Player, dt: number): void {
+    if (ensureQuests(p.data, this.now())) p.selfDirty = true;
+    const q = currentQuest(p.data);
+    if (!p.data.quests.taken || !q) {
+      this.stopQuestAuto(p);
+      return;
+    }
+    const done = q.kills >= questTarget(q.monsterType, q.level);
+    const goalZone = done ? QUEST_GIVER_ZONE : monsterZone(q.monsterType);
+    if (!goalZone) {
+      this.stopQuestAuto(p);
+      return;
+    }
+    if (goalZone !== this.zone.info.id) {
+      p.questHunt = null;
+      const gateId = gateToward(this.zone.info.id, goalZone);
+      const gate = this.zone.gates.find((g) => g.id === gateId);
+      if (!gate) {
+        this.stopQuestAuto(p);
+        return;
+      }
+      this.walkTo(p, gate.center, dt);
+      return;
+    }
+    if (done) {
+      p.questHunt = null;
+      const giver = this.zone.npcs.find((n) => n.role === "quests");
+      if (!giver) {
+        this.stopQuestAuto(p);
+        return;
+      }
+      if (distance(p.pos, giver.pos) <= NPC.range - 0.5) {
+        p.autoPath = null;
+        const result = this.claimQuest(p.id, q.id);
+        // Sac plein ou autre refus : on rend la main plutôt que de boucler.
+        if (result !== "ok") {
+          this.outbox.push({ to: p.id, msg: { t: "rejected", action: "quest_claim", reason: result } });
+          this.stopQuestAuto(p);
+        } else if (!currentQuest(p.data)) {
+          this.stopQuestAuto(p);
+        }
+        return;
+      }
+      this.walkTo(p, giver.pos, dt);
+      return;
+    }
+    p.questHunt = q.monsterType;
+    this.autoAct(p, dt);
+  }
+
+  /** Marche automatique vers un point (chemin recalculé périodiquement). */
+  private walkTo(p: Player, goal: Vec2, dt: number): void {
+    p.autoTarget = null;
+    if (!p.autoPath || p.autoPath.length === 0 || this.time >= p.nextRepathAt) {
+      p.autoPath = findPath(this.zone.info, p.pos, goal);
+      p.nextRepathAt = this.time + config.auto.repathInterval;
+      if (!p.autoPath) return;
+    }
+    this.followPath(p, p.autoPath, PLAYER_SPEED, dt);
   }
 
   /**
@@ -827,7 +956,7 @@ export class World {
   private autoPotion(p: Player, maxHp: number): void {
     const auto = p.data.autoCombat;
     const pct = auto.config.potionBelowPct;
-    if (!auto.enabled || pct === null || this.time < p.itemCooldownUntil) return;
+    if ((!auto.enabled && !p.data.quests.auto) || pct === null || this.time < p.itemCooldownUntil) return;
     if ((p.hp / maxHp) * 100 >= pct) return;
     if (![...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id)) return;
     let best: { uid: string; def: ConsumableDef } | null = null;
@@ -1251,6 +1380,7 @@ export class World {
 
   /** Monstre autorisé par la configuration (filtre de types). */
   private allowedByConfig(p: Player, m: Monster): boolean {
+    if (p.data.quests.auto && p.questHunt) return m.type.id === p.questHunt;
     const targets = p.data.autoCombat.config.targets;
     return targets === "all" || targets.includes(m.type.id);
   }

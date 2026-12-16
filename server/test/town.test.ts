@@ -129,14 +129,20 @@ describe("quêtes journalières", () => {
     assert.equal(c.quests.list.length, DAILY_QUESTS.perDay);
     const target = questTarget("moss_wight", 5);
     assert.ok(!ensureQuests(c, NOW + 1000));
+    // Tant que les quêtes ne sont pas prises chez Sigrún, rien ne compte.
+    assert.ok(!c.quests.taken);
+    assert.ok(!advanceQuests(c, "moss_wight"));
+    assert.equal(c.quests.list[0]!.kills, 0);
+    c.quests.taken = true;
     assert.ok(!advanceQuests(c, "cave_troll"));
     for (let i = 0; i < target + 10; i++) advanceQuests(c, "moss_wight");
     assert.equal(c.quests.list[0]!.kills, target);
     // Lendemain : nouvelles quêtes.
     assert.ok(ensureQuests(c, NOW + 24 * 3600_000));
     assert.equal(c.quests.list[0]!.kills, 0);
+    assert.ok(!c.quests.taken && !c.quests.auto);
     assert.deepEqual(parseQuests(JSON.parse(JSON.stringify(c.quests))), c.quests);
-    assert.deepEqual(parseQuests({ day: "x", list: [{ id: "a", monsterType: "disparu", kills: 1, claimed: false, level: 1 }] }), { day: "x", list: [] });
+    assert.deepEqual(parseQuests({ day: "x", list: [{ id: "a", monsterType: "disparu", kills: 1, claimed: false, level: 1 }] }), { day: "x", list: [], taken: true, auto: false });
   });
 
   it("rendre une quête : près du donneur, finie, une seule fois ; monnaie, XP et matériau", () => {

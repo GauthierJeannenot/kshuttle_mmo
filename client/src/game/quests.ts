@@ -1,6 +1,6 @@
 /** Quêtes journalières : vue des quêtes du joueur (logique pure, testable). */
-import type { DailyQuest, MonsterTypeId, MonsterTypeInfo } from "../../../shared/protocol";
-import { MONSTER_NAMES } from "./labels";
+import type { DailyQuest, MonsterTypeId, MonsterTypeInfo, SelfState } from "../../../shared/protocol";
+import { MONSTER_LEVELS, MONSTER_NAMES } from "./labels";
 
 export type QuestStatus = "running" | "done" | "claimed";
 
@@ -37,6 +37,43 @@ export function questViews(quests: readonly DailyQuest[], zoneTypes?: ReadonlyMa
     status: questStatus(q),
     reward: questRewardText(q),
   }));
+}
+
+export interface QuestTracker {
+  /** Quête suivie : la plus faible pas encore rendue (même ordre que l'automatisation du serveur). */
+  text: string;
+  kills: number;
+  target: number;
+  done: boolean;
+  /** Automatisation en marche ; sinon un clic sur l'encart la relance. */
+  auto: boolean;
+}
+
+/**
+ * Encart « quête en cours » : affiché une fois les quêtes prises et tant qu'il en reste à rendre.
+ * `levels` donne le niveau des monstres pour l'ordre (inconnu : ordre du serveur).
+ */
+export function questTracker(
+  me: Pick<SelfState, "quests" | "questsTaken" | "questAuto"> | null,
+  zoneTypes?: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>,
+  levels: Readonly<Record<string, number>> = MONSTER_LEVELS,
+): QuestTracker | null {
+  if (!me?.questsTaken) return null;
+  const open = (me.quests ?? [])
+    .map((q, i) => ({ q, i }))
+    .filter(({ q }) => !q.claimed)
+    .sort((a, b) => (levels[a.q.monsterType] ?? 0) - (levels[b.q.monsterType] ?? 0) || a.i - b.i);
+  const first = open[0]?.q;
+  if (!first) return null;
+  const done = first.kills >= first.target;
+  const name = questMonsterName(first.monsterType, zoneTypes);
+  return {
+    text: done ? `Rendre la quête : ${name}` : `Vaincre ${first.target} × ${name}`,
+    kills: Math.min(first.kills, first.target),
+    target: first.target,
+    done,
+    auto: me.questAuto ?? false,
+  };
 }
 
 /** Nombre de quêtes terminées et pas encore rendues. */
