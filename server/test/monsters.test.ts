@@ -31,7 +31,7 @@ describe("fiches de monstre", () => {
   it("chaque type a une fiche complète et des compétences nommées", () => {
     for (const t of MONSTER_TYPES) {
       assert.ok(t.level >= 1 && t.maxHp > 0 && t.atkMax >= t.atkMin, t.id);
-      assert.ok(t.xp > 0 && t.attackDelayMs > 0 && t.walkSpeedMs > 0, t.id);
+      assert.ok(t.xp > 0 && t.jobXp > 0 && t.attackDelayMs > 0 && t.walkSpeedMs > 0, t.id);
       for (const s of t.skills) assert.ok(MONSTER_SKILL_NAMES[s.id], `${t.id} : ${s.id} sans nom`);
     }
   });

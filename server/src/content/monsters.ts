@@ -87,6 +87,8 @@ export interface MonsterType {
   skills: MonsterSkill[];
   /** XP de base de la fiche, donnée au joueur qui l'a attribué (avant l'écart de niveau). */
   xp: number;
+  /** XP de métier de la fiche (JobExp), pour le niveau de métier (contrat 2.10). */
+  jobXp: number;
   /** Durée d'un pas, en ms par case (fiche brute). */
   walkSpeedMs: number;
   /** Délai entre deux attaques normales, en ms (fiche brute). */
@@ -115,6 +117,7 @@ interface RagnarokEntry {
   level: number;
   hp: number;
   baseExp: number;
+  jobExp: number;
   attack: number;
   attack2: number;
   defense?: number;
@@ -162,6 +165,7 @@ function fromRagnarok(e: RagnarokEntry): MonsterType {
     ai: e.ai,
     skills: e.skills ?? [],
     xp: e.baseExp,
+    jobXp: e.jobExp,
     walkSpeedMs: e.walkSpeed,
     attackDelayMs: e.attackDelay,
     speed: e.ai.immobile ? 0 : Math.round(((PLAYER_SPEED * RO_PLAYER_WALK_MS) / e.walkSpeed) * 100) / 100,
@@ -224,6 +228,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 1,
     hp: 50,
     baseExp: 2,
+    jobExp: 1,
     attack: 7,
     attack2: 10,
     magicDefense: 5,
@@ -251,6 +256,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 7,
     hp: 182,
     baseExp: 14,
+    jobExp: 12,
     attack: 20,
     attack2: 25,
     agi: 7,
@@ -279,6 +285,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 9,
     hp: 164,
     baseExp: 20,
+    jobExp: 16,
     attack: 30,
     attack2: 36,
     agi: 9,
@@ -309,6 +316,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 14,
     hp: 660,
     baseExp: 59,
+    jobExp: 40,
     attack: 22,
     attack2: 28,
     magicDefense: 40,
@@ -338,6 +346,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 15,
     hp: 534,
     baseExp: 50,
+    jobExp: 33,
     attack: 67,
     attack2: 79,
     magicDefense: 10,
@@ -367,6 +376,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 17,
     hp: 530,
     baseExp: 109,
+    jobExp: 71,
     attack: 54,
     attack2: 65,
     defense: 15,
@@ -398,6 +408,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 23,
     hp: 1109,
     baseExp: 240,
+    jobExp: 149,
     attack: 127,
     attack2: 155,
     magicDefense: 10,
@@ -427,6 +438,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 26,
     hp: 2092,
     baseExp: 521,
+    jobExp: 248,
     attack: 120,
     attack2: 150,
     defense: 10,
@@ -461,6 +473,7 @@ const ENTRIES: RagnarokEntry[] = [
     level: 23,
     hp: 1109,
     baseExp: 300,
+    jobExp: 149,
     attack: 124,
     attack2: 157,
     agi: 23,
