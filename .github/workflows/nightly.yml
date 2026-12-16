@@ -1,0 +1,65 @@
+# Nuit : les tests de bout en bout dans le navigateur (Playwright), en temps réel.
+# Chaque parcours prend ses quêtes du jour chez Sigrún et les fait toutes sans accélération
+# (~10 min par quête plus les trajets), puis écrit ses observables (e2e-report/).
+# Le tableau des observables va dans le résumé de la tâche ; les rapports JSON en artefact.
+name: Nuit
+
+on:
+  schedule:
+    # 3 h à Paris en heure d'hiver (UTC+1). GitHub ne connaît que l'UTC : 4 h en heure d'été.
+    - cron: "0 2 * * *"
+  # Lancement à la main depuis l'onglet Actions.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DB_URL: postgres://mmo:mmo@localhost:5432/mmo
+
+jobs:
+  e2e:
+    name: Navigateur (Playwright, quêtes du jour en temps réel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mmo
+          POSTGRES_PASSWORD: mmo
+          POSTGRES_DB: mmo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mmo -d mmo"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Installer Chromium (version fixée par @playwright/test)
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+      # Playwright démarre lui-même le serveur de jeu et Vite : voir client/playwright.config.ts.
+      - name: Tests de bout en bout dans le navigateur
+        working-directory: client
+        env:
+          DATABASE_URL: ${{ env.DB_URL }}
+        run: npm run e2e
+      - name: Observables (résumé de la tâche)
+        if: always()
+        working-directory: client
+        run: npm run e2e:report >> "$GITHUB_STEP_SUMMARY"
+      - name: Rapports (observables JSON, captures en cas d'échec)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-nuit
+          path: |
+            client/e2e-report
+            client/playwright-report
+            client/test-results
+          retention-days: 14

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke": "tsx dev/smoke.ts",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:report": "tsx e2e/report.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
