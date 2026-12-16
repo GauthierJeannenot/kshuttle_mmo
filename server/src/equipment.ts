@@ -8,10 +8,12 @@
 
 import {
   AFFIXES,
+  FORGE_ELEMENT_STONES,
   FORGE_STAR_ATK,
   REFINE,
   type Affix,
   type Build,
+  type Element,
   type EquipInfo,
   type ItemDefId,
   type ItemInstance,
@@ -32,6 +34,8 @@ export interface EquipState {
   affixes: Affix[];
   /** Une entrée par emplacement d'âme (id de l'âme ou `null`). */
   souls: Array<ItemDefId | null>;
+  /** Arme forgée sans emplacement : élément (pierre élémentaire), éclats d'étoile, forgeron. */
+  element?: Element;
   stars?: number;
   crafter?: string;
 }
@@ -42,6 +46,7 @@ export function equipState(item: ItemInstance): EquipState {
     refine: e?.refine ?? 0,
     affixes: e?.affixes.map((a) => ({ ...a })) ?? [],
     souls: e?.souls.map((s) => s?.def ?? null) ?? [],
+    ...(e?.weapon?.element ? { element: e.weapon.element } : {}),
     ...(e?.weapon?.stars ? { stars: e.weapon.stars } : {}),
     ...(e?.weapon?.crafter ? { crafter: e.weapon.crafter } : {}),
   };
@@ -113,6 +118,7 @@ export function equipmentInstance(def: EquipmentDef, state: EquipState, uid: str
   };
   if (def.weapon) {
     equip.weapon = { type: def.weapon.type, level: def.weapon.level, atk: def.weapon.atk };
+    if (state.element) equip.weapon.element = state.element;
     if (state.stars) equip.weapon.stars = state.stars;
     if (state.crafter) equip.weapon.crafter = state.crafter;
   }
@@ -254,23 +260,27 @@ export function soulFits(soul: SoulDef, def: EquipmentDef): boolean {
  * Chance de réussite d'une fabrication, en %, sans le dé (forge de Ragnarok, sans niveau de classe ni
  * compétences de forgeron, remplacés par une maîtrise fixe de 25) : `25 + 0,2 × niveau + 0,1 × (DEX + CHA)
  * + bonus` ; bonus = {40, 20, 10} selon le niveau d'arme, ou {40, 20, 10, 0} selon le palier d'une armure ;
- * −15 par éclat d'étoile.
+ * −25 avec une pierre élémentaire, −15 par éclat d'étoile.
  */
-export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0): number {
+export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0, element = false): number {
   const bonus = def.weapon ? [0, 40, 20, 10][def.weapon.level]! : [0, 40, 20, 10, 0][def.tier]!;
-  return 25 + 0.2 * level + 0.1 * (dex + luk) + bonus - 15 * stars;
+  return 25 + 0.2 * level + 0.1 * (dex + luk) + bonus - 15 * stars - (element ? 25 : 0);
 }
 
 /** Chance réelle d'une tentative (dé de 1 à 10 compris), bornée à 1–100. */
-export function rollCraftChance(def: EquipmentDef, level: number, dex: number, luk: number, stars: number, rng: Rng): number {
+export function rollCraftChance(def: EquipmentDef, level: number, dex: number, luk: number, stars: number, element: boolean, rng: Rng): number {
   const die = 1 + Math.floor(rng() * 10);
-  return Math.min(100, Math.max(1, Math.round(craftBaseChance(def, level, dex, luk, stars) + die)));
+  return Math.min(100, Math.max(1, Math.round(craftBaseChance(def, level, dex, luk, stars, element) + die)));
 }
 
-/** La recette accepte-t-elle `stars` éclats d'étoile ? (armes forgées sans emplacement seulement) */
-export function recipeAcceptsStars(recipe: RecipeDef, def: EquipmentDef, stars: number): boolean {
+/**
+ * La recette accepte-t-elle `stars` éclats d'étoile et cet élément ? (armes forgées sans emplacement seulement ;
+ * l'élément doit avoir sa pierre dans `FORGE_ELEMENT_STONES`)
+ */
+export function recipeAccepts(recipe: RecipeDef, def: EquipmentDef, stars: number, element?: Element): boolean {
   if (!Number.isInteger(stars) || stars < 0 || stars > 3) return false;
-  if (stars === 0) return true;
+  if (element !== undefined && !FORGE_ELEMENT_STONES[element]) return false;
+  if (stars === 0 && element === undefined) return true;
   return !!def.weapon && !recipe.slotted;
 }
 
@@ -284,13 +294,14 @@ export interface WornSoulEffects {
   hpRegenPct: number;
   slowImmune: boolean;
   damageVsRace: Record<string, number>;
+  damageVsElement: Record<string, number>;
   reduceFromRace: Record<string, number>;
   reduceFromElement: Record<string, number>;
   grantSkills: Array<{ skill: string; level: number }>;
 }
 
 export function wornSoulEffects(items: readonly ItemInstance[]): WornSoulEffects {
-  const out: WornSoulEffects = { hpRegenPct: 0, slowImmune: false, damageVsRace: {}, reduceFromRace: {}, reduceFromElement: {}, grantSkills: [] };
+  const out: WornSoulEffects = { hpRegenPct: 0, slowImmune: false, damageVsRace: {}, damageVsElement: {}, reduceFromRace: {}, reduceFromElement: {}, grantSkills: [] };
   const add = (into: Record<string, number>, from?: Record<string, number>) => {
     for (const [k, v] of Object.entries(from ?? {})) into[k] = (into[k] ?? 0) + v;
   };
@@ -302,6 +313,7 @@ export function wornSoulEffects(items: readonly ItemInstance[]): WornSoulEffects
       out.hpRegenPct += e.hpRegenPct ?? 0;
       if (e.slowImmune) out.slowImmune = true;
       add(out.damageVsRace, e.damageVsRace);
+      add(out.damageVsElement, e.damageVsElement);
       add(out.reduceFromRace, e.reduceFromRace);
       add(out.reduceFromElement, e.reduceFromElement);
       if (e.grantSkill) out.grantSkills.push({ ...e.grantSkill });

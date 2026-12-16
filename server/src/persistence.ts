@@ -10,6 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import {
   ATTRIBUTE_MAX,
+  FORGE_ELEMENT_STONES,
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   BUILD_ROLE,
@@ -141,6 +142,7 @@ export function parseEquipState(raw: unknown, slotsOfDef: number): EquipState | 
     : [];
   const out: EquipState = { refine: r.refine as number, affixes, souls };
   if (Number.isInteger(r.stars) && (r.stars as number) > 0 && (r.stars as number) <= 3) out.stars = r.stars;
+  if (typeof r.element === "string" && FORGE_ELEMENT_STONES[r.element]) out.element = r.element;
   if (typeof r.crafter === "string" && r.crafter) out.crafter = r.crafter;
   return out;
 }

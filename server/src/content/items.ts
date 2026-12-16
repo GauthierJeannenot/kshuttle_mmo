@@ -34,6 +34,8 @@ export interface SoulEffect {
   bonus?: Partial<Record<StatKey, number>>;
   /** % de dégâts en plus contre une race de monstre. */
   damageVsRace?: Record<string, number>;
+  /** % de dégâts en plus contre un élément de monstre. */
+  damageVsElement?: Record<string, number>;
   /** % de dégâts reçus en moins d'une race de monstre. */
   reduceFromRace?: Record<string, number>;
   /** % de dégâts reçus en moins d'un élément. */
@@ -157,6 +159,11 @@ export const ITEMS: ItemDef[] = [
   { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common", value: 6 },
   { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common", value: 7 },
   { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon", value: 30 },
+  // Pierres élémentaires de la forge (modèles : Flame Heart, Mystic Frozen, Great Nature, Rough Wind).
+  { id: "ember_stone", name: "Pierre de Muspell", kind: "material", rarity: "rare", value: 150 },
+  { id: "rime_stone", name: "Pierre de Niflheim", kind: "material", rarity: "rare", value: 150 },
+  { id: "bedrock_stone", name: "Pierre de Jörð", kind: "material", rarity: "rare", value: 150 },
+  { id: "gale_stone", name: "Pierre de Hræsvelgr", kind: "material", rarity: "rare", value: 150 },
   // Éclat d'étoile (bonus d'ATK des armes forgées ; modèle : Star Crumb).
   { id: "star_shard", name: "Éclat d'étoile", kind: "material", rarity: "rare", value: 225 },
   // Métaux de raffinage, donnés par les paliers de chasse (modèles : Oridecon, Elunium).
@@ -242,9 +249,9 @@ export const ITEMS: ItemDef[] = [
   soul("soul_myrljos", "Âme de mýrljós", "rare", "weapon", { damageVsRace: { demihuman: 20 } }, "Arme : +20 % de dégâts contre les humanoïdes."), // Hydra
   soul("soul_cairn_haugbui", "Âme de haugbúi", "rare", "shoes", { hpRegenPct: 20 }, "Chaussures : régénération naturelle des PV +20 %."), // Zombie
   soul("soul_hrimkind", "Âme de hrímkind", "rare", "armor", { bonus: { def: 2 }, reduceFromElement: { wind: 10 } }, "Armure : DEF +2, dégâts de vent reçus −10 %."), // Steel Chonchon
-  soul("soul_fallen_dvergr", "Âme de dvergr déchu", "rare", "shield", { reduceFromRace: { brute: 30 } }, "Bouclier : dégâts des bêtes reçus −30 %."), // Orc Warrior
-  soul("soul_cave_troll", "Âme de troll des cavernes", "rare", "weapon", { bonus: { atk: 5 } }, "Arme : ATK +5, arme incassable."), // Golem
-  soul("soul_abyss_wyrmling", "Âme de wyrmeau des abîmes", "rare", "garment", { grantSkill: { skill: "cloaking", level: 1 } }, "Cape : donne la compétence d'invisibilité, niveau 1."), // Frilldora
+  soul("soul_fallen_dvergr", "Âme de dvergr déchu", "rare", "accessory", { bonus: { dex: 3 } }, "Accessoire : DEX +3."), // Zerom
+  soul("soul_cave_troll", "Âme de troll des cavernes", "rare", "armor", { bonus: { vit: 3 } }, "Armure : VIT +3."), // Savage
+  soul("soul_abyss_wyrmling", "Âme de wyrmeau des abîmes", "rare", "weapon", { damageVsElement: { poison: 20 } }, "Arme : +20 % de dégâts contre les monstres de poison."), // Anacondaq
   // Boss (contrat 2.12) : réservées ici.
   soul("soul_eldklo", "Âme d'Eldklo", "epic", "shoes", { bonus: { maxHpPct: -25 }, slowImmune: true }, "Chaussures : PV max −25 %, insensible aux ralentissements."), // Eddga
   soul("soul_hati", "Âme de Hati", "epic", "armor", { inflict: { ailment: "freeze", chancePct: 50, on: "hit_taken" } }, "Armure : 50 % de geler l'attaquant quand on est frappé."), // Garm

@@ -38,6 +38,9 @@ import {
   type Vec2,
   REGEN,
   REFINE,
+  SIZE_MODIFIER,
+  FORGE_ELEMENT_STONES,
+  type Element,
   type Recipe,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
@@ -71,7 +74,7 @@ import {
   craftBaseChance,
   forgeAffixes,
   rebuild,
-  recipeAcceptsStars,
+  recipeAccepts,
   refineTable,
   rollCraftChance,
   rollRefine,
@@ -738,29 +741,32 @@ export class World {
   }
 
   /** Fabrication : composants (+ éclats d'étoile) et monnaie consommés ; réussite = objet et un affixe offert. */
-  craft(playerId: EntityId, recipeId: string, stars: number): SkillResult {
+  craft(playerId: EntityId, recipeId: string, stars: number, element?: Element): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_item";
     if (p.respawnAt !== null) return "dead";
     const recipe = RECIPES_BY_ID.get(recipeId);
     const def = recipe ? equipmentDef(recipe.item) : undefined;
-    if (!recipe || !def || !recipeAcceptsStars(recipe, def, stars)) return "invalid_item";
+    if (!recipe || !def || !recipeAccepts(recipe, def, stars, element)) return "invalid_item";
     if (recipe.minLevel > p.data.level) return "not_unlocked";
-    const materials = stars > 0 ? [...recipe.materials, { item: "star_shard", quantity: stars }] : recipe.materials;
+    const materials = [...recipe.materials];
+    if (stars > 0) materials.push({ item: "star_shard", quantity: stars });
+    if (element) materials.push({ item: FORGE_ELEMENT_STONES[element]!, quantity: 1 });
     const cost = this.hasCost(p, materials, recipe.currency);
     if (cost !== "ok") return cost;
     if (!canHold(p.data, [createItem(def.id)])) return "inventory_full";
     this.payCost(p, materials, recipe.currency);
     const a = p.stats.attributes;
-    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, this.rng);
+    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, !!element, this.rng);
     if (this.rng() * 100 >= chance) {
       this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
       return "ok";
     }
     const base = createItem(def.id, { slotted: recipe.slotted });
     const state = equipState(base);
-    if (stars > 0) {
-      state.stars = stars;
+    if (stars > 0 || element) {
+      if (stars > 0) state.stars = stars;
+      if (element) state.element = element;
       state.crafter = p.name;
     }
     state.affixes = forgeAffixes(def, [], a.dex, a.luk, this.rng);
@@ -1455,11 +1461,22 @@ export class World {
   }
 
   /**
-   * Modificateur d'élément d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât).
-   * Les attaques des joueurs sont neutres jusqu'aux métiers (2.10) et armes (2.9).
+   * Modificateur d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât) : élément (celui de
+   * l'arme forgée pour une frappe physique, neutre sinon jusqu'aux métiers, contrat 2.10), puis âmes portées
+   * (+ % contre la race et l'élément du monstre, multipliés entre eux comme les cartes de Ragnarok).
    */
-  private elementPctOn(m: Monster): number {
-    return elementModifier("neutral", m.type.element, m.type.elementLevel);
+  private elementPctOn(m: Monster, p?: Player, physical = false): number {
+    const attack = (physical && p?.data.equipment.weapon?.equip?.weapon?.element) || "neutral";
+    const pct = elementModifier(attack, m.type.element, m.type.elementLevel);
+    if (!p || pct <= 0) return pct;
+    const race = 100 + (p.souls.damageVsRace[m.type.race] ?? 0);
+    const element = 100 + (p.souls.damageVsElement[m.type.element] ?? 0);
+    return Math.floor((((pct * race) / 100) * element) / 100);
+  }
+
+  /** Modificateur de taille d'une frappe physique de joueur (type d'arme contre taille du monstre), en %. */
+  private sizePctOn(m: Monster, p: Player): number {
+    return SIZE_MODIFIER[p.stats.weapon ?? "fist"][m.type.size];
   }
 
   /** Garde de monstre active : bloque une part des frappes physiques (comptées comme ratées). */
@@ -1503,7 +1520,7 @@ export class World {
           for (const m of monsters) {
             if (!alive(m)) continue;
             if (type === "magic") {
-              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m) }, this.rng);
+              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m, p) }, this.rng);
               dealt += this.damageMonster(m, p, amount, skill.id);
               continue;
             }
@@ -1512,7 +1529,7 @@ export class World {
               : physicalAttack(
                   this.playerAttacker(p),
                   this.monsterDefender(m),
-                  { ratioPct: effect.pct, basic: !!skill.basic, multiplierPct: this.elementPctOn(m) },
+                  { ratioPct: effect.pct, basic: !!skill.basic, sizePct: this.sizePctOn(m, p), multiplierPct: this.elementPctOn(m, p, true) },
                   this.rng,
                 );
             if (out.result === "miss") {
@@ -2256,8 +2273,13 @@ export class World {
   private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {
     // Attaquer révèle un monstre camouflé.
     m.hidden = false;
-    const elementPct = elementModifier(skill?.element ?? "neutral", PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
+    const attackElement = skill?.element ?? "neutral";
+    let elementPct = elementModifier(attackElement, PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
     if (elementPct <= 0) return;
+    // Âmes portées : dégâts reçus réduits selon la race du monstre et l'élément de la frappe.
+    const fromRace = Math.min(100, p.souls.reduceFromRace[m.type.race] ?? 0);
+    const fromElement = Math.min(100, p.souls.reduceFromElement[attackElement] ?? 0);
+    elementPct = Math.floor((((elementPct * (100 - fromRace)) / 100) * (100 - fromElement)) / 100);
     const st = monsterStats(m.type);
     const keep = 1 - this.monsterDebuffPct(m, "attack") / 100;
     const attacker: PhysicalAttacker = {

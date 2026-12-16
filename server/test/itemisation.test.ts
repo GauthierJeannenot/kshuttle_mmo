@@ -13,7 +13,7 @@ import {
   equipState,
   forgeAffixes,
   rebuild,
-  recipeAcceptsStars,
+  recipeAccepts,
   rollAffixRarity,
   rollRefine,
   salvageValue,
@@ -80,16 +80,21 @@ describe("règles pures", () => {
     const weaponSoul = [...ITEMS_BY_ID.values()].find((d) => d.kind === "soul" && d.location === "weapon") as SoulDef;
     assert.ok(soulFits(weaponSoul, equipmentDef("ash_blade")!));
     assert.ok(!soulFits(weaponSoul, equipmentDef("rime_tunic")!));
-    assert.ok(soulFits(soul("soul_fallen_dvergr"), equipmentDef("linden_shield")!));
+    assert.ok(soulFits(soul("soul_fallen_dvergr"), equipmentDef("forge_gauntlets")!), "accessoire");
+    assert.ok(soulFits(soul("soul_cave_troll"), equipmentDef("rime_tunic")!));
   });
 
   it("fabrication : éclats d'étoile seulement sur une arme sans emplacement ; −15 % par éclat", () => {
     const blade = equipmentDef("ash_blade")!;
-    assert.ok(recipeAcceptsStars(RECIPES_BY_ID.get("ash_blade")!, blade, 3));
-    assert.ok(!recipeAcceptsStars(RECIPES_BY_ID.get("ash_blade+slots")!, blade, 1));
-    assert.ok(!recipeAcceptsStars(RECIPES_BY_ID.get("rime_tunic")!, equipmentDef("rime_tunic")!, 1));
-    assert.ok(!recipeAcceptsStars(RECIPES_BY_ID.get("ash_blade")!, blade, 4));
+    assert.ok(recipeAccepts(RECIPES_BY_ID.get("ash_blade")!, blade, 3));
+    assert.ok(!recipeAccepts(RECIPES_BY_ID.get("ash_blade+slots")!, blade, 1));
+    assert.ok(!recipeAccepts(RECIPES_BY_ID.get("rime_tunic")!, equipmentDef("rime_tunic")!, 1));
+    assert.ok(!recipeAccepts(RECIPES_BY_ID.get("ash_blade")!, blade, 4));
     assert.equal(craftBaseChance(blade, 10, 20, 10, 0) - craftBaseChance(blade, 10, 20, 10, 2), 30);
+    assert.ok(recipeAccepts(RECIPES_BY_ID.get("ash_blade")!, blade, 0, "fire"));
+    assert.ok(!recipeAccepts(RECIPES_BY_ID.get("ash_blade")!, blade, 0, "holy"), "pas de pierre sacrée");
+    assert.ok(!recipeAccepts(RECIPES_BY_ID.get("ash_blade+slots")!, blade, 0, "fire"));
+    assert.equal(craftBaseChance(blade, 10, 20, 10, 0) - craftBaseChance(blade, 10, 20, 10, 0, true), 25);
   });
 
   it("chaque équipement a sa recette et sa version à emplacements (composant de boss)", () => {
@@ -138,6 +143,17 @@ describe("par la simulation", () => {
     assert.equal(countItem(p.data, "star_shard"), 0);
   });
 
+  it("forger une arme de feu : pierre consommée, élément porté et appliqué contre un monstre de vent", () => {
+    const { world, p } = setup(() => 0);
+    const recipe = RECIPES_BY_ID.get("ash_blade")!;
+    addItems(p.data, [...recipe.materials.map((m) => createItem(m.item, { quantity: m.quantity })), createItem("ember_stone")]);
+    assert.equal(world.craft(p.id, "ash_blade", 0, "fire"), "ok");
+    const made = p.data.inventory.find((i) => i.def === "ash_blade")!;
+    assert.equal(made.equip!.weapon!.element, "fire");
+    assert.equal(countItem(p.data, "ember_stone"), 0);
+    assert.equal(world.craft(p.id, "ash_blade", 0, "fire"), "not_enough_materials");
+  });
+
   it("raffiner au-delà du sûr : la casse détruit l'objet porté et s'annonce à partir de +8", () => {
     const { world, p } = setup(() => 0.99);
     const blade = createItem("ash_blade", { state: { refine: 7, affixes: [], souls: [] } });
@@ -173,13 +189,13 @@ describe("par la simulation", () => {
 
   it("enchâsser une âme : seulement dans un emplacement libre de la bonne famille, définitif", () => {
     const { world, p } = setup(() => 0.5);
-    const shield = createItem("linden_shield", { slotted: true });
-    const plain = createItem("linden_shield");
-    const soul = createItem("soul_fallen_dvergr");
+    const shield = createItem("rime_tunic", { slotted: true });
+    const plain = createItem("rime_tunic");
+    const soul = createItem("soul_cave_troll");
     addItems(p.data, [shield, plain, soul]);
     assert.equal(world.insertSoul(p.id, soul.uid, plain.uid), "invalid_item", "pas d'emplacement");
     assert.equal(world.insertSoul(p.id, soul.uid, shield.uid), "ok");
-    assert.equal(p.data.inventory.find((i) => i.uid === shield.uid)!.equip!.souls[0]?.def, "soul_fallen_dvergr");
+    assert.equal(p.data.inventory.find((i) => i.uid === shield.uid)!.equip!.souls[0]?.def, "soul_cave_troll");
     assert.ok(!p.data.inventory.some((i) => i.uid === soul.uid), "l'âme est consommée");
   });
 

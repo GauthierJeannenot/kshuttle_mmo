@@ -499,7 +499,7 @@ export class GameServer {
         reply("quest_take", w.takeQuests(player.id));
         return;
       case "craft":
-        reply("craft", w.craft(player.id, msg.recipe, msg.stars));
+        reply("craft", w.craft(player.id, msg.recipe, msg.stars, msg.element));
         return;
       case "refine":
         reply("refine", w.refine(player.id, msg.item));

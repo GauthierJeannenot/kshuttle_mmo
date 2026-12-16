@@ -3,7 +3,8 @@
  *
  * Nouveautés de la 2.9 : itémisation de Ragnarok pre-renewal. Dix emplacements (`EquipSlot`,
  * `EquipLocation`), objets fixes réservés par build avec niveau requis (`EquipInfo`, refus `wrong_build`),
- * types et niveaux d'armes (`WeaponType`, `BUILD_WEAPONS`, `TWO_HANDED`), raffinage +1 à +10 avec casse
+ * types et niveaux d'armes (`WeaponType`, `BUILD_WEAPONS`, `TWO_HANDED`, taille `SIZE_MODIFIER`, élément de
+ * forge `WeaponInfo.element` et `FORGE_ELEMENT_STONES`), raffinage +1 à +10 avec casse
  * (`refine`, `REFINE`, `refine_result`, annonces `announce`), âmes enchâssées (`insert_soul`, `SoulInfo`),
  * fabrication par le menu (`craft`, `Recipe`, `welcome.recipes`, `craft_result`), affixes de forge
  * (`forge_affix`, `EquipInfo.affixes`, `affix_result`), recyclage (`salvage`, `ItemInstance.value`,
@@ -612,6 +613,25 @@ export const REFINE = {
 /** Forge : ATK d'arme ajoutée par 0, 1, 2 ou 3 éclats d'étoile (« solide », « très solide », « indestructible »). */
 export const FORGE_STAR_ATK = [0, 5, 10, 40] as const;
 
+/** Pierres élémentaires de la forge : une pierre donne son élément à l'arme forgée (−25 % de réussite). */
+export const FORGE_ELEMENT_STONES: Partial<Record<Element, ItemDefId>> = {
+  fire: "ember_stone",
+  water: "rime_stone",
+  earth: "bedrock_stone",
+  wind: "gale_stone",
+};
+
+/** Modificateur de dégâts physiques selon la taille du monstre, en %, par type d'arme (Ragnarok pre-renewal). */
+export const SIZE_MODIFIER: Record<WeaponType | "fist", Record<Size, number>> = {
+  fist: { small: 100, medium: 100, large: 100 },
+  sword_1h: { small: 75, medium: 100, large: 75 },
+  spear_1h: { small: 75, medium: 75, large: 100 },
+  mace: { small: 75, medium: 100, large: 100 },
+  axe_2h: { small: 50, medium: 75, large: 100 },
+  staff: { small: 100, medium: 100, large: 100 },
+  bow: { small: 100, medium: 100, large: 75 },
+};
+
 /** Affixes de forge : 3 au plus par objet ; chances de rareté de base, en %. */
 export const AFFIXES = {
   max: 3,
@@ -632,7 +652,8 @@ export interface WeaponInfo {
   type: WeaponType;
   level: 1 | 2 | 3 | 4;
   atk: number;
-  /** Arme forgée sans emplacement : éclats d'étoile (0 à 3) et nom du forgeron. */
+  /** Arme forgée sans emplacement : élément (pierre élémentaire), éclats d'étoile (0 à 3) et nom du forgeron. */
+  element?: Element;
   stars?: number;
   crafter?: string;
 }
@@ -975,12 +996,13 @@ export type ClientMessage =
    */
   | { t: "quest_auto"; enabled: boolean }
   /**
-   * Fabriquer un objet (partout). `stars` (0 à 3 éclats d'étoile) : armes forgées sans emplacement seulement.
+   * Fabriquer un objet (partout). `stars` (0 à 3 éclats d'étoile) et `element` (une pierre de
+   * `FORGE_ELEMENT_STONES` consommée) : armes forgées sans emplacement seulement.
    * Un échec consomme composants et monnaie. Réussite : un affixe offert.
-   * Refus : `invalid_item` (recette inconnue, éclats sur une recette qui n'en prend pas), `not_unlocked` (niveau),
+   * Refus : `invalid_item` (recette inconnue, éclats ou élément sur une recette qui n'en prend pas), `not_unlocked` (niveau),
    * `not_enough_materials`, `not_enough_currency`, `inventory_full`, `dead`.
    */
-  | { t: "craft"; recipe: string; stars: number }
+  | { t: "craft"; recipe: string; stars: number; element?: Element }
   /**
    * Raffiner un objet de l'inventaire ou porté (voir `REFINE`). Refus : `invalid_item` (pas un équipement, déjà +10),
    * `not_enough_materials`, `not_enough_currency`, `dead`.

@@ -14,11 +14,13 @@ import {
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   BUILD_ROLE,
+  ELEMENTS,
   LIMITS,
   type Attribute,
   type AutoCombatConfig,
   type Build,
   type ClientMessage,
+  type Element,
   type EquipSlot,
   type Vec2,
 } from "../../shared/protocol.ts";
@@ -49,7 +51,7 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   quest_claim: { required: ["t", "quest"], optional: [] },
   quest_take: { required: ["t"], optional: [] },
   quest_auto: { required: ["t", "enabled"], optional: [] },
-  craft: { required: ["t", "recipe", "stars"], optional: [] },
+  craft: { required: ["t", "recipe", "stars"], optional: ["element"] },
   refine: { required: ["t", "item"], optional: [] },
   forge_affix: { required: ["t", "item"], optional: [] },
   insert_soul: { required: ["t", "soul", "item"], optional: [] },
@@ -293,7 +295,9 @@ export function parseClientMessage(raw: string): ParseResult {
     case "craft": {
       if (!isId(data.recipe)) return fail("recipe invalide");
       if (!Number.isInteger(data.stars) || (data.stars as number) < 0 || (data.stars as number) > 3) return fail("stars : entier de 0 à 3");
-      return { ok: true, msg: { t: "craft", recipe: data.recipe, stars: data.stars as number } };
+      if (data.element !== undefined && !(ELEMENTS as readonly unknown[]).includes(data.element)) return fail("element inconnu");
+      const element = data.element as Element | undefined;
+      return { ok: true, msg: { t: "craft", recipe: data.recipe, stars: data.stars as number, ...(element ? { element } : {}) } };
     }
 
     case "refine":
