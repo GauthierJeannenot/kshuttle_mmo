@@ -20,10 +20,17 @@ export interface ModelPart {
 
 export interface LoadedModel {
   parts: ModelPart[];
+  /** Hauteur après normalisation (largeur au sol = 1). */
+  height: number;
 }
 
 export class ModelLibrary {
   private readonly loader = new GLTFLoader();
+
+  static {
+    // Les modèles d'un pack partagent une texture : la mettre en cache évite de la retélécharger.
+    THREE.Cache.enabled = true;
+  }
   private readonly cache = new Map<string, Promise<LoadedModel | null>>();
 
   constructor(private readonly baseUrl: string) {}
@@ -65,7 +72,7 @@ export function extractParts(root: THREE.Object3D): LoadedModel {
       parts.push({ geometry: o.geometry, material: o.material, matrix: normalize.clone().multiply(o.matrixWorld) });
     }
   });
-  return { parts };
+  return { parts, height: size.y * scale };
 }
 
 /** Pose d'une instance : position au sol (x, z), rotation verticale, échelle uniforme. */
@@ -80,14 +87,14 @@ export interface Instance {
  * Crée les maillages instanciés d'un modèle pour une liste de poses.
  * `tint` multiplie la couleur des matériaux (givre, roche sombre) ; les matériaux sont alors clonés.
  */
-export function instantiate(model: LoadedModel, instances: Instance[], tint: number | null): THREE.InstancedMesh[] {
+export function instantiate(model: LoadedModel, instances: Instance[], tint: number | null, lift = 0): THREE.InstancedMesh[] {
   const out: THREE.InstancedMesh[] = [];
   const place = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const m = new THREE.Matrix4();
   for (const part of model.parts) {
-    const material = tint === null ? part.material : tinted(part.material, tint);
+    const material = tint === null && lift === 0 ? part.material : tinted(part.material, tint ?? 0xffffff, lift);
     const mesh = new THREE.InstancedMesh(part.geometry, material, Math.max(1, instances.length));
     mesh.count = instances.length;
     instances.forEach((inst, i) => {
@@ -102,9 +109,10 @@ export function instantiate(model: LoadedModel, instances: Instance[], tint: num
   return out;
 }
 
-function tinted(material: THREE.Material | THREE.Material[], tint: number): THREE.Material | THREE.Material[] {
-  if (Array.isArray(material)) return material.map((m) => tinted(m, tint) as THREE.Material);
+function tinted(material: THREE.Material | THREE.Material[], tint: number, lift: number): THREE.Material | THREE.Material[] {
+  if (Array.isArray(material)) return material.map((m) => tinted(m, tint, lift) as THREE.Material);
   const copy = material.clone();
   if ("color" in copy && copy.color instanceof THREE.Color) copy.color.multiply(new THREE.Color(tint));
+  if ("emissive" in copy && copy.emissive instanceof THREE.Color) copy.emissive.setHex(lift);
   return copy;
 }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { TILE } from "../../shared/protocol";
 import { DECOR_THEMES, planDecor, tileKind, wallRotation } from "../src/render/decor";
+import { DECOR_MANIFEST } from "../src/render/decor-manifest";
 import { openZone } from "./helpers";
 
 describe("décor de zone", () => {
@@ -39,5 +43,19 @@ describe("décor de zone", () => {
     const zone = { ...openZone(8, 8), id: "town" };
     expect(wallRotation(zone, 3, 0)).toBe(0);
     expect(wallRotation(zone, 0, 3)).toBe(Math.PI / 2);
+  });
+});
+
+describe("manifeste des modèles", () => {
+  it("chaque fichier listé existe dans public/models, avec ses dépendances", () => {
+    const root = fileURLToPath(new URL("../public/models/", import.meta.url));
+    for (const { files } of Object.values(DECOR_MANIFEST)) {
+      for (const file of files) {
+        const path = join(root, file);
+        expect(existsSync(path), file).toBe(true);
+        const gltf = JSON.parse(readFileSync(path, "utf8")) as { buffers?: { uri: string }[]; images?: { uri: string }[] };
+        for (const dep of [...(gltf.buffers ?? []), ...(gltf.images ?? [])]) expect(existsSync(join(dirname(path), dep.uri)), dep.uri).toBe(true);
+      }
+    }
   });
 });

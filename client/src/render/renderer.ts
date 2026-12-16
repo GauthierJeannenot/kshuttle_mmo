@@ -13,7 +13,7 @@ import type { EntityId, EntityKind, EntityState, Vec2, ZoneInfo } from "../../..
 import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
 import { debuffText } from "../game/labels";
 import { planDecor, themeFor, tileKind, type DecorPlacement } from "./decor";
-import { DECOR_MANIFEST, MODELS_BASE_URL } from "./decor-manifest";
+import { DECOR_MANIFEST, MODELS_BASE_URL, type DecorModelFiles } from "./decor-manifest";
 import { instantiate, ModelLibrary } from "./models";
 
 export interface RenderView {
@@ -197,7 +197,7 @@ export class Renderer {
     this.zoneGroup.add(floor);
 
     // Décor : modèles glTF quand ils existent, sinon cubes d'obstacle.
-    const groups = new Map<string, { file: string; size: number; items: DecorPlacement[] }>();
+    const groups = new Map<string, { file: string; entry: DecorModelFiles; items: DecorPlacement[] }>();
     const fallback: DecorPlacement[] = [];
     for (const p of planDecor(zone)) {
       const entry = DECOR_MANIFEST[p.model];
@@ -208,7 +208,7 @@ export class Renderer {
       const file = entry.files[p.variant % entry.files.length]!;
       const key = `${p.model}|${file}`;
       let g = groups.get(key);
-      if (!g) groups.set(key, (g = { file, size: entry.size, items: [] }));
+      if (!g) groups.set(key, (g = { file, entry, items: [] }));
       g.items.push(p);
     }
     this.addObstacleCubes(fallback);
@@ -219,8 +219,10 @@ export class Renderer {
           this.addObstacleCubes(g.items.filter((p) => p.blocking));
           return;
         }
-        const instances = g.items.map((p) => ({ x: p.x, z: p.y, rotation: p.rotation, scale: p.scale * g.size }));
-        for (const mesh of instantiate(model, instances, theme.tint)) this.zoneGroup.add(mesh);
+        const fit = Math.min(g.entry.size, g.entry.maxHeight / Math.max(model.height, 1e-6));
+        const turn = g.entry.turn ?? 0;
+        const instances = g.items.map((p) => ({ x: p.x, z: p.y, rotation: p.rotation + turn, scale: p.scale * fit }));
+        for (const mesh of instantiate(model, instances, theme.tint, theme.lift)) this.zoneGroup.add(mesh);
       });
     }
     this.cameraInitialized = false;

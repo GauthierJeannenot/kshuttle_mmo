@@ -10,7 +10,7 @@
 import type { ZoneInfo } from "../../../shared/protocol";
 
 /** Famille logique de modèle ; les fichiers réels sont listés dans `decor-manifest.ts`. */
-export type DecorModel = "tree" | "pine" | "deadTree" | "rock" | "boulder" | "bush" | "grass" | "flower" | "wall";
+export type DecorModel = "tree" | "pine" | "deadTree" | "rock" | "boulder" | "pebble" | "bush" | "grass" | "wall" | "fence";
 
 /** Nature d'une tuile d'obstacle, déduite de sa valeur. L'eau n'a pas de modèle : elle est peinte au sol. */
 export type ObstacleKind = "rock" | "tree";
@@ -23,12 +23,16 @@ export const TILE_WATER = 3;
 export interface DecorTheme {
   /** Modèles possibles pour un obstacle, selon sa nature (pondération par répétition). */
   obstacles: Record<ObstacleKind, DecorModel[]>;
+  /** Rochers hors du bord de la carte, s'ils diffèrent (en ville : murs des maisons). */
+  innerRock?: DecorModel[];
   /** Accessoires non bloquants posés sur le sol. */
   floorProps: DecorModel[];
   /** Part des tuiles de sol qui reçoivent un accessoire (0 à 1). */
   floorDensity: number;
   /** Teinte multipliée sur tous les modèles (givre, roche sombre), `null` = couleurs d'origine. */
   tint: number | null;
+  /** Lumière propre ajoutée aux modèles (éclaircit, ce qu'une teinte multipliée ne sait pas faire). */
+  lift?: number;
   /** Couleurs du damier de sol. */
   floor: [number, number];
   /** Couleur de l'eau. */
@@ -39,7 +43,7 @@ export const DECOR_THEMES: Record<string, DecorTheme> = {
   // Járnviðr, le Bois de Fer : forêt dense, sous-bois fleuri.
   jarnvidr: {
     obstacles: { rock: ["rock", "boulder"], tree: ["tree", "tree", "pine", "pine"] },
-    floorProps: ["grass", "grass", "grass", "flower", "bush"],
+    floorProps: ["grass", "grass", "grass", "bush", "pebble"],
     floorDensity: 0.12,
     tint: null,
     floor: [0x5b7a4a, 0x56744a],
@@ -48,25 +52,27 @@ export const DECOR_THEMES: Record<string, DecorTheme> = {
   // Hrímheiðr, la Lande de givre : arbres morts et pierres sous le givre.
   hrimheidr: {
     obstacles: { rock: ["rock", "boulder"], tree: ["deadTree", "deadTree", "pine"] },
-    floorProps: ["grass", "rock"],
+    floorProps: ["grass", "pebble", "pebble"],
     floorDensity: 0.06,
-    tint: 0xdfeaf5,
+    tint: 0xe6eefa,
+    lift: 0x3a4652,
     floor: [0xc9d6df, 0xc2cfd9],
     water: 0x9cc3d8,
   },
   // Niðafjöll, les Monts sombres : roche nue.
   nidafjoll: {
     obstacles: { rock: ["boulder", "rock"], tree: ["deadTree", "pine"] },
-    floorProps: ["rock", "grass"],
+    floorProps: ["pebble", "pebble", "grass"],
     floorDensity: 0.05,
     tint: 0x8a8590,
     floor: [0x5d5a58, 0x585553],
     water: 0x2c3e50,
   },
-  // Askheimr : les « rochers » du plan sont les murs des maisons (creuses, ouvertes) et l'enceinte.
+  // Askheimr : les « rochers » du plan sont l'enceinte (bord) et les palissades des enclos.
   town: {
     obstacles: { rock: ["wall"], tree: ["tree", "pine"] },
-    floorProps: ["flower", "grass"],
+    innerRock: ["fence"],
+    floorProps: ["grass"],
     floorDensity: 0.04,
     tint: null,
     floor: [0x7f8a5a, 0x7a8556],
@@ -122,7 +128,7 @@ export function tileKind(zone: ZoneInfo, x: number, y: number): "floor" | "water
 
 /** Les murs suivent la ligne qu'ils forment au lieu de tourner au hasard. */
 function alignedModel(models: readonly DecorModel[]): boolean {
-  return models.length > 0 && models.every((m) => m === "wall");
+  return models.length > 0 && models.every((m) => m === "wall" || m === "fence");
 }
 
 /** 0 si le mur court d'est en ouest, π/2 s'il court du nord au sud. */
@@ -147,12 +153,15 @@ export function planDecor(zone: ZoneInfo): DecorPlacement[] {
       const kind = tileKind(zone, x, y);
       if (kind === "water") continue;
       if (kind !== "floor") {
+        const border = x === 0 || y === 0 || x === zone.width - 1 || y === zone.height - 1;
+        const models = kind === "rock" && !border && theme.innerRock ? theme.innerRock : theme.obstacles[kind];
+        const aligned = alignedModel(models);
         out.push({
-          model: pick(theme.obstacles[kind], r("model")),
-          x: x + 0.5 + (r("dx") - 0.5) * 0.2,
-          y: y + 0.5 + (r("dy") - 0.5) * 0.2,
-          rotation: alignedModel(theme.obstacles[kind]) ? wallRotation(zone, x, y) : r("rot") * Math.PI * 2,
-          scale: alignedModel(theme.obstacles[kind]) ? 1 : 0.85 + r("scale") * 0.3,
+          model: pick(models, r("model")),
+          x: x + 0.5 + (aligned ? 0 : (r("dx") - 0.5) * 0.2),
+          y: y + 0.5 + (aligned ? 0 : (r("dy") - 0.5) * 0.2),
+          rotation: aligned ? wallRotation(zone, x, y) : r("rot") * Math.PI * 2,
+          scale: aligned ? 1 : 0.85 + r("scale") * 0.3,
           variant: hash(`${zone.id}:${x}:${y}:variant`),
           blocking: true,
         });
