@@ -4,7 +4,8 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { CLOSE_CODES, LIMITS, PROTOCOL_VERSION, type ServerMessage } from "../../shared/protocol.ts";
+import { CLOSE_CODES, JOBS, LIMITS, PROTOCOL_VERSION, type BaseClass, type ServerMessage } from "../../shared/protocol.ts";
+import { SKILLS } from "../src/content/skills.ts";
 import { GameServer, silentLogger } from "../src/gateway.ts";
 import { zoneFromMap } from "../src/zone.ts";
 import { is, MemoryCharacterStore, TestClient } from "./helpers.ts";
@@ -18,10 +19,10 @@ describe("passerelle WebSocket", () => {
   let port: number;
   const clients: TestClient[] = [];
 
-  async function join(name: string, token?: string) {
+  async function join(name: string, token?: string, job?: BaseClass) {
     const c = await TestClient.connect(port);
     clients.push(c);
-    c.send(token ? { t: "hello", protocol: PROTOCOL_VERSION, name, token } : { t: "hello", protocol: PROTOCOL_VERSION, name });
+    c.send({ t: "hello", protocol: PROTOCOL_VERSION, name, ...(token ? { token } : {}), ...(job ? { job } : {}) });
     const welcome = await c.waitFor(is("welcome"));
     return { c, welcome };
   }
@@ -44,19 +45,17 @@ describe("passerelle WebSocket", () => {
     assert.ok(welcome.token.length >= 32);
     assert.equal(welcome.zone.id, "town");
     assert.equal(welcome.zone.tiles.length, welcome.zone.height);
-    assert.equal(welcome.skills.length, 30);
-    for (const role of ["guardian", "striker", "support"]) {
-      // 2 compétences de tronc commun + 4 par build.
-      assert.equal(welcome.skills.filter((s) => s.role === role).length, 10);
-      assert.equal(welcome.skills.filter((s) => s.role === role && s.build === null).length, 2);
-    }
+    // Contrat 2.10 : toutes les compétences des 18 arbres, et l'attaque normale.
+    assert.equal(welcome.skills.length, SKILLS.length);
+    for (const job of JOBS) assert.ok(welcome.skills.some((s) => s.tree === job), job);
     assert.equal(welcome.self.level, 1);
-    assert.equal(welcome.self.role, "striker");
-    assert.equal(welcome.self.build, "hunter");
+    assert.equal(welcome.self.job, "guardian", "classe par défaut");
+    assert.equal(welcome.self.jobLevel, 1);
+    assert.deepEqual(welcome.self.jobs, { guardian: 1 });
     assert.ok(welcome.self.xpToNext > 0);
     assert.deepEqual(welcome.self.autoCombat, {
       enabled: false,
-      config: { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50 },
+      config: { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } },
       target: null,
     });
     assert.deepEqual(welcome.inventory, []);
@@ -64,7 +63,7 @@ describe("passerelle WebSocket", () => {
     // On démarre en ville, zone sûre : aucun type de monstre.
     assert.deepEqual(welcome.zone.monsterTypes, []);
     assert.equal(welcome.inventorySize, 100);
-    assert.ok(welcome.skills.every((s) => s.description.length > 0));
+    assert.ok(welcome.skills.every((s) => s.levels.every((l) => l.description.length > 0)));
     // Contrat 2.7 : attributs à 1, 48 points, stats dérivées.
     assert.deepEqual(welcome.self.attributes, { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 });
     assert.equal(welcome.self.unspentPoints, 48);
@@ -145,22 +144,36 @@ describe("passerelle WebSocket", () => {
     assert.equal(r4.reason, "invalid_target");
   });
 
-  it("set_build : change le build et le rôle et renvoie self ; build inconnu = bad_message", async () => {
-    const { c } = await join("Sigrun");
-    c.send({ t: "set_build", build: "valkyrie" });
-    const self = await c.waitFor((m): m is Extract<ServerMessage, { t: "self" }> => m.t === "self" && m.self.build === "valkyrie");
-    assert.equal(self.self.role, "support");
+  it("hello.job : classe de départ choisie à la création", async () => {
+    const { welcome } = await join("Hild", undefined, "mage");
+    assert.equal(welcome.self.job, "mage");
+    assert.equal(welcome.self.skills.evolution, null);
+  });
+
+  it("set_job, evolve, learn_skill, reset_skills : refus et self ; classe inconnue = bad_message", async () => {
+    const { c } = await join("Sigrun", undefined, "support");
+    c.send({ t: "set_job", job: "thief" });
+    await c.waitFor((m): m is Self => m.t === "self" && m.self.job === "thief");
+    c.send({ t: "evolve", job: "vargr" });
+    const r1 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "evolve");
+    assert.equal(r1.reason, "not_unlocked");
+    c.send({ t: "learn_skill", skill: "ash_arrow" });
+    const r2 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "learn_skill");
+    assert.equal(r2.reason, "invalid_skill");
+    c.send({ t: "reset_skills", tree: "evolution" });
+    const r3 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "reset_skills");
+    assert.equal(r3.reason, "invalid_skill");
     const before = c.received.length;
-    c.sendRaw(JSON.stringify({ t: "set_build", build: "pirate" }));
+    c.sendRaw(JSON.stringify({ t: "set_job", job: "pirate" }));
     assert.equal((await c.waitFor(is("error"), { fromIndex: before })).code, "bad_message");
   });
 
   it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {
     const first = await join("Ivy");
-    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null } });
+    first.c.send({ t: "auto_config", config: { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null, hunt: { mode: "radius", tiles: 8 } } });
     first.c.send({ t: "auto_toggle", enabled: true });
     const self = await first.c.waitFor((m): m is Self => m.t === "self" && m.self.autoCombat.enabled);
-    assert.deepEqual(self.self.autoCombat.config, { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null });
+    assert.deepEqual(self.self.autoCombat.config, { skillOrder: ["frost_volley", "ash_arrow"], targets: ["rime_boar"], potionBelowPct: 30, restBelowPct: null, hunt: { mode: "radius", tiles: 8 } });
     first.c.close();
     await first.c.waitClose();
     await new Promise((r) => setTimeout(r, 50));

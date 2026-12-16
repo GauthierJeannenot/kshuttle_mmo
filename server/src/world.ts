@@ -15,15 +15,21 @@
  */
 
 import {
-  BUILD_ROLE,
+  AUTO_SKILL_SLOTS,
+  BASIC_ATTACK,
   EFFECT_TICK_MS,
-  GLOBAL_COOLDOWN_MS,
+  EVOLUTION_BASE,
+  JOBS,
+  jobXpToNext,
   LIMITS,
   NPC,
   PARTY,
   type NpcRole,
   type AutoCombatConfig,
-  type Build,
+  type CompanionType,
+  type Evolution,
+  type Job,
+  type SkillTree,
   type EntityId,
   type EntityState,
   type EquipSlot,
@@ -56,7 +62,17 @@ import {
   createItem,
   depositItem,
   equip,
-  switchBuild,
+  switchJob,
+  evolve,
+  learnSkill,
+  resetSkills,
+  jobLevel,
+  jobUnlocked,
+  addJobXp,
+  treeStates,
+  skillLevel,
+  passivesOf,
+  inventorySlotsOf,
   withdrawItem,
   unequip,
   wornByInactive,
@@ -92,7 +108,20 @@ import { SHOP_BY_ITEM } from "./content/shop.ts";
 import { MONSTER_TYPES_BY_ID, monsterStats, type MonsterSkill, type MonsterType } from "./content/monsters.ts";
 import { elementModifier, PLAYER_DEF_ELEMENT } from "./combat/element.ts";
 import { xpFactor, xpToNext } from "./content/progression.ts";
-import { defaultSkillOrder, skillUsableBy, SKILLS_BY_ID, type DamageType, type SkillDef } from "./content/skills.ts";
+import {
+  BOW_RANGE,
+  DISABLING_AILMENTS,
+  MELEE_RANGE,
+  SKILLS_BY_ID,
+  type Ailment,
+  type BuffEffect,
+  type BuffFlag,
+  type DamageEffect,
+  type PassiveEffect,
+  type SkillDef,
+  type SkillEffect,
+  type SkillLevelDef,
+} from "./content/skills.ts";
 import {
   fleeUnderPressure,
   healAmount,
@@ -105,6 +134,7 @@ import {
   type PhysicalAttacker,
 } from "./combat/damage.ts";
 import type { PlayerStats, StatBonus } from "./combat/stats.ts";
+import type { WeaponType } from "../../shared/protocol.ts";
 import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
@@ -132,30 +162,77 @@ interface Hot {
   until: number;
 }
 
-/** Dégâts sur la durée subis par un monstre ; `perTick` avant la défense (`type` dit laquelle). */
+/** Dégâts sur la durée subis par un monstre ; `perTick` avant la défense (`type` dit laquelle, `fixed` : aucune). */
 interface Dot {
   skill: SkillId;
   source: EntityId;
-  type: "physical" | "magic";
+  type: "physical" | "magic" | "fixed";
+  element: Element;
   perTick: number;
   ticksLeft: number;
   nextTickAt: number;
 }
 
-/** Affaiblissement d'un monstre ; `until` en temps de simulation (s). */
+/** Affaiblissement d'un monstre ; `until` en temps de simulation (s). `pct` négatif = renforcement. */
 interface Debuff {
   skill: SkillId;
-  stat: "attack" | "defense";
+  stat: "attack" | "defense" | "speed";
   pct: number;
   until: number;
 }
 
-/** Renfort actif ; `until` en temps de simulation (s), converti en temps serveur dans `self`. */
+/**
+ * Renfort actif ; `until` en temps de simulation (s), converti en temps serveur dans `self`. `weapons` : ne compte
+ * qu'avec ces armes. `flag` : effet sans stat. `source` et `song` : lanceur et chant (un seul chant par lanceur).
+ */
 interface Buff {
   skill: SkillId;
-  stat: StatKey;
+  stat?: StatKey;
   amount: number;
   until: number;
+  weapons?: WeaponType[];
+  flag?: BuffFlag;
+  element?: Element;
+  source?: EntityId;
+  song?: boolean;
+}
+
+/** Compagnon invoqué (golem d'argile, plante carnivore) ; `until` en temps de simulation (s). */
+export interface Companion {
+  id: EntityId;
+  kind: "companion";
+  type: CompanionType;
+  owner: EntityId;
+  pos: Vec2;
+  facing: number;
+  until: number;
+  nextAttackAt: number;
+  /** Niveau de la compétence d'invocation. */
+  level: number;
+}
+
+/** Effets passifs de la classe active, regroupés (recalculés par `refreshStats`). */
+interface PassiveSet {
+  all: PassiveEffect[];
+  procs: Array<Extract<PassiveEffect, { kind: "proc" }>>;
+  raceAtk: Partial<Record<string, number>>;
+  raceReduce: Partial<Record<string, number>>;
+  raceDamage: Partial<Record<string, number>>;
+  elementResist: Partial<Record<string, number>>;
+  regenFlat: number;
+  regenPermil: number;
+  rangeBonus: Array<{ tiles: number; weapons: WeaponType[] }>;
+  shopPct: number;
+  currencyPct: number;
+  potionPct: number;
+  lootPct: number;
+  ravenAtk: number;
+  companionPct: number;
+  raven: boolean;
+  mimic: boolean;
+  craftPct: { weapon: number; armor: number };
+  skillBoost: Map<SkillId, { pct: number; hitPct: number }>;
+  lowHp: Array<Extract<PassiveEffect, { kind: "lowHp" }>>;
 }
 
 export interface Player {
@@ -169,12 +246,32 @@ export interface Player {
   facing: number;
   /** PV, éventuellement fractionnaires (régénération) ; arrondis à l'envoi. */
   hp: number;
-  /** Stats du build actif, équipement et renforts compris (recalculées par `refreshStats`). */
+  /** Stats de la classe active, équipement, passifs et renforts compris (recalculées par `refreshStats`). */
   stats: PlayerStats;
+  /** Passifs de la classe active (recalculés par `refreshStats`). */
+  passives: PassiveSet;
+  /** Sous le seuil d'une passive « PV bas » lors du dernier calcul des stats. */
+  lowHpActive: boolean;
+  /** Plumes de cygne (Valkyrie) et leur fin (temps de simulation). */
+  spheres: number;
+  spheresUntil: number;
+  /** Caché jusqu'à ce temps de simulation ; `hiddenMove` : on peut bouger (Pas d'ombre). */
+  hiddenUntil: number;
+  hiddenMove: boolean;
+  /** Barrière (Voile des dísir) : dégâts encore absorbables, coups restants. */
+  barrier: { hp: number; hits: number; until: number } | null;
+  /** Protégé par un autre joueur (Serment du gardien). */
+  devotion: { by: EntityId; until: number; range: number } | null;
+  /** Compétence de monstre copiée (Mimétisme de Loki), pour la prochaine attaque normale. */
+  mimic: { ratioPct: number; hits: number; element?: Element } | null;
+  /** Ripostes restantes de la Riposte venimeuse. */
+  poisonReactLeft: number;
+  /** Centre de la zone de chasse en rayon (pris à l'allumage de l'auto-combat). */
+  huntCenter: Vec2;
   /** Effets des âmes portées (recalculés par `refreshStats`). */
   souls: WornSoulEffects;
   /** Incantation en cours ; `until` en temps de simulation (s). */
-  casting: { skill: SkillDef; target: Player | Monster; until: number } | null;
+  casting: { skill: SkillDef; level: number; target: Player | Monster; until: number } | null;
   /** Assis : régénération doublée. */
   sitting: boolean;
   /** Prochaine régénération naturelle (temps de simulation, s). */
@@ -257,6 +354,13 @@ export interface Monster {
   hasteSpeedPct: number;
   /** Prochaine tentative possible de chaque compétence de monstre (temps de simulation, s). */
   skillReadyAt: Map<string, number>;
+  /** États infligés par les joueurs (contrat 2.10, complétés par le 2.11) : fin et lanceur. */
+  ailments: Map<Ailment, { until: number; source: EntityId; nextTickAt: number }>;
+  /** Marque des Nornes : le prochain coup fait double dégâts. */
+  marked: boolean;
+  /** Déjà volé (Larcin) ou détroussé (Bourse d'autrui). */
+  stolen: boolean;
+  mugged: boolean;
   /** Prochain jet des compétences hors combat (poursuite, repos), une fois par seconde. */
   nextSkillRollAt: number;
   /** Compétence de monstre en cours d'incantation. */
@@ -293,6 +397,8 @@ export class World {
 
   private readonly players = new Map<EntityId, Player>();
   private readonly monsters = new Map<EntityId, Monster>();
+  private readonly companions = new Map<EntityId, Companion>();
+  private nextCompanionId = 1;
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
   private announcements: Announcement[] = [];
@@ -343,6 +449,17 @@ export class World {
       facing: 0,
       hp: Math.min(hp, stats.derived.maxHp),
       stats,
+      passives: passiveSet(passivesOf(data)),
+      lowHpActive: false,
+      spheres: 0,
+      spheresUntil: 0,
+      hiddenUntil: 0,
+      hiddenMove: false,
+      barrier: null,
+      devotion: null,
+      mimic: null,
+      poisonReactLeft: 0,
+      huntCenter: { ...pos },
       souls: wornSoulEffects(wornItems(data)),
       casting: null,
       sitting: false,
@@ -385,6 +502,7 @@ export class World {
     if (!p) return undefined;
     this.syncData(p);
     this.players.delete(id);
+    this.dismissCompanions(id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
       if (m.aggroTarget === id) this.loseTarget(m);
@@ -423,6 +541,10 @@ export class World {
       skillReadyAt: new Map(),
       nextSkillRollAt: 0,
       casting: null,
+      ailments: new Map(),
+      marked: false,
+      stolen: false,
+      mugged: false,
     };
     this.monsters.set(monster.id, monster);
     return monster;
@@ -485,8 +607,13 @@ export class World {
       xpToNext: xpToNext(d.level),
       currency: d.currency,
       huntCurrency: d.huntCurrency,
-      role: BUILD_ROLE[d.build],
-      build: d.build,
+      inventorySize: inventorySlotsOf(d),
+      job: d.job,
+      jobLevel: jobLevel(d, d.job),
+      jobXp: d.jobs[d.job]?.xp ?? 0,
+      jobXpToNext: jobXpToNext(d.job, jobLevel(d, d.job)),
+      jobs: Object.fromEntries(JOBS.filter((j) => jobLevel(d, j) > 0).map((j) => [j, jobLevel(d, j)])),
+      skills: treeStates(d),
       attributes: { ...d.attributes },
       attributeBonus: { ...p.stats.attributeBonus },
       derived: { ...p.stats.derived },
@@ -497,11 +624,17 @@ export class World {
       sitting: p.sitting,
       autoCombat: { ...structuredClone(d.autoCombat), target: p.autoTarget },
       equipment: structuredClone(d.equipment),
-      wornElsewhere: d.wardrobe.map((item) => ({ item: structuredClone(item), builds: wornByInactive(d, item.uid) })),
+      wornElsewhere: d.wardrobe.map((item) => ({ item: structuredClone(item), jobs: wornByInactive(d, item.uid) })),
       cooldownsUntil,
       globalCooldownUntil: p.globalCooldownUntil > this.time ? toServerTime(p.globalCooldownUntil) : 0,
       itemCooldownUntil: p.itemCooldownUntil > this.time ? toServerTime(p.itemCooldownUntil) : 0,
-      buffs: p.buffs.map((b) => ({ skill: b.skill, stat: b.stat, amount: b.amount, until: toServerTime(b.until) })),
+      buffs: p.buffs.map((b) => ({
+        skill: b.skill,
+        ...(b.stat ? { stat: b.stat } : {}),
+        amount: b.amount,
+        ...(b.element ? { element: b.element } : {}),
+        until: toServerTime(b.until),
+      })),
       hots: p.hots.map((h) => ({ skill: h.skill, source: h.source, until: toServerTime(h.until) })),
       inCombat,
       hunts: structuredClone(d.hunts),
@@ -566,6 +699,8 @@ export class World {
     if (!p) return;
     p.data.autoCombat.enabled = enabled;
     this.stopQuestAuto(p);
+    // Zone de chasse en rayon : autour du point où l'auto-combat est allumé.
+    if (enabled) p.huntCenter = { ...p.pos };
     if (!enabled) {
       p.autoTarget = null;
       p.autoPath = null;
@@ -577,6 +712,7 @@ export class World {
     const p = this.players.get(playerId);
     if (!p) return;
     p.data.autoCombat.config = structuredClone(cfg);
+    p.huntCenter = { ...p.pos };
     this.stopQuestAuto(p);
     // Les cibles autorisées ont pu changer : on rechoisit.
     p.autoTarget = null;
@@ -590,8 +726,9 @@ export class World {
     if (!p) return "invalid_target";
     const skill = SKILLS_BY_ID.get(skillId);
     if (!skill) return "not_unlocked";
-    // Rôle et niveau d'abord, pour que le refus reste `not_unlocked` quelle que soit la cible.
-    if (!skillUsableBy(skill, p.data.build) || skill.unlockLevel > p.data.level) return "not_unlocked";
+    // Apprise d'abord, pour que le refus reste `not_unlocked` quelle que soit la cible.
+    if (this.levelOf(p, skill) === 0) return "not_unlocked";
+    if (skill.target === "passive" || skill.chained) return "invalid_skill";
     // Lancer une compétence soi-même, c'est reprendre la main.
     this.stopQuestAuto(p);
     let target: Player | Monster | null;
@@ -610,13 +747,14 @@ export class World {
   private defaultEnemyTarget(p: Player, skill: SkillDef): Monster | null {
     const auto = p.autoTarget ? this.monsters.get(p.autoTarget) : undefined;
     if (this.isAlive(auto)) return auto;
+    const range = this.rangeOf(p, skill, Math.max(1, this.levelOf(p, skill)));
     let best: Monster | null = null;
     let bestDist = Infinity;
     for (const m of this.monsters.values()) {
       if (!this.isAlive(m) || !this.allowedByConfig(p, m)) continue;
       if (!this.freeFor(m, p)) continue;
       const d = distance(p.pos, m.pos);
-      if (d <= skill.range && d < bestDist) {
+      if (d <= range && d < bestDist) {
         best = m;
         bestDist = d;
       }
@@ -624,20 +762,76 @@ export class World {
     return best;
   }
 
-  /** Change de build (et donc de rôle) : préréglage complet. Refusé en combat. */
-  setBuild(playerId: EntityId, build: Build): SkillResult {
+  /** Après un changement de classe : renforts, soins, compagnons, plumes et cible venaient de l'ancienne. */
+  private jobChanged(p: Player): void {
+    p.buffs = [];
+    p.hots = [];
+    p.spheres = 0;
+    p.hiddenUntil = 0;
+    p.mimic = null;
+    p.autoTarget = null;
+    p.autoPath = null;
+    this.dismissCompanions(p.id);
+    this.refreshStats(p);
+    p.inventoryDirty = true;
+  }
+
+  /** Change de classe (classe de départ, ou évolution débloquée) : préréglage complet. Refusé en combat. */
+  setJob(playerId: EntityId, job: Job): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_target";
     if (this.isInCombat(p)) return "in_combat";
-    if (p.data.build === build) return "ok";
-    switchBuild(p.data, build);
-    // Les renforts, les soins sur la durée et la cible venaient de l'ancien build.
-    p.buffs = [];
-    p.hots = [];
-    p.autoTarget = null;
-    p.autoPath = null;
+    if (!jobUnlocked(p.data, job)) return "not_unlocked";
+    if (p.data.job === job) return "ok";
+    switchJob(p.data, job);
+    this.jobChanged(p);
+    return "ok";
+  }
+
+  /** Évolue (classe de départ au métier maximal requis), puis comme `setJob`. */
+  evolveJob(playerId: EntityId, job: Evolution): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (this.isInCombat(p)) return "in_combat";
+    if (p.data.job === job) return "ok";
+    if (jobLevel(p.data, EVOLUTION_BASE[job]) === 0) return "not_unlocked";
+    const result = evolve(p.data, job);
+    if (result !== "ok") return result;
+    this.jobChanged(p);
+    return "ok";
+  }
+
+  /**
+   * Apprend un niveau de compétence. Une compétence active apprise pour la première fois prend une place libre
+   * de l'ordre d'auto-combat (le joueur la retire à son gré).
+   */
+  learn(playerId: EntityId, skillId: SkillId): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_skill";
+    const before = skillLevel(p.data, skillId);
+    const result = learnSkill(p.data, skillId);
+    if (result !== "ok") return result;
+    const skill = SKILLS_BY_ID.get(skillId)!;
+    const order = p.data.autoCombat.config.skillOrder;
+    if (before === 0 && skill.target !== "passive" && !skill.chained && order.length < AUTO_SKILL_SLOTS && !order.includes(skillId)) {
+      order.push(skillId);
+    }
     this.refreshStats(p);
-    p.inventoryDirty = true;
+    return "ok";
+  }
+
+  /** Remet un arbre à zéro : hors combat. */
+  resetTree(playerId: EntityId, tree: SkillTree): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_skill";
+    if (this.isInCombat(p)) return "in_combat";
+    const result = resetSkills(p.data, tree);
+    if (result !== "ok") return result;
+    // Ce qui venait des compétences retirées s'arrête.
+    p.buffs = p.buffs.filter((b) => b.source !== p.id || this.levelOf(p, SKILLS_BY_ID.get(b.skill)!) > 0);
+    if (this.levelOf(p, SKILLS_BY_ID.get("swan_feathers")!) === 0) p.spheres = 0;
+    this.dismissCompanions(p.id);
+    this.refreshStats(p);
     return "ok";
   }
 
@@ -682,7 +876,8 @@ export class World {
     if (p.respawnAt !== null) return "dead";
     const offer = SHOP_BY_ITEM.get(defId);
     if (!offer || !Number.isInteger(quantity) || quantity < 1 || quantity > LIMITS.buyMax) return "invalid_item";
-    const cost = offer.price * quantity;
+    // Bon marché, Marchandage forcé : boutique moins chère (Ragnarok : au moins 1 par article).
+    const cost = Math.max(1, Math.floor((offer.price * (100 - p.passives.shopPct)) / 100)) * quantity;
     if (cost > p.data.currency) return "not_enough_currency";
     const items = [createItem(offer.item, { quantity })];
     if (!canHold(p.data, items)) return "inventory_full";
@@ -703,7 +898,7 @@ export class World {
     return RECIPES.map((r) => {
       const def = equipmentDef(r.item)!;
       const a = p?.stats.attributes;
-      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1);
+      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1, 0, false, p ? this.craftBonus(p, def) : 0);
       return {
         id: r.id,
         item: createItem(r.item, { slotted: r.slotted, uid: `recipe:${r.id}` }),
@@ -714,6 +909,11 @@ export class World {
         baseChance: Math.round(chance),
       };
     });
+  }
+
+  /** Compétences de fabrication (Science des armes, Forge d'Eitri, Fonte du minerai), en %. */
+  private craftBonus(p: Player, def: { weapon?: unknown }): number {
+    return def.weapon ? p.passives.craftPct.weapon : p.passives.craftPct.armor;
   }
 
   /** Composants et monnaie présents ? */
@@ -754,7 +954,7 @@ export class World {
     if (!canHold(p.data, [createItem(def.id)])) return "inventory_full";
     this.payCost(p, materials, recipe.currency);
     const a = p.stats.attributes;
-    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, !!element, this.rng);
+    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, !!element, this.rng, this.craftBonus(p, def));
     if (this.rng() * 100 >= chance) {
       this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
       return "ok";
@@ -852,7 +1052,8 @@ export class World {
     const idx = p.data.inventory.findIndex((i) => i.uid === uid);
     const item = p.data.inventory[idx];
     if (!item || !Number.isInteger(quantity) || quantity < 1 || quantity > item.quantity) return "invalid_item";
-    const currency = salvageValue(item, quantity);
+    // Bagou : le recyclage rapporte plus (Overcharge de Ragnarok).
+    const currency = Math.floor((salvageValue(item, quantity) * (100 + p.passives.currencyPct)) / 100);
     item.quantity -= quantity;
     if (item.quantity <= 0) p.data.inventory.splice(idx, 1);
     p.data.currency += currency;
@@ -935,7 +1136,11 @@ export class World {
     const { received } = addItems(p.data, items);
     p.inventoryDirty = true;
     this.grantXp(p, reward.xp);
-    this.outbox.push({ to: p.id, msg: { t: "quest_reward", quest: q.id, currency: reward.currency, xp: reward.xp, items: received } });
+    this.grantJobXp(p, reward.jobXp);
+    this.outbox.push({
+      to: p.id,
+      msg: { t: "quest_reward", quest: q.id, currency: reward.currency, xp: reward.xp, jobXp: reward.jobXp, items: received },
+    });
     return "ok";
   }
 
@@ -1001,6 +1206,7 @@ export class World {
       }
       this.updateMonster(m, dt);
     }
+    for (const c of [...this.companions.values()]) this.updateCompanion(c);
     // `self` porte `inCombat` et la cible de l'auto-combat : le renvoyer quand ils changent.
     for (const p of this.players.values()) {
       if (p.autoTarget !== p.sentAutoTarget || this.isInCombat(p) !== p.sentInCombat) p.selfDirty = true;
@@ -1021,10 +1227,25 @@ export class World {
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
         maxHp: this.maxHpOf(p),
         level: p.data.level,
-        role: BUILD_ROLE[p.data.build],
-        build: p.data.build,
+        job: p.data.job,
+        ...(p.spheres > 0 ? { spheres: p.spheres } : {}),
+        ...(this.isHidden(p) ? { hidden: true as const } : {}),
         ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
         ...(p.sitting ? { sitting: true as const } : {}),
+      });
+    }
+    for (const c of this.companions.values()) {
+      out.push({
+        id: c.id,
+        kind: "companion",
+        name: c.type === "clay_golem" ? "Golem d'argile" : "Plante carnivore",
+        pos: { x: round3(c.pos.x), y: round3(c.pos.y) },
+        facing: round3(c.facing),
+        hp: 1,
+        maxHp: 1,
+        level: 0,
+        owner: c.owner,
+        companionType: c.type,
       });
     }
     for (const g of this.zone.gates) {
@@ -1111,7 +1332,7 @@ export class World {
     if (move) {
       p.ackSeq = move.seq;
       const moving = move.dir.x !== 0 || move.dir.y !== 0;
-      if (moving && p.respawnAt === null) {
+      if (moving && p.respawnAt === null && !this.hasFlag(p, "immobile") && !(this.isHidden(p) && !p.hiddenMove)) {
         p.pos = stepMovement(this.zone.info, p.pos, move.dir);
         p.facing = Math.atan2(move.dir.y, move.dir.x);
         manualMoved = true;
@@ -1135,17 +1356,21 @@ export class World {
       return;
     }
 
-    // Renforts expirés.
+    // Renforts expirés ; passives « PV bas » qui changent d'état.
     const before = p.buffs.length;
     p.buffs = p.buffs.filter((b) => b.until > this.time);
-    if (p.buffs.length !== before) this.refreshStats(p);
+    const lowHp = this.lowHpNow(p);
+    if (p.buffs.length !== before || lowHp !== p.lowHpActive) this.refreshStats(p);
     this.tickHots(p);
+    this.expirePlayerStates(p);
 
     // Régénération naturelle de Ragnarok : toutes les 6 s debout, 3 s assis, même en combat.
     const maxHp = this.maxHpOf(p);
     if (this.time >= p.nextRegenAt) {
       if (p.hp < maxHp) {
-        const regen = Math.floor((regenAmount(p.stats.attributes.vit, maxHp) * (100 + p.souls.hpRegenPct)) / 100);
+        // Souffle de l'ours : régénération en plus, fixe et en part des PV max.
+        const skillRegen = p.passives.regenFlat + Math.floor((maxHp * p.passives.regenPermil) / 1000);
+        const regen = Math.floor((regenAmount(p.stats.attributes.vit, maxHp) * (100 + p.souls.hpRegenPct)) / 100) + skillRegen;
         p.hp = Math.min(maxHp, p.hp + Math.max(1, regen));
       }
       p.nextRegenAt = this.time + (p.sitting ? REGEN.sittingIntervalMs : REGEN.intervalMs) / 1000;
@@ -1163,7 +1388,8 @@ export class World {
     if (manualMoved) return;
     if (p.moveToPath) {
       this.standUp(p);
-      this.followPath(p, p.moveToPath, PLAYER_SPEED, dt);
+      if (this.hasFlag(p, "immobile") || (this.isHidden(p) && !p.hiddenMove)) return;
+      this.followPath(p, p.moveToPath, this.playerSpeed(p), dt);
       if (p.moveToPath.length === 0) p.moveToPath = null;
       return;
     }
@@ -1248,7 +1474,7 @@ export class World {
       p.nextRepathAt = this.time + config.auto.repathInterval;
       if (!p.autoPath) return;
     }
-    this.followPath(p, p.autoPath, PLAYER_SPEED, dt);
+    this.followPath(p, p.autoPath, this.playerSpeed(p), dt);
   }
 
   /**
@@ -1274,7 +1500,9 @@ export class World {
 
   private drinkPotion(p: Player, uid: string, def: ConsumableDef): void {
     const maxHp = this.maxHpOf(p);
-    const amount = Math.min(def.heal, Math.max(0, Math.floor(maxHp - p.hp)));
+    // Science des potions, Distillation : potions plus efficaces.
+    const heal = Math.floor((def.heal * (100 + p.passives.potionPct)) / 100);
+    const amount = Math.min(heal, Math.max(0, Math.floor(maxHp - p.hp)));
     p.hp = Math.min(maxHp, p.hp + amount);
     p.itemCooldownUntil = this.time + POTION_COOLDOWN_MS / 1000;
     consumeOne(p.data, uid);
@@ -1290,6 +1518,7 @@ export class World {
     p.moveToPath = null;
     p.autoTarget = null;
     p.autoPath = null;
+    p.huntCenter = { ...p.pos };
     this.events.push({ t: "event", kind: "respawn", target: p.id });
   }
 
@@ -1300,6 +1529,12 @@ export class World {
     p.hots = [];
     p.casting = null;
     p.sitting = false;
+    p.spheres = 0;
+    p.hiddenUntil = 0;
+    p.barrier = null;
+    p.devotion = null;
+    p.mimic = null;
+    this.dismissCompanions(p.id);
     this.refreshStats(p);
     p.moveToPath = null;
     p.autoPath = null;
@@ -1311,10 +1546,21 @@ export class World {
     }
   }
 
-  /** Recalcule les stats (équipement, attributs, renforts en cours). */
+  /** Recalcule les stats (équipement, attributs, passifs, renforts en cours). */
   private refreshStats(p: Player): void {
+    p.passives = passiveSet(passivesOf(p.data));
+    const weapon = p.data.equipment.weapon?.equip?.weapon?.type;
     const buffs: StatBonus = {};
-    for (const b of p.buffs) addBonus(buffs, { [b.stat]: b.amount });
+    for (const b of p.buffs) {
+      if (!b.stat || (b.weapons && (!weapon || !b.weapons.includes(weapon)))) continue;
+      // Insensible aux ralentissements (âme) : les renforts négatifs de vitesse ne comptent pas.
+      if (p.souls.slowImmune && b.amount < 0 && (b.stat === "aspdPct" || b.stat === "moveSpeedPct")) continue;
+      addBonus(buffs, { [b.stat]: b.amount });
+    }
+    p.lowHpActive = this.lowHpNow(p);
+    if (p.lowHpActive) for (const l of p.passives.lowHp) addBonus(buffs, { [l.stat]: l.amount });
+    // Plumes de cygne : +3 ATK chacune.
+    if (p.spheres > 0) addBonus(buffs, { atk: 3 * p.spheres });
     p.stats = computeStats(p.data, buffs);
     p.souls = wornSoulEffects(wornItems(p.data));
     const maxHp = this.maxHpOf(p);
@@ -1322,23 +1568,100 @@ export class World {
     p.selfDirty = true;
   }
 
-  /** Compétences utilisables par l'auto-combat, dans l'ordre configuré. */
+  /** Sous le seuil d'une passive « PV bas » ? */
+  private lowHpNow(p: Player): boolean {
+    if (p.passives.lowHp.length === 0 || p.respawnAt !== null) return false;
+    const pct = (p.hp / Math.max(1, p.stats.derived.maxHp)) * 100;
+    return p.passives.lowHp.some((l) => pct < l.belowPct);
+  }
+
+  /** Fin des plumes, de la cachette, de la barrière et des liens de protection. */
+  private expirePlayerStates(p: Player): void {
+    if (p.spheres > 0 && this.time >= p.spheresUntil) {
+      p.spheres = 0;
+      this.refreshStats(p);
+    }
+    if (p.hiddenUntil > 0 && this.time >= p.hiddenUntil) {
+      p.hiddenUntil = 0;
+      p.selfDirty = true;
+    }
+    if (p.barrier && (this.time >= p.barrier.until || p.barrier.hp <= 0 || p.barrier.hits <= 0)) {
+      p.barrier = null;
+      p.selfDirty = true;
+    }
+    if (p.devotion && this.time >= p.devotion.until) p.devotion = null;
+  }
+
+  /** Vitesse des déplacements automatiques (auto-combat, `move_to`), renforts compris. */
+  private playerSpeed(p: Player): number {
+    return PLAYER_SPEED * Math.max(0.25, 1 + p.stats.derived.moveSpeedPct / 100);
+  }
+
+  private hasFlag(p: Player, flag: BuffFlag): boolean {
+    return p.buffs.some((b) => b.flag === flag && b.until > this.time);
+  }
+
+  private isHidden(p: Player): boolean {
+    return p.hiddenUntil > this.time;
+  }
+
+  /** Niveau d'une compétence pour ce joueur : appris par la classe active, ou donné par une âme portée. */
+  levelOf(p: Player, skill: SkillDef): number {
+    let level = skillLevel(p.data, skill.id);
+    for (const g of p.souls.grantSkills) if (g.skill === skill.id) level = Math.max(level, g.level);
+    return Math.min(level, skill.maxLevel);
+  }
+
+  /** Portée effective : attaque normale selon l'arme, bonus de portée à l'arc (Œil de l'aigle). */
+  rangeOf(p: Player, skill: SkillDef, level: number): number {
+    const weapon = p.stats.weapon;
+    let range = skill.basic ? (weapon === "bow" ? BOW_RANGE : MELEE_RANGE) : skill.levels[level - 1]!.range;
+    const usesBow = weapon === "bow" && (skill.basic || skill.levels[level - 1]!.needs.weapons?.includes("bow"));
+    if (usesBow) for (const r of p.passives.rangeBonus) if (r.weapons.includes("bow")) range += r.tiles;
+    return range;
+  }
+
+  /** Compétences actives de l'ordre d'auto-combat (apprises, `AUTO_SKILL_SLOTS` au plus), puis l'attaque normale. */
   autoSkillOrder(p: Player): SkillDef[] {
-    const usable = (ids: SkillId[]) =>
-      ids
-        .map((id) => SKILLS_BY_ID.get(id))
-        .filter((s): s is SkillDef => !!s && skillUsableBy(s, p.data.build) && s.unlockLevel <= p.data.level);
-    const configured = usable(p.data.autoCombat.config.skillOrder);
-    // Ordre vide ou sans compétence du rôle actif : ordre par défaut du rôle.
-    return configured.length > 0 ? configured : usable(defaultSkillOrder(p.data.build));
+    const out: SkillDef[] = [];
+    for (const id of p.data.autoCombat.config.skillOrder) {
+      const skill = SKILLS_BY_ID.get(id);
+      if (!skill || skill.basic || skill.target === "passive" || skill.chained || this.levelOf(p, skill) === 0) continue;
+      if (out.includes(skill)) continue;
+      out.push(skill);
+      if (out.length >= AUTO_SKILL_SLOTS) break;
+    }
+    out.push(SKILLS_BY_ID.get(BASIC_ATTACK)!);
+    return out;
   }
 
   // -------------------------------------------------------------------------
   // Compétences
   // -------------------------------------------------------------------------
 
+  /** Prête : sa recharge, et le délai après lancer (sauf l'attaque normale). */
   private skillReady(p: Player, skill: SkillDef): boolean {
-    return this.time >= p.globalCooldownUntil && this.time >= (p.cooldowns.get(skill.id) ?? 0);
+    if (!skill.basic && this.time < p.globalCooldownUntil) return false;
+    return this.time >= (p.cooldowns.get(skill.id) ?? 0);
+  }
+
+  /** Conditions propres à la compétence (arme, bouclier, plumes, cachette…), hors cible. */
+  private needsMet(p: Player, skill: SkillDef, def: SkillLevelDef): SkillResult {
+    const n = def.needs;
+    const weapon = p.data.equipment.weapon?.equip?.weapon?.type;
+    if (n.weapons && (!weapon || !n.weapons.includes(weapon))) return "wrong_weapon";
+    if (n.shield && !p.data.equipment.shield) return "wrong_weapon";
+    if (n.hidden && !this.isHidden(p)) return "conditions";
+    if (n.spheres === "all" && p.spheres < 1) return "conditions";
+    if (typeof n.spheres === "number" && p.spheres < n.spheres) return "conditions";
+    if (n.buff && !p.buffs.some((b) => b.skill === n.buff && b.until > this.time)) return "conditions";
+    if (n.raven && !p.passives.raven) return "conditions";
+    if (n.potion && !this.weakestPotion(p)) return "conditions";
+    if (n.currency && p.data.currency < n.currency) return "not_enough_currency";
+    // Immobile (Égide de Hildr) : ni attaque ni compétence offensive ; caché sans bouger : seulement ce qui s'y prête.
+    if (skill.target === "enemy" && this.hasFlag(p, "immobile")) return "conditions";
+    if (this.isHidden(p) && !p.hiddenMove && !n.hidden && skill.id !== "back_stab") return "conditions";
+    return "ok";
   }
 
   /**
@@ -1347,30 +1670,45 @@ export class World {
    */
   private castSkill(p: Player, skill: SkillDef, target: Player | Monster | null): SkillResult {
     if (p.respawnAt !== null) return "dead";
-    if (!skillUsableBy(skill, p.data.build) || skill.unlockLevel > p.data.level) return "not_unlocked";
+    const level = this.levelOf(p, skill);
+    if (level === 0) return "not_unlocked";
+    if (skill.target === "passive" || skill.chained) return "invalid_skill";
     if (p.casting || !this.skillReady(p, skill)) return "cooldown";
+    const def = skill.levels[level - 1]!;
+    const needs = this.needsMet(p, skill, def);
+    if (needs !== "ok") return needs;
 
     let resolved: Player | Monster;
+    const revives = def.effects.some((e) => e.kind === "resurrect");
     if (skill.target === "self") {
       resolved = p;
     } else if (skill.target === "ally") {
       const ally = target ?? p;
-      if (ally.kind !== "player" || ally.respawnAt !== null) return "invalid_target";
+      if (ally.kind !== "player") return "invalid_target";
+      if (revives ? ally.respawnAt === null : ally.respawnAt !== null) return "invalid_target";
+      if (ally === p && def.effects.some((e) => e.kind === "devotion")) return "invalid_target";
       resolved = ally;
     } else {
       // Un monstre camouflé ne peut pas être frappé.
       if (!target || target.kind !== "monster" || target.respawnAt !== null || target.hidden) return "invalid_target";
+      if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) return "conditions";
       resolved = target;
     }
-    if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
+    if (resolved !== p && distance(p.pos, resolved.pos) > this.rangeOf(p, skill, level)) return "out_of_range";
 
     this.standUp(p);
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     // Monstres sensibles aux sorts : alertés dès qu'une compétence (hors attaque normale) est lancée.
     if (!skill.basic) this.alertCastSensors(p);
-    const castMs = Math.round((skill.castMs * p.stats.derived.castPct) / 100);
+    let castMs = Math.round((def.castMs * p.stats.derived.castPct) / 100);
+    // Inspiration de Saga : la prochaine incantation seulement.
+    if (castMs > 0 && this.hasFlag(p, "next_cast")) {
+      p.buffs = p.buffs.filter((b) => b.flag !== "next_cast");
+      this.refreshStats(p);
+    }
+    if (skill.basic) castMs = 0;
     if (castMs > 0) {
-      p.casting = { skill, target: resolved, until: this.time + castMs / 1000 };
+      p.casting = { skill, level, target: resolved, until: this.time + castMs / 1000 };
       p.selfDirty = true;
       this.events.push({
         t: "event",
@@ -1382,19 +1720,20 @@ export class World {
       });
       return "ok";
     }
-    this.applySkill(p, skill, resolved);
+    this.applySkill(p, skill, level, resolved);
     return "ok";
   }
 
-  /** Fin d'incantation : la compétence part si la cible est encore valable, sinon elle est perdue sans recharge. */
+  /** Fin d'incantation : la compétence part si la cible et les conditions tiennent encore, sinon elle est perdue sans recharge. */
   private finishCast(p: Player): void {
     const c = p.casting;
     p.casting = null;
     p.selfDirty = true;
     if (!c) return;
     const t = c.target;
-    const valid = t.kind === "player" ? t.respawnAt === null : t.respawnAt === null && t.hp > 0;
-    if (valid) this.applySkill(p, c.skill, t);
+    const revives = c.skill.levels[c.level - 1]!.effects.some((e) => e.kind === "resurrect");
+    const valid = t.kind === "player" ? (revives ? t.respawnAt !== null : t.respawnAt === null) : t.respawnAt === null && t.hp > 0;
+    if (valid && this.needsMet(p, c.skill, c.skill.levels[c.level - 1]!) === "ok") this.applySkill(p, c.skill, c.level, t);
   }
 
   /** Annule l'incantation en cours (déplacement). */
@@ -1420,6 +1759,7 @@ export class World {
       dex: p.stats.attributes.dex,
       hit: d.hit,
       crit: d.crit,
+      maxPower: this.hasFlag(p, "max_power"),
     };
   }
 
@@ -1442,6 +1782,8 @@ export class World {
   private monsterDefender(m: Monster): Defender {
     const st = monsterStats(m.type);
     const keep = 1 - this.monsterDebuffPct(m, "defense") / 100;
+    // Aveuglé : FLEE réduite d'un quart (Ragnarok).
+    const blind = this.hasAilment(m, "blind") ? 0.75 : 1;
     return {
       kind: "monster",
       def: Math.floor(st.def * keep),
@@ -1449,28 +1791,36 @@ export class World {
       mdef: st.mdef,
       mdefSoft: st.mdefSoft,
       // Accélération : l'AGI en plus donne autant de FLEE.
-      flee: st.flee + (this.time < m.hasteUntil ? m.hasteAgi : 0),
+      flee: Math.floor((st.flee + (this.time < m.hasteUntil ? m.hasteAgi : 0)) * blind),
       perfectDodge: 0,
       attributes: keep < 1 ? { ...st.attributes, vit: Math.floor(st.attributes.vit * keep) } : st.attributes,
     };
   }
 
+  /** Élément d'une frappe physique du joueur : renfort d'élément, sinon élément forgé de l'arme, sinon neutre. */
+  private weaponElement(p: Player): Element {
+    let endow: Buff | undefined;
+    for (const b of p.buffs) if (b.flag === "endow" && b.until > this.time && (!endow || b.until > endow.until)) endow = b;
+    return endow?.element ?? p.data.equipment.weapon?.equip?.weapon?.element ?? "neutral";
+  }
+
   /**
-   * Modificateur d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât) : élément (celui de
-   * l'arme forgée pour une frappe physique, neutre sinon jusqu'aux métiers, contrat 2.10), puis âmes portées
-   * (+ % contre la race et l'élément du monstre, multipliés entre eux comme les cartes de Ragnarok).
+   * Modificateur d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât) : élément, puis âmes
+   * portées (+ % contre la race et l'élément du monstre, multipliés entre eux comme les cartes de Ragnarok), puis
+   * Savoir des wyrms (+ % contre une race).
    */
-  private elementPctOn(m: Monster, p?: Player, physical = false): number {
-    const attack = (physical && p?.data.equipment.weapon?.equip?.weapon?.element) || "neutral";
-    const pct = elementModifier(attack, m.type.element, m.type.elementLevel);
+  private elementPctOn(m: Monster, p: Player | undefined, element: Element): number {
+    const pct = elementModifier(element, m.type.element, m.type.elementLevel);
     if (!p || pct <= 0) return pct;
     const race = 100 + (p.souls.damageVsRace[m.type.race] ?? 0);
-    const element = 100 + (p.souls.damageVsElement[m.type.element] ?? 0);
-    return Math.floor((((pct * race) / 100) * element) / 100);
+    const elem = 100 + (p.souls.damageVsElement[m.type.element] ?? 0);
+    const skillRace = 100 + (p.passives.raceDamage[m.type.race] ?? 0);
+    return Math.floor((((((pct * race) / 100) * elem) / 100) * skillRace) / 100);
   }
 
   /** Modificateur de taille d'une frappe physique de joueur (type d'arme contre taille du monstre), en %. */
   private sizePctOn(m: Monster, p: Player): number {
+    if (this.hasFlag(p, "no_size_penalty")) return 100;
     return SIZE_MODIFIER[p.stats.weapon ?? "fist"][m.type.size];
   }
 
@@ -1479,138 +1829,596 @@ export class World {
     return this.time < m.guardUntil && this.rng() * 100 < m.guardBlockPct;
   }
 
-  /** Effet d'une compétence (après l'incantation éventuelle). */
-  private applySkill(p: Player, skill: SkillDef, resolved: Player | Monster): void {
-    // Attaque normale : recharge = délai d'ASPD, sans recharge globale.
-    if (skill.basic) {
-      p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
-    } else {
-      p.cooldowns.set(skill.id, this.time + skill.cooldownMs / 1000);
-      p.globalCooldownUntil = this.time + GLOBAL_COOLDOWN_MS / 1000;
+  /** Potion la plus faible de l'inventaire que le joueur peut boire (Lancer de potion). */
+  private weakestPotion(p: Player): { uid: string; def: ConsumableDef } | null {
+    let best: { uid: string; def: ConsumableDef } | null = null;
+    for (const item of p.data.inventory) {
+      const def = ITEMS_BY_ID.get(item.def);
+      if (def?.kind !== "consumable" || def.minLevel > p.data.level) continue;
+      if (!best || def.heal < best.def.heal) best = { uid: item.uid, def };
     }
+    return best;
+  }
+
+  /**
+   * Effet d'une compétence (après l'incantation éventuelle). `proc` : déclenchée par une autre (attaque normale,
+   * enchaînement) : ni recharge ni délai, ni coût en pièces.
+   */
+  private applySkill(p: Player, skill: SkillDef, level: number, resolved: Player | Monster, proc = false): void {
+    const def = skill.levels[level - 1]!;
+    if (!proc) {
+      // Attaque normale : recharge = délai d'ASPD, sans délai après lancer.
+      if (skill.basic) {
+        p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
+      } else {
+        p.cooldowns.set(skill.id, this.time + def.cooldownMs / 1000);
+        const delay = (def.afterCastMs * (100 - p.stats.derived.delayPct)) / 100;
+        p.globalCooldownUntil = this.time + delay / 1000;
+      }
+    }
+    // Coûts.
+    const n = def.needs;
+    if (n.hpCostPct) p.hp = Math.max(1, p.hp - Math.floor((p.hp * n.hpCostPct) / 100));
+    if (n.currency && !proc) {
+      p.data.currency -= n.currency;
+    }
+    let spheresUsed = 0;
+    if (n.spheres === "all") spheresUsed = p.spheres;
+    else if (n.spheres) spheresUsed = n.spheres;
+    if (spheresUsed > 0) {
+      p.spheres -= spheresUsed;
+      this.refreshStats(p);
+    }
+    if (n.buff) {
+      // La Lance de Gunnr met fin au Serment de Freyja.
+      p.buffs = p.buffs.filter((b) => b.skill !== n.buff);
+      this.refreshStats(p);
+    }
+    // Frapper ou lancer fait sortir de l'ombre, sauf ce qui s'y fait (Morsure de l'ombre).
+    if (this.isHidden(p) && skill.target === "enemy" && skill.id !== "shadow_bite") p.hiddenUntil = 0;
     p.selfDirty = true;
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     this.events.push({ t: "event", kind: "skill", source: p.id, target: resolved.id, skill: skill.id });
 
+    if (skill.basic && resolved.kind === "monster") {
+      this.basicAttack(p, resolved);
+      return;
+    }
+
     // Destinataires : monstres touchés (compétence offensive) et joueurs touchés (soins, renforts).
-    const center = skill.area?.center === "self" ? p.pos : resolved.pos;
+    const area = def.area;
+    const center = area?.center === "self" ? p.pos : resolved.pos;
     let monsters: Monster[] = [];
     let allies: Player[] = [p];
     if (skill.target === "enemy") {
-      monsters = skill.area ? this.monstersAround(p, center, skill.area.radius, resolved as Monster) : [resolved as Monster];
+      monsters = area ? this.monstersAround(p, center, area.radius, resolved as Monster) : [resolved as Monster];
     } else {
-      allies = skill.area ? this.playersAround(center, skill.area.radius) : [resolved as Player];
+      allies = area ? this.partyAround(p, center, area.radius) : [resolved as Player];
     }
+    const chargeFrom = distance(p.pos, resolved.pos);
+    for (const effect of def.effects) this.applyEffect(p, skill, level, effect, monsters, allies, resolved, { chargeFrom, spheresUsed });
+  }
 
-    const d = p.stats.derived;
+  /** Effet d'une compétence sur ses destinataires. */
+  private applyEffect(
+    p: Player,
+    skill: SkillDef,
+    level: number,
+    effect: SkillEffect,
+    monsters: Monster[],
+    allies: Player[],
+    resolved: Player | Monster,
+    ctx: { chargeFrom: number; spheresUsed: number },
+  ): void {
     const alive = (m: Monster) => m.respawnAt === null && m.hp > 0;
     const ticksOf = (durationMs: number) => Math.max(1, Math.round(durationMs / EFFECT_TICK_MS));
     const heal = (factor: number) => healAmount(p.data.level, p.stats.attributes.int, factor);
-
-    for (const effect of skill.effects) {
-      switch (effect.kind) {
-        case "damage": {
-          let dealt = 0;
-          const type = this.damageType(p, effect.type);
-          for (const m of monsters) {
-            if (!alive(m)) continue;
-            if (type === "magic") {
-              const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m, p) }, this.rng);
-              dealt += this.damageMonster(m, p, amount, skill.id);
-              continue;
-            }
-            const out = this.guardBlocks(m)
-              ? ({ result: "miss", perfect: false } as const)
-              : physicalAttack(
-                  this.playerAttacker(p),
-                  this.monsterDefender(m),
-                  { ratioPct: effect.pct, basic: !!skill.basic, sizePct: this.sizePctOn(m, p), multiplierPct: this.elementPctOn(m, p, true) },
-                  this.rng,
-                );
-            if (out.result === "miss") {
-              this.engage(m, p);
-              this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
-            } else {
-              dealt += this.damageMonster(m, p, out.amount, skill.id, out.crit);
-            }
-          }
-          if (effect.lifesteal && dealt > 0) {
-            const amount = Math.round((dealt * effect.lifesteal.pct) / 100);
-            const healed = effect.lifesteal.radius ? this.playersAround(p.pos, effect.lifesteal.radius) : [p];
-            for (const a of healed) this.healPlayer(a, amount, p.id, skill.id);
-          }
-          break;
+    switch (effect.kind) {
+      case "damage": {
+        const targets = monsters.filter(alive);
+        for (const m of targets) this.skillHit(p, skill, level, effect, m, targets.length, ctx);
+        return;
+      }
+      case "dot": {
+        const ticks = ticksOf(effect.durationMs);
+        const d = p.stats.derived;
+        const element = effect.element ?? skill.element ?? (effect.type === "physical" ? this.weaponElement(p) : "neutral");
+        let total: number;
+        if (effect.type === "fixed") {
+          // Discordance : +3 par coup par niveau de Leçon de lyre (10 coups).
+          total = (effect.flat ?? 0) + (skill.id === "dissonance" ? 30 * skillLevel(p.data, "lyre_lesson") : 0);
+        } else {
+          const base = effect.type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
+          total = (base * (effect.pct ?? 0)) / 100;
         }
-        case "dot": {
-          const ticks = ticksOf(effect.durationMs);
-          // Total avant défense : ATK de statut + ATK d'arme moyenne, ou MATK moyenne, × ratio.
-          const type = this.damageType(p, effect.type);
-          const base = type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
-          const perTick = (base * effect.pct) / 100 / ticks;
-          for (const m of monsters) {
-            if (!alive(m)) continue;
-            // Le lanceur l'engage comme une frappe (attribution, riposte).
-            this.engage(m, p);
-            m.dots = m.dots.filter((x) => !(x.skill === skill.id && x.source === p.id));
-            m.dots.push({
-              skill: skill.id,
-              source: p.id,
-              type,
-              perTick,
-              ticksLeft: ticks,
-              nextTickAt: this.time + EFFECT_TICK_MS / 1000,
-            });
-          }
-          break;
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          // Le lanceur l'engage comme une frappe (attribution, riposte).
+          this.engage(m, p);
+          m.dots = m.dots.filter((x) => !(x.skill === skill.id && x.source === p.id));
+          m.dots.push({ skill: skill.id, source: p.id, type: effect.type, element, perTick: total / ticks, ticksLeft: ticks, nextTickAt: this.time + EFFECT_TICK_MS / 1000 });
         }
-        case "debuff":
-          for (const m of monsters) {
-            if (!alive(m)) continue;
-            m.debuffs = m.debuffs.filter((x) => x.skill !== skill.id);
-            m.debuffs.push({ skill: skill.id, stat: effect.stat, pct: effect.pct, until: this.time + effect.durationMs / 1000 });
+        return;
+      }
+      case "debuff":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          this.engage(m, p);
+          if (effect.chancePct !== undefined && this.rng() * 100 >= effect.chancePct) {
+            this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+            continue;
           }
-          break;
-        case "heal": {
-          const amount = heal(effect.factor);
-          for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
-          break;
+          m.debuffs = m.debuffs.filter((x) => !(x.skill === skill.id && x.stat === effect.stat));
+          m.debuffs.push({ skill: skill.id, stat: effect.stat, pct: effect.pct, until: this.time + effect.durationMs / 1000 });
         }
-        case "hot": {
-          const ticks = ticksOf(effect.durationMs);
-          const perTick = heal(effect.factor) / ticks;
-          for (const a of allies) {
-            if (a.respawnAt !== null) continue;
-            a.hots = a.hots.filter((h) => h.skill !== skill.id);
-            a.hots.push({
-              skill: skill.id,
-              source: p.id,
-              perTick,
-              ticksLeft: ticks,
-              nextTickAt: this.time + EFFECT_TICK_MS / 1000,
-              until: this.time + effect.durationMs / 1000,
-            });
-            a.selfDirty = true;
-          }
-          break;
+        return;
+      case "ailment":
+        for (const m of monsters) if (alive(m)) this.inflict(p, m, effect.ailment, effect.chancePct, effect.durationMs);
+        return;
+      case "taunt":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          this.engage(m, p);
+          m.aggroTarget = p.id;
         }
-        case "buff": {
-          for (const a of allies) {
-            if (a.respawnAt !== null) continue;
-            a.buffs = a.buffs.filter((b) => !(b.skill === skill.id && b.stat === effect.stat));
-            a.buffs.push({ skill: skill.id, stat: effect.stat, amount: effect.amount, until: this.time + effect.durationMs / 1000 });
-            this.refreshStats(a);
-          }
-          break;
+        return;
+      case "heal": {
+        const amount = effect.flat ?? heal(effect.factor ?? 0);
+        for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
+        return;
+      }
+      case "hot": {
+        const ticks = ticksOf(effect.durationMs);
+        const perTick = effect.flat ?? heal(effect.factor ?? 0) / ticks;
+        for (const a of allies) {
+          if (a.respawnAt !== null) continue;
+          a.hots = a.hots.filter((h) => h.skill !== skill.id);
+          a.hots.push({ skill: skill.id, source: p.id, perTick, ticksLeft: ticks, nextTickAt: this.time + EFFECT_TICK_MS / 1000, until: this.time + effect.durationMs / 1000 });
+          a.selfDirty = true;
         }
+        return;
+      }
+      case "buff":
+        for (const a of allies) this.applyBuff(p, skill, effect, a);
+        return;
+      case "knockback":
+        for (const m of monsters) if (alive(m) && !m.type.boss) this.knockback(m, p.pos, effect.tiles);
+        return;
+      case "summon":
+        this.summon(p, effect.companion, effect.durationMs, level);
+        return;
+      case "steal":
+        for (const m of monsters) if (alive(m)) this.steal(p, m, effect.chancePct);
+        return;
+      case "mug":
+        for (const m of monsters) {
+          if (!alive(m) || m.mugged) continue;
+          this.engage(m, p);
+          if (this.rng() * 100 >= effect.chancePct) continue;
+          m.mugged = true;
+          const coins = 1 + Math.floor(this.rng() * m.type.level * effect.perLevel);
+          p.data.currency += coins;
+          p.selfDirty = true;
+          this.outbox.push({ to: p.id, msg: { t: "loot", items: [], from: m.id } });
+        }
+        return;
+      case "resurrect":
+        for (const a of allies) {
+          if (a.respawnAt === null) continue;
+          a.respawnAt = null;
+          a.hp = Math.max(1, Math.floor((this.maxHpOf(a) * effect.hpPct) / 100));
+          a.selfDirty = true;
+          this.events.push({ t: "event", kind: "respawn", target: a.id });
+        }
+        return;
+      case "barrier":
+        for (const a of allies) {
+          if (a.respawnAt !== null) continue;
+          a.barrier = { hp: Math.floor((this.maxHpOf(a) * effect.hpPct) / 100), hits: effect.hits, until: this.time + effect.durationMs / 1000 };
+          a.buffs = a.buffs.filter((b) => b.skill !== skill.id);
+          a.buffs.push({ skill: skill.id, amount: a.barrier.hp, until: a.barrier.until, source: p.id });
+          a.selfDirty = true;
+        }
+        return;
+      case "mark":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          this.engage(m, p);
+          m.marked = true;
+        }
+        return;
+      case "hide": {
+        p.hiddenUntil = this.time + effect.durationMs / 1000;
+        p.hiddenMove = effect.move;
+        p.autoPath = null;
+        // Les monstres qui le poursuivaient le perdent, sauf ceux qui voient l'invisible (insectes, démons).
+        for (const m of this.monsters.values()) if (m.aggroTarget === p.id && !this.seesHidden(m)) this.loseTarget(m);
+        p.selfDirty = true;
+        return;
+      }
+      case "spheres":
+        p.spheres = Math.min(effect.max, p.spheres + effect.count);
+        p.spheresUntil = this.time + 600;
+        this.refreshStats(p);
+        return;
+      case "devotion":
+        for (const a of allies) {
+          if (a === p || a.respawnAt !== null) continue;
+          a.devotion = { by: p.id, until: this.time + effect.durationMs / 1000, range: effect.range };
+          a.buffs = a.buffs.filter((b) => b.skill !== skill.id);
+          a.buffs.push({ skill: skill.id, amount: 0, until: a.devotion.until, source: p.id });
+          a.selfDirty = true;
+        }
+        return;
+      case "dispel":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          this.engage(m, p);
+          if (this.rng() * 100 >= effect.chancePct) continue;
+          m.guardUntil = 0;
+          m.hasteUntil = 0;
+          // Les renforcements (montants négatifs) disparaissent aussi.
+          m.debuffs = m.debuffs.filter((d) => d.pct >= 0);
+        }
+        return;
+      case "cure":
+        // États des joueurs : contrat 2.11.
+        return;
+      case "charge":
+        if (resolved.kind === "monster") this.chargeTo(p, resolved);
+        return;
+      case "potion": {
+        const potion = this.weakestPotion(p);
+        if (!potion) return;
+        consumeOne(p.data, potion.uid);
+        p.inventoryDirty = true;
+        const amount = Math.floor((potion.def.heal * (effect.pct + p.passives.potionPct)) / 100);
+        for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
+        return;
       }
     }
   }
 
-  /** Type de dégâts effectif : `auto` = magique si la MATK moyenne dépasse l'ATK (statut + arme). */
-  private damageType(p: Player, type: DamageType): "physical" | "magic" {
-    if (type !== "auto") return type;
+  /** Renfort sur un allié : montant (fixe, échelle d'attribut du lanceur, part d'un attribut de base de l'allié). */
+  private applyBuff(p: Player, skill: SkillDef, e: BuffEffect, a: Player): void {
+    if (a.respawnAt !== null) return;
+    if (e.chancePct !== undefined && this.rng() * 100 >= e.chancePct) {
+      this.events.push({ t: "event", kind: "miss", target: a.id, source: p.id, skill: skill.id });
+      return;
+    }
+    let amount = a !== p && e.partyAmount !== undefined ? e.partyAmount : (e.amount ?? 0);
+    if (e.scale) amount += Math.floor(p.stats.attributes[e.scale.attr] / e.scale.per);
+    if (e.lesson) amount += e.lesson * skillLevel(p.data, "lyre_lesson");
+    if (e.ofBase) amount = Math.floor((a.data.attributes[e.ofBase.attr] * e.ofBase.pct) / 100);
+    // Un seul chant par lanceur : le nouveau remplace les autres.
+    if (skill.song) a.buffs = a.buffs.filter((b) => !(b.song && b.source === p.id && b.skill !== skill.id));
+    a.buffs = a.buffs.filter((b) => !(b.skill === skill.id && b.stat === e.stat && b.flag === e.flag));
+    const buff: Buff = { skill: skill.id, amount, until: this.time + e.durationMs / 1000, source: p.id };
+    if (e.stat) buff.stat = e.stat;
+    if (e.flag) buff.flag = e.flag;
+    if (e.element) buff.element = e.element;
+    if (e.weapons) buff.weapons = e.weapons;
+    if (skill.song) buff.song = true;
+    a.buffs.push(buff);
+    if (e.flag === "poison_react") a.poisonReactLeft = amount;
+    this.refreshStats(a);
+  }
+
+  /** Un coup de compétence (ou d'un déclenchement) sur un monstre. */
+  private skillHit(
+    p: Player,
+    skill: SkillDef,
+    level: number,
+    e: DamageEffect,
+    m: Monster,
+    targets: number,
+    ctx: { chargeFrom: number; spheresUsed: number },
+  ): void {
+    // Ne blesse que certaines races (Jugement de Forseti).
+    if (e.onlyRaces && !e.onlyRaces.includes(m.type.race)) {
+      this.engage(m, p);
+      this.events.push({ t: "event", kind: "damage", target: m.id, source: p.id, amount: 0, skill: skill.id });
+      return;
+    }
+    let hits = e.hitsBySize ? e.hitsBySize[m.type.size] : (e.hits ?? 1);
+    // Volée de plumes : un coup par plume consommée, au plus le niveau.
+    if (skill.id === "feather_volley") hits = Math.max(1, Math.min(hits, ctx.spheresUsed));
+    let pct = e.pct ?? 100;
+    if (e.strVsRaces?.races.includes(m.type.race)) pct += e.strVsRaces.pctPerStr * p.stats.attributes.str;
+    if (e.formula === "charge") pct = 100 + 100 * Math.floor(ctx.chargeFrom / 3);
+    if (e.formula === "satchel") pct = 150 + Math.floor((100 * p.data.inventory.length) / Math.max(1, inventorySlotsOf(p.data)));
+    const boost = p.passives.skillBoost.get(skill.id);
+    if (boost) pct = Math.floor((pct * (100 + boost.pct)) / 100);
+    const element = e.element ?? skill.element ?? (e.type === "physical" ? this.weaponElement(p) : "neutral");
+    const multiplier = this.elementPctOn(m, p, element);
     const d = p.stats.derived;
-    return (d.matkMin + d.matkMax) / 2 > d.atk + d.weaponAtk ? "magic" : "physical";
+    for (let i = 0; i < hits && m.respawnAt === null && m.hp > 0; i++) {
+      let amount = 0;
+      let crit = false;
+      if (e.type === "fixed") {
+        amount = this.fixedDamage(p, e, level);
+        amount = Math.floor((amount * multiplier) / 100);
+      } else if (e.type === "magic") {
+        amount = magicAttack(d, this.monsterDefender(m), { ratioPct: pct, multiplierPct: multiplier }, this.rng);
+      } else {
+        if (this.guardBlocks(m)) {
+          this.engage(m, p);
+          this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+          continue;
+        }
+        const defender = this.monsterDefender(m);
+        let ratio = pct;
+        if (e.byDef) {
+          // Coup de Brynhild : × (DEF + VIT) / 50, sans DEF.
+          ratio = Math.floor((ratio * Math.max(1, defender.def + defender.attributes.vit)) / 50);
+        }
+        const noDef = e.ignoreDef || e.byDef ? { ...defender, def: 0, defSoft: e.byDef ? 0 : defender.defSoft } : defender;
+        const attacker = this.playerAttacker(p);
+        if (e.flat && attacker.kind === "player") attacker.atk += e.flat;
+        const out = physicalAttack(
+          attacker,
+          noDef,
+          {
+            ratioPct: ratio,
+            basic: false,
+            canMiss: true,
+            hitBonus: (e.hitPct ?? 0) + (boost?.hitPct ?? 0),
+            sizePct: this.sizePctOn(m, p),
+            multiplierPct: multiplier,
+          },
+          this.rng,
+        );
+        if (out.result === "miss") {
+          this.engage(m, p);
+          this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+          continue;
+        }
+        amount = out.amount;
+        crit = out.crit;
+        if (e.addMatk) amount += magicAttack(d, defender, { ratioPct: pct, multiplierPct: multiplier }, this.rng);
+        // ATK de maîtrise contre la race (Fléau des bêtes, des draugar) : après la DEF.
+        amount += p.passives.raceAtk[m.type.race] ?? 0;
+      }
+      if (e.split && targets > 1) amount = Math.max(1, Math.floor(amount / targets));
+      this.damageMonster(m, p, amount, skill.id, crit);
+    }
+  }
+
+  /** Dégâts fixes (sans défense) : `flat`, ou formule de la compétence. */
+  private fixedDamage(p: Player, e: DamageEffect, level: number): number {
+    const a = p.stats.attributes;
+    switch (e.formula) {
+      case "land_trap":
+        return Math.floor(level * (a.dex + 75) * (1 + a.int / 100));
+      case "claymore_trap":
+        return Math.floor(level * (a.dex / 2 + 75) * (2 + a.int / 100));
+      case "raven":
+        return Math.floor((Math.floor(a.dex / 10) + Math.floor(a.int / 2) + p.passives.ravenAtk + 40) * 2);
+      case "asura":
+        return (p.stats.derived.atk + p.stats.derived.weaponAtk) * 8 + 250 + 150 * level;
+      default:
+        return e.flat ?? 0;
+    }
+  }
+
+  /**
+   * Attaque normale d'un joueur : déclenchements (triple coup, double frappe, second coup à la dague, Galdr
+   * spontané, corbeau, Mains lestes), compétence copiée (Mimétisme de Loki), puis enchaînements.
+   */
+  private basicAttack(p: Player, m: Monster, opts: { forceCrit?: boolean } = {}): void {
+    const weapon = p.data.equipment.weapon?.equip?.weapon?.type;
+    const fits = (ws?: WeaponType[]) => !ws || (!!weapon && ws.includes(weapon));
+    let hits = 1;
+    let pct = 100;
+    let element: Element | undefined;
+    let chain: SkillId | undefined;
+    if (p.mimic) {
+      hits = p.mimic.hits;
+      pct = p.mimic.ratioPct;
+      element = p.mimic.element;
+      p.mimic = null;
+    } else if (!opts.forceCrit) {
+      // Un seul remplacement : le premier déclenchement réussi (dans l'ordre des compétences apprises).
+      for (const proc of p.passives.procs) {
+        if (proc.hits === undefined || !fits(proc.weapons)) continue;
+        if (this.rng() * 100 >= this.procChance(p, proc.chancePct)) continue;
+        hits = proc.hits;
+        pct = (proc.pct ?? 100 * proc.hits) / proc.hits;
+        chain = proc.chain;
+        break;
+      }
+    }
+    for (let i = 0; i < hits && m.respawnAt === null && m.hp > 0; i++) this.basicHit(p, m, pct, element, opts.forceCrit && i === 0);
+    // Second coup (Ambidextrie) et autres déclenchements.
+    for (const proc of p.passives.procs) {
+      if (m.respawnAt !== null || m.hp <= 0) break;
+      if (!fits(proc.weapons) || proc.hits !== undefined) continue;
+      if (this.rng() * 100 >= this.procChance(p, proc.chancePct)) continue;
+      if (proc.extraPct !== undefined) this.basicHit(p, m, proc.extraPct, element, false);
+      if (proc.steal) this.steal(p, m, 4 + 6 * skillLevel(p.data, "pilfer"));
+      if (proc.cast) this.castProc(p, m, proc.cast, proc.maxLevel);
+    }
+    // Enchaînements de la Valkyrie : Göndul après un triple coup, puis Hrist (une plume).
+    while (chain && m.respawnAt === null && m.hp > 0) {
+      const next = SKILLS_BY_ID.get(chain);
+      chain = undefined;
+      const lv = next ? this.levelOf(p, next) : 0;
+      if (!next || lv === 0 || this.needsMet(p, next, next.levels[lv - 1]!) !== "ok") break;
+      this.applySkill(p, next, lv, m, true);
+      if (next.id === "gondul_chain") chain = "hrist_finish";
+    }
+  }
+
+  private procChance(p: Player, chance: number | "luk"): number {
+    return chance === "luk" ? p.stats.attributes.luk * 0.3 : chance;
+  }
+
+  /** Déclenchement d'une compétence apprise (Galdr spontané : une rune de trait ; corbeau). */
+  private castProc(p: Player, m: Monster, ids: SkillId[], maxLevel?: number): void {
+    const learned = ids.map((id) => SKILLS_BY_ID.get(id)!).filter((s) => this.levelOf(p, s) > 0);
+    if (learned.length === 0) return;
+    const skill = learned[Math.floor(this.rng() * learned.length)]!;
+    let level = this.levelOf(p, skill);
+    if (maxLevel) level = Math.min(level, maxLevel);
+    // Corbeau : niveau borné par le métier, comme Ragnarok ((métier + 9) / 10).
+    if (skill.id === "huginn_strike") {
+      if (!p.passives.raven) return;
+      level = Math.min(level, Math.floor((jobLevel(p.data, p.data.job) + 9) / 10));
+    }
+    if (level > 0) this.applySkill(p, skill, level, m, true);
+  }
+
+  /** Un coup d'attaque normale (peut rater, être critique). */
+  private basicHit(p: Player, m: Monster, pct: number, element: Element | undefined, forceCrit = false): void {
+    const multiplier = this.elementPctOn(m, p, element ?? this.weaponElement(p));
+    const out = this.guardBlocks(m)
+      ? ({ result: "miss", perfect: false } as const)
+      : physicalAttack(
+          this.playerAttacker(p),
+          this.monsterDefender(m),
+          { ratioPct: pct, basic: true, forceCrit, sizePct: this.sizePctOn(m, p), multiplierPct: multiplier },
+          this.rng,
+        );
+    if (out.result === "miss") {
+      this.engage(m, p);
+      this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: BASIC_ATTACK });
+      return;
+    }
+    const mastery = p.passives.raceAtk[m.type.race] ?? 0;
+    this.damageMonster(m, p, out.amount + mastery, BASIC_ATTACK, out.crit);
+  }
+
+  /** Inflige un état : chance réduite par la stat de résistance du monstre ; les boss y sont insensibles. */
+  private inflict(p: Player, m: Monster, ailment: Ailment, chancePct: number, durationMs: number): void {
+    this.engage(m, p);
+    if (m.type.boss) return;
+    const st = monsterStats(m.type);
+    const resist =
+      ailment === "freeze" || ailment === "stone" ? st.mdef : ailment === "sleep" || ailment === "blind" ? st.attributes.int : ailment === "root" ? 0 : st.attributes.vit;
+    const chance = (chancePct * (100 - Math.min(100, resist))) / 100;
+    if (this.rng() * 100 >= chance) return;
+    m.ailments.set(ailment, { until: this.time + durationMs / 1000, source: p.id, nextTickAt: this.time + 1 });
+    if (DISABLING_AILMENTS.includes(ailment)) {
+      m.casting = null;
+      m.path = null;
+    }
+  }
+
+  private hasAilment(m: Monster, ailment: Ailment): boolean {
+    const a = m.ailments.get(ailment);
+    return !!a && a.until > this.time;
+  }
+
+  /** Larcin : un objet du butin du monstre (une seule fois par monstre). */
+  private steal(p: Player, m: Monster, chancePct: number): void {
+    this.engage(m, p);
+    if (m.stolen) return;
+    const chance = chancePct + (p.stats.attributes.dex - monsterStats(m.type).attributes.dex) / 2;
+    if (this.rng() * 100 >= chance) return;
+    const entries = (LOOT_TABLES[m.type.id] ?? []).filter((e) => e.item && !e.slotted);
+    const entry = entries[Math.floor(this.rng() * entries.length)];
+    if (!entry?.item) return;
+    m.stolen = true;
+    const { received, lost } = addItems(p.data, [createItem(entry.item, { quantity: 1 })]);
+    if (received.length > 0) p.inventoryDirty = true;
+    const msg: PrivateMessage = { t: "loot", items: received, from: m.id };
+    if (lost.length > 0) msg.lost = lost;
+    this.outbox.push({ to: p.id, msg });
+  }
+
+  /** Repousse un monstre loin de `from`, arrêté par les obstacles. */
+  private knockback(m: Monster, from: Vec2, tiles: number): void {
+    const dx = m.pos.x - from.x;
+    const dy = m.pos.y - from.y;
+    const len = Math.hypot(dx, dy) || 1;
+    m.pos = stepMovement(this.zone.info, m.pos, { x: dx / len, y: dy / len }, 1, tiles, config.monster.radius);
+    m.path = null;
+  }
+
+  /** Charge : le joueur fonce jusqu'au contact du monstre. */
+  private chargeTo(p: Player, m: Monster): void {
+    const d = distance(p.pos, m.pos);
+    if (d <= 1) return;
+    const dir = { x: (m.pos.x - p.pos.x) / d, y: (m.pos.y - p.pos.y) / d };
+    p.pos = stepMovement(this.zone.info, p.pos, dir, 1, d - 1);
+    p.autoPath = null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Compagnons
+  // -------------------------------------------------------------------------
+
+  /** Invoque un compagnon (un seul de chaque type par joueur : le nouveau remplace l'ancien). */
+  private summon(p: Player, type: CompanionType, durationMs: number, level: number): void {
+    for (const c of this.companions.values()) if (c.owner === p.id && c.type === type) this.companions.delete(c.id);
+    const id = `c${this.nextCompanionId++}`;
+    this.companions.set(id, {
+      id,
+      kind: "companion",
+      type,
+      owner: p.id,
+      pos: { x: p.pos.x + 0.6, y: p.pos.y + 0.6 },
+      facing: p.facing,
+      until: this.time + durationMs / 1000,
+      nextAttackAt: this.time + 1,
+      level,
+    });
+    if (!this.isValidPosition(this.companions.get(id)!.pos)) this.companions.get(id)!.pos = { ...p.pos };
+  }
+
+  private dismissCompanions(owner: EntityId): void {
+    for (const c of [...this.companions.values()]) if (c.owner === owner) this.companions.delete(c.id);
+  }
+
+  /**
+   * Golem : suit son maître et frappe sa cible (ou ce qui l'attaque), toutes les 1,5 s : 10 + 3 × niveau.
+   * Plante : immobile, frappe le monstre libre le plus proche à 3 tuiles toutes les 2 s : (50 + 10 × niveau) % de
+   * l'ATK du maître. Les monstres ne visent pas les compagnons.
+   */
+  private updateCompanion(c: Companion): void {
+    const owner = this.players.get(c.owner);
+    if (!owner || owner.respawnAt !== null || this.time >= c.until) {
+      this.companions.delete(c.id);
+      return;
+    }
+    const golem = c.type === "clay_golem";
+    const reach = golem ? MELEE_RANGE : 3;
+    let target: Monster | undefined;
+    if (golem) {
+      const wanted = owner.focus ?? owner.autoTarget;
+      target = wanted ? this.monsters.get(wanted) : undefined;
+      if (!this.isAlive(target)) target = [...this.monsters.values()].find((m) => this.isAlive(m) && m.aggroTarget === owner.id);
+    } else {
+      let best = Infinity;
+      for (const m of this.monsters.values()) {
+        if (!this.isAlive(m) || !this.freeFor(m, owner)) continue;
+        const d = distance(c.pos, m.pos);
+        if (d <= reach && d < best && (m.taggedBy !== null || m.aggroTarget !== null)) {
+          best = d;
+          target = m;
+        }
+      }
+    }
+    if (golem) {
+      const goal = target && this.isAlive(target) ? target.pos : owner.pos;
+      const stopAt = target ? reach - 0.2 : 1.2;
+      const d = distance(c.pos, goal);
+      if (d > stopAt) {
+        const dir = { x: (goal.x - c.pos.x) / d, y: (goal.y - c.pos.y) / d };
+        c.pos = stepMovement(this.zone.info, c.pos, dir, TICK_SECONDS, PLAYER_SPEED, config.monster.radius);
+        c.facing = Math.atan2(dir.y, dir.x);
+      }
+      // Trop loin (porte, chemin bloqué) : il rejoint son maître.
+      if (distance(c.pos, owner.pos) > 12) c.pos = { ...owner.pos };
+    }
+    if (!target || !this.isAlive(target) || distance(c.pos, target.pos) > reach || this.time < c.nextAttackAt) return;
+    c.nextAttackAt = this.time + (golem ? 1.5 : 2);
+    c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
+    const base = golem
+      ? 10 + 3 * owner.data.level
+      : ((owner.stats.derived.atk + owner.stats.derived.weaponAtk) * (50 + 10 * c.level)) / 100;
+    const amount = Math.max(1, Math.floor((base * (100 + owner.passives.companionPct)) / 100));
+    this.damageMonster(target, owner, amount, golem ? "mokkurkalfi_call" : "carnivorous_sprout");
   }
 
   /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
@@ -1637,9 +2445,12 @@ export class World {
     return out;
   }
 
-  /** Joueurs vivants de la zone à `radius` tuiles au plus de `center`. */
-  private playersAround(center: Vec2, radius: number): Player[] {
-    return [...this.players.values()].filter((a) => a.respawnAt === null && distance(center, a.pos) <= radius);
+  /** Le lanceur et les membres vivants de son groupe à `radius` tuiles au plus de `center`. */
+  private partyAround(p: Player, center: Vec2, radius: number): Player[] {
+    const party = this.partyOf(p.id) ?? [p.id];
+    return [...this.players.values()].filter(
+      (a) => (a === p || party.includes(a.id)) && a.respawnAt === null && (a === p || distance(center, a.pos) <= radius),
+    );
   }
 
   /** Soigne un joueur, sans dépasser ses PV max. `always` : annonce même un soin nul (soin direct). */
@@ -1652,11 +2463,16 @@ export class World {
     this.events.push({ t: "event", kind: "heal", target: a.id, source, amount: healed, skill });
   }
 
-  /** Affaiblissement le plus fort d'une stat du monstre, en %. */
-  private monsterDebuffPct(m: Monster, stat: "attack" | "defense"): number {
-    let pct = 0;
-    for (const d of m.debuffs) if (d.stat === stat) pct = Math.max(pct, d.pct);
-    return pct;
+  /** Affaiblissement le plus fort d'une stat du monstre, moins son renforcement le plus fort, en % (au plus 90). */
+  private monsterDebuffPct(m: Monster, stat: "attack" | "defense" | "speed"): number {
+    let down = 0;
+    let up = 0;
+    for (const d of m.debuffs) {
+      if (d.stat !== stat) continue;
+      if (d.pct >= 0) down = Math.max(down, d.pct);
+      else up = Math.max(up, -d.pct);
+    }
+    return Math.min(90, down - up);
   }
 
   /** Soins sur la durée d'un joueur : un intervalle écoulé = un soin. */
@@ -1674,9 +2490,24 @@ export class World {
     if (p.hots.length !== before) p.selfDirty = true;
   }
 
-  /** Affaiblissements et dégâts sur la durée d'un monstre vivant. */
+  /** Affaiblissements, états et dégâts sur la durée d'un monstre vivant. */
   private tickMonsterEffects(m: Monster): void {
     if (m.debuffs.length > 0) m.debuffs = m.debuffs.filter((d) => d.until > this.time);
+    for (const [ailment, a] of m.ailments) {
+      if (a.until <= this.time) {
+        m.ailments.delete(ailment);
+        continue;
+      }
+      // Poison, saignement : 1 % des PV max + 2 chaque seconde (jamais mortel pour le poison, comme Ragnarok).
+      if ((ailment === "poison" || ailment === "bleed") && this.time >= a.nextTickAt && m.respawnAt === null) {
+        a.nextTickAt += 1;
+        const source = this.players.get(a.source);
+        if (!source) continue;
+        let amount = Math.floor(m.maxHp / 100) + 2;
+        if (ailment === "poison") amount = Math.min(amount, m.hp - 1);
+        if (amount > 0) this.damageMonster(m, source, amount, ailment === "poison" ? "viper_bite" : "acid_flask");
+      }
+    }
     if (m.dots.length === 0) return;
     for (const d of m.dots) {
       while (d.ticksLeft > 0 && this.time >= d.nextTickAt && m.respawnAt === null && m.hp > 0) {
@@ -1689,11 +2520,13 @@ export class World {
           break;
         }
         const def = this.monsterDefender(m);
-        const perTick = (d.perTick * this.elementPctOn(m)) / 100;
+        const perTick = (d.perTick * this.elementPctOn(m, source, d.element)) / 100;
         const raw =
-          d.type === "magic"
-            ? Math.floor((perTick * (100 - def.mdef)) / 100) - def.mdefSoft
-            : Math.floor((perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
+          d.type === "fixed"
+            ? Math.floor(perTick)
+            : d.type === "magic"
+              ? Math.floor((perTick * (100 - def.mdef)) / 100) - def.mdefSoft
+              : Math.floor((perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
         this.damageMonster(m, source, perTick <= 0 ? 0 : Math.max(1, raw), d.skill);
       }
     }
@@ -1704,6 +2537,13 @@ export class World {
   private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false): number {
     // Attribution au premier qui frappe ; les autres peuvent frapper sans rien gagner.
     this.engage(m, attacker);
+    // Marque des Nornes : ce coup fait double dégâts.
+    if (m.marked && amount > 0) {
+      m.marked = false;
+      amount *= 2;
+    }
+    // Un monstre endormi se réveille quand il est frappé.
+    if (amount > 0) m.ailments.delete("sleep");
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
     this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
@@ -1716,6 +2556,10 @@ export class World {
     m.hp = 0;
     m.debuffs = [];
     m.dots = [];
+    m.ailments.clear();
+    m.marked = false;
+    m.stolen = false;
+    m.mugged = false;
     m.respawnAt = this.time + m.type.respawnDelay;
     m.aggroTarget = null;
     m.path = null;
@@ -1735,8 +2579,10 @@ export class World {
     // XP : bonus de groupe puis parts égales, et le facteur de niveau de chacun.
     const n = sharers.length;
     const share = (m.type.xp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
+    const jobShare = (m.type.jobXp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
     for (const p of sharers) {
       this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
+      this.grantJobXp(p, Math.round(jobShare * xpFactor(p.data.level, m.type.level)));
       this.advanceHunt(p, m.type.id);
       // Quêtes journalières : celles du jour (données au besoin si minuit est passé).
       if (ensureQuests(p.data, this.now())) p.selfDirty = true;
@@ -1744,7 +2590,12 @@ export class World {
     }
     // Butin : chaque objet va à un membre proche tiré au sort.
     const byRecipient = new Map<Player, ItemInstance[]>();
-    for (const item of this.rollLoot(m.type.id)) {
+    const loot = this.rollLoot(m.type.id);
+    // Flair du nain : chance de tirer une seconde fois les composants.
+    if (owner.passives.lootPct > 0 && this.rng() * 100 < owner.passives.lootPct) {
+      loot.push(...this.rollLoot(m.type.id).filter((i) => i.kind === "material"));
+    }
+    for (const item of loot) {
       const p = n === 1 ? owner : sharers[Math.floor(this.rng() * n)]!;
       const list = byRecipient.get(p) ?? [];
       list.push(item);
@@ -1828,6 +2679,16 @@ export class World {
     for (const level of levels) this.events.push({ t: "event", kind: "level_up", target: p.id, level });
   }
 
+  /** XP de métier de la classe active ; chaque niveau de métier gagné est annoncé à la zone. */
+  grantJobXp(p: Player, amount: number): void {
+    if (amount <= 0) return;
+    const levels = addJobXp(p.data, amount);
+    p.selfDirty = true;
+    if (levels.length === 0) return;
+    this.refreshStats(p);
+    for (const level of levels) this.events.push({ t: "event", kind: "job_level_up", target: p.id, job: p.data.job, level });
+  }
+
   /** Tire le butin d'un type de monstre. */
   rollLoot(type: MonsterTypeId): ItemInstance[] {
     const out: ItemInstance[] = [];
@@ -1864,9 +2725,18 @@ export class World {
     return !!m && m.respawnAt === null && !m.hidden;
   }
 
+  /** Monstre dans la zone de chasse (rayon autour du point d'allumage, ou à portée sur place). Les quêtes chassent partout. */
+  private inHuntArea(p: Player, m: Monster): boolean {
+    if (p.data.quests.auto) return true;
+    const hunt = p.data.autoCombat.config.hunt;
+    if (hunt.mode === "radius") return distance(p.huntCenter, m.pos) <= hunt.tiles;
+    if (hunt.mode === "in_place") return distance(p.pos, m.pos) <= this.autoReach(p, this.autoSkillOrder(p));
+    return true;
+  }
+
   /**
    * Choix de la cible : le focus d'abord ; sinon la cible en cours si elle reste valable ;
-   * sinon un monstre qui attaque le joueur ; sinon le monstre autorisé le plus proche
+   * sinon un monstre qui attaque le joueur ; sinon le monstre autorisé le plus proche de la zone de chasse
    * qui n'est pas attribué à un autre joueur et n'est pas jugé inaccessible.
    */
   chooseTarget(p: Player): Monster | null {
@@ -1877,7 +2747,12 @@ export class World {
     const reachable = (m: Monster) => (p.unreachable.get(m.id) ?? 0) <= this.time;
 
     const current = p.autoTarget ? this.monsters.get(p.autoTarget) : undefined;
-    if (this.isAlive(current) && free(current) && reachable(current) && (this.allowedByConfig(p, current) || current.aggroTarget === p.id)) {
+    if (
+      this.isAlive(current) &&
+      free(current) &&
+      reachable(current) &&
+      (current.aggroTarget === p.id || (this.allowedByConfig(p, current) && this.inHuntArea(p, current)))
+    ) {
       return current;
     }
 
@@ -1894,7 +2769,7 @@ export class World {
     if (best) return best;
 
     const candidates = [...this.monsters.values()]
-      .filter((m) => this.isAlive(m) && free(m) && reachable(m) && this.allowedByConfig(p, m))
+      .filter((m) => this.isAlive(m) && free(m) && reachable(m) && this.allowedByConfig(p, m) && this.inHuntArea(p, m))
       .map((m) => ({ m, d: distance(p.pos, m.pos) }))
       .sort((a, b) => a.d - b.d);
     // Vérifie l'accès au plus proche ; un monstre inaccessible est écarté quelques secondes.
@@ -1905,12 +2780,13 @@ export class World {
     return null;
   }
 
-  /** Allié (soi compris) le plus blessé à portée, sous le seuil de soin automatique. */
+  /** Allié (soi compris : soi et son groupe) le plus blessé à portée, sous le seuil de soin automatique. */
   private woundedAlly(p: Player, range: number, skip: (a: Player) => boolean = () => false): Player | null {
     let best: Player | null = null;
     let bestRatio: number = config.auto.healBelow;
+    const party = this.partyOf(p.id) ?? [p.id];
     for (const ally of this.players.values()) {
-      if (ally.respawnAt !== null || skip(ally)) continue;
+      if (ally.respawnAt !== null || skip(ally) || (ally !== p && !party.includes(ally.id))) continue;
       if (ally !== p && distance(p.pos, ally.pos) > range) continue;
       const ratio = ally.hp / this.maxHpOf(ally);
       if (ratio < bestRatio) {
@@ -1921,9 +2797,82 @@ export class World {
     return best;
   }
 
+  /** Portée d'approche de l'auto-combat : la plus courte des compétences offensives de l'ordre utilisables, sinon l'attaque normale. */
+  private autoReach(p: Player, order: SkillDef[]): number {
+    const ranges: number[] = [];
+    for (const s of order) {
+      if (s.basic || s.target !== "enemy") continue;
+      const lv = this.levelOf(p, s);
+      const def = s.levels[lv - 1]!;
+      if (def.needs.weapons || def.needs.shield) {
+        if (this.needsMet(p, s, def) === "wrong_weapon") continue;
+      }
+      ranges.push(this.rangeOf(p, s, lv));
+    }
+    return ranges.length > 0 ? Math.min(...ranges) : this.rangeOf(p, SKILLS_BY_ID.get(BASIC_ATTACK)!, 1);
+  }
+
+  /**
+   * Cible d'une compétence de soutien pour l'auto-combat, ou `null` s'il n'y a rien d'utile à faire maintenant.
+   * Soins sous le seuil ; renforts en combat s'ils manquent (sur soi, ou un membre du groupe pour les renforts
+   * d'allié) ; plumes qui manquent ; compagnon absent ; relève d'un membre mort ; cachette seulement si une autre
+   * compétence de l'ordre en a besoin.
+   */
+  private supportTarget(p: Player, skill: SkillDef, def: SkillLevelDef, order: SkillDef[], inCombat: boolean): Player | null {
+    const kinds = new Set(def.effects.map((e) => e.kind));
+    const range = this.rangeOf(p, skill, this.levelOf(p, skill));
+    const party = (this.partyOf(p.id) ?? [p.id]).map((id) => this.players.get(id)).filter((a): a is Player => !!a);
+    const near = (a: Player) => a === p || distance(p.pos, a.pos) <= range;
+    if (kinds.has("resurrect")) return party.find((a) => a.respawnAt !== null && near(a)) ?? null;
+    if (kinds.has("heal") || kinds.has("potion") || (kinds.has("hot") && !kinds.has("buff"))) {
+      const hasHot = (a: Player) => kinds.has("hot") && a.hots.some((h) => h.skill === skill.id);
+      if (skill.target === "self" && !def.area) return p.hp / this.maxHpOf(p) < config.auto.healBelow && !hasHot(p) ? p : null;
+      if (skill.target === "self") return this.woundedAlly(p, def.area!.radius, hasHot) ? p : null;
+      if (def.area) return this.woundedAlly(p, range, hasHot);
+      return this.woundedAlly(p, range, hasHot);
+    }
+    if (kinds.has("spheres")) {
+      const max = def.effects.find((e) => e.kind === "spheres")!;
+      return max.kind === "spheres" && p.spheres < max.max ? p : null;
+    }
+    if (kinds.has("summon")) {
+      const e = def.effects.find((x) => x.kind === "summon")!;
+      return e.kind === "summon" && ![...this.companions.values()].some((c) => c.owner === p.id && c.type === e.companion) ? p : null;
+    }
+    if (kinds.has("hide")) {
+      const wanted = order.some((s) => s !== skill && s.levels[Math.max(0, this.levelOf(p, s) - 1)]!.needs.hidden && this.skillReady(p, s));
+      return wanted && inCombat && !this.isHidden(p) ? p : null;
+    }
+    if (kinds.has("devotion")) return party.find((a) => a !== p && a.respawnAt === null && near(a) && !a.devotion) ?? null;
+    if (kinds.has("cure")) return null;
+    // Renforts : seulement en combat, sur qui ne l'a pas encore.
+    if (!inCombat) return null;
+    const lacks = (a: Player) => a.respawnAt === null && !a.buffs.some((b) => b.skill === skill.id && b.until > this.time);
+    if (skill.target === "self") return lacks(p) ? p : null;
+    return party.find((a) => near(a) && lacks(a)) ?? null;
+  }
+
+  /** Multiplicateur d'élément (%) d'une compétence élémentaire contre un monstre ; `null` sans élément propre. */
+  private skillElementPct(skill: SkillDef, target: Monster): number | null {
+    if (!skill.element) return null;
+    return elementModifier(skill.element, target.type.element, target.type.elementLevel);
+  }
+
+  /** Sort résisté par la cible alors que l'ordre d'auto-combat en offre un meilleur (ou sans aucun effet). */
+  private elementResisted(p: Player, skill: SkillDef, target: Monster, order: SkillDef[]): boolean {
+    const pct = this.skillElementPct(skill, target);
+    if (pct === null || pct >= 100) return false;
+    if (pct <= 0) return true;
+    return order.some((other) => {
+      if (other === skill || other.basic || other.target !== "enemy") return false;
+      const lv = other.levels[this.levelOf(p, other) - 1];
+      if (!lv?.effects.some((e) => e.kind === "damage" || e.kind === "dot")) return false;
+      return (this.skillElementPct(other, target) ?? 100) > pct;
+    });
+  }
+
   private autoAct(p: Player, dt: number): void {
     const order = this.autoSkillOrder(p);
-    if (order.length === 0) return;
 
     // Repos (Ragnarok) : sous `restBelowPct` des PV et sans monstre engagé, s'asseoir jusqu'à tous les PV.
     const restPct = p.data.autoCombat.config.restBelowPct;
@@ -1951,43 +2900,31 @@ export class World {
     }
     const inCombat = !!target && (target.aggroTarget === p.id || (target.taggedBy !== null && this.freeFor(target, p)));
 
-    // Première compétence disponible de l'ordre, dans les conditions où elle a un sens.
+    // Première compétence disponible de l'ordre, dans les conditions où elle a un sens ; l'attaque normale en dernier.
     for (const skill of order) {
       if (!this.skillReady(p, skill)) continue;
-      const kinds = skill.effects.map((e) => e.kind);
+      const level = this.levelOf(p, skill);
+      const def = skill.levels[level - 1]!;
+      if (this.needsMet(p, skill, def) !== "ok") continue;
       if (skill.target === "enemy") {
-        if (target && distance(p.pos, target.pos) <= skill.range) {
-          this.castSkill(p, skill, target);
-          return;
-        }
-      } else if (kinds.includes("heal") || (kinds.includes("hot") && !kinds.includes("buff"))) {
-        // Soin : sur soi sous le seuil, sinon sur l'allié le plus blessé à portée (ou dans la zone autour de soi).
-        const hasHot = (a: Player) => kinds.includes("hot") && a.hots.some((h) => h.skill === skill.id);
-        let ally: Player | null;
-        if (skill.target === "self" && !skill.area) {
-          ally = p.hp / this.maxHpOf(p) < config.auto.healBelow && !hasHot(p) ? p : null;
-        } else if (skill.target === "self") {
-          ally = this.woundedAlly(p, skill.area!.radius, hasHot) ? p : null;
-        } else {
-          ally = this.woundedAlly(p, skill.range, hasHot);
-        }
-        if (ally) {
-          this.castSkill(p, skill, ally);
-          return;
-        }
-      } else if (inCombat && !p.buffs.some((b) => b.skill === skill.id)) {
-        // Renfort : en combat, s'il n'est pas déjà actif sur soi.
-        this.castSkill(p, skill, p);
-        return;
+        if (!target || distance(p.pos, target.pos) > this.rangeOf(p, skill, level)) continue;
+        if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) continue;
+        // Élément : dans Ragnarok, le joueur choisit le sort selon le monstre. L'auto saute un sort que la cible
+        // résiste quand l'ordre en contient un d'un meilleur élément contre elle (et un sort sans effet toujours).
+        if (this.elementResisted(p, skill, target, order)) continue;
+        // Compétences sans dégâts (états, affaiblissements, marque) : pas deux fois sur le même monstre.
+        if (!def.effects.some((e) => e.kind === "damage" || e.kind === "dot") && this.alreadyAffected(target, skill, def)) continue;
+        if (this.castSkill(p, skill, target) === "ok") return;
+        continue;
       }
+      const ally = this.supportTarget(p, skill, def, order, inCombat);
+      if (ally && this.castSkill(p, skill, ally) === "ok") return;
     }
 
-    // Aucune compétence lancée : s'approcher de la cible jusqu'à la plus courte portée des
-    // compétences offensives de l'ordre (une Valkyrie va au contact même avec un sort à distance).
-    if (!target) return;
-    const offensive = order.filter((s) => s.target === "enemy");
-    if (offensive.length === 0) return;
-    const reach = Math.min(...offensive.map((s) => s.range));
+    // Aucune compétence lancée : s'approcher de la cible jusqu'à la plus courte portée offensive de l'ordre.
+    if (!target || p.data.autoCombat.config.hunt.mode === "in_place" && !p.data.quests.auto) return;
+    if (this.hasFlag(p, "immobile") || (this.isHidden(p) && !p.hiddenMove)) return;
+    const reach = this.autoReach(p, order);
     const engage = Math.max(0.5, reach - config.auto.rangeMargin);
     if (distance(p.pos, target.pos) <= engage) {
       p.autoPath = null;
@@ -2003,7 +2940,19 @@ export class World {
       }
     }
     // Avance, mais s'arrête dès qu'on est à portée.
-    this.followPath(p, p.autoPath, PLAYER_SPEED, dt, () => distance(p.pos, target.pos) <= engage);
+    this.followPath(p, p.autoPath, this.playerSpeed(p), dt, () => distance(p.pos, target.pos) <= engage);
+  }
+
+  /** Le monstre porte déjà l'effet de cette compétence sans dégâts (affaiblissement, état, marque, provocation). */
+  private alreadyAffected(m: Monster, skill: SkillDef, def: SkillLevelDef): boolean {
+    for (const e of def.effects) {
+      if (e.kind === "debuff" && m.debuffs.some((d) => d.skill === skill.id && d.until > this.time)) return true;
+      if (e.kind === "ailment" && this.hasAilment(m, e.ailment)) return true;
+      if (e.kind === "mark" && m.marked) return true;
+      if (e.kind === "steal" && m.stolen) return true;
+      if (e.kind === "mug" && m.mugged) return true;
+    }
+    return false;
   }
 
   /**
@@ -2068,9 +3017,15 @@ export class World {
     this.events.push({ t: "event", kind: "respawn", target: m.id });
   }
 
-  /** Vitesse de déplacement, accélération comprise (tuiles/s). */
+  /** Vitesse de déplacement, accélération et ralentissements compris (tuiles/s). */
   private monsterSpeed(m: Monster): number {
-    return this.time < m.hasteUntil ? m.type.speed * (1 + m.hasteSpeedPct / 100) : m.type.speed;
+    const base = this.time < m.hasteUntil ? m.type.speed * (1 + m.hasteSpeedPct / 100) : m.type.speed;
+    return base * (1 - this.monsterDebuffPct(m, "speed") / 100);
+  }
+
+  /** Insectes et démons voient les joueurs cachés (Ragnarok), les boss aussi. */
+  private seesHidden(m: Monster): boolean {
+    return m.type.race === "insect" || m.type.race === "demon" || m.type.boss;
   }
 
   /** Oublie camouflage, garde, accélération et incantation (abandon, mort, réapparition). */
@@ -2081,12 +3036,13 @@ export class World {
     m.casting = null;
   }
 
-  /** Joueur vivant le plus proche à `range` tuiles au plus de `pos`. */
-  private nearestPlayer(pos: Vec2, range: number): Player | null {
+  /** Joueur vivant le plus proche à `range` tuiles au plus de `pos`, visible pour ce monstre. */
+  private nearestPlayer(pos: Vec2, range: number, m?: Monster): Player | null {
     let best: Player | null = null;
     let bestDist = range;
     for (const p of this.players.values()) {
       if (p.respawnAt !== null) continue;
+      if (m && this.isHidden(p) && !this.seesHidden(m)) continue;
       const d = distance(pos, p.pos);
       if (d <= bestDist) {
         best = p;
@@ -2118,6 +3074,10 @@ export class World {
     const radius = config.monster.radius;
     this.tickMonsterEffects(m);
     if (m.respawnAt !== null) return;
+    // Étourdi, gelé, pétrifié, endormi : n'agit plus.
+    if (DISABLING_AILMENTS.some((a) => this.hasAilment(m, a))) return;
+    const rooted = this.hasAilment(m, "root");
+    const silenced = this.hasAilment(m, "silence");
 
     // Incantation d'une compétence en cours : le monstre attend, puis la déclenche.
     if (m.casting) {
@@ -2130,7 +3090,7 @@ export class World {
 
     // Agressif : prend pour cible le joueur vivant le plus proche à portée de vue.
     if (m.aggroTarget === null && m.type.ai.aggressive) {
-      const prey = this.nearestPlayer(m.pos, m.type.viewRange);
+      const prey = this.nearestPlayer(m.pos, m.type.viewRange, m);
       if (prey) m.aggroTarget = prey.id;
     }
 
@@ -2140,6 +3100,7 @@ export class World {
       const lost =
         !target ||
         target.respawnAt !== null ||
+        (this.isHidden(target) && !this.seesHidden(m)) ||
         distance(m.pos, target.pos) > m.type.chaseRange;
       if (lost) {
         this.loseTarget(m);
@@ -2149,11 +3110,12 @@ export class World {
           m.path = null;
           m.facing = Math.atan2(target.pos.y - m.pos.y, target.pos.x - m.pos.x);
           if (this.time >= m.nextAttackAt) {
-            m.nextAttackAt = this.time + m.type.attackCooldown;
-            if (!this.tryMonsterSkill(m, "attack", target)) this.strikePlayer(m, target, null);
+            // Ralenti (Entraves de Loki, Complainte d'oubli) : attaque moins souvent.
+            m.nextAttackAt = this.time + m.type.attackCooldown / (1 - this.monsterDebuffPct(m, "speed") / 100);
+            if (silenced || !this.tryMonsterSkill(m, "attack", target)) this.strikePlayer(m, target, null);
           }
-        } else if (!m.type.ai.immobile) {
-          this.rollMonsterSkills(m, "chase", target);
+        } else if (!m.type.ai.immobile && !rooted) {
+          if (!silenced) this.rollMonsterSkills(m, "chase", target);
           if (m.casting) return;
           if (!m.path || m.path.length === 0 || this.time >= m.nextRepathAt) {
             m.path = findPath(this.zone.info, m.pos, target.pos, radius);
@@ -2165,8 +3127,8 @@ export class World {
       }
     }
 
-    this.rollMonsterSkills(m, "idle", null);
-    if (m.casting || m.type.ai.immobile) return;
+    if (!silenced) this.rollMonsterSkills(m, "idle", null);
+    if (m.casting || m.type.ai.immobile || rooted) return;
 
     // Errance : alterner marche au hasard et pause, sans trop s'éloigner.
     if (this.time >= m.wanderUntil) {
@@ -2251,24 +3213,44 @@ export class World {
   /**
    * Frappe d'un monstre sur un joueur. Attaque normale (`skill` nul) : HIT contre FLEE (moins de FLEE à plus
    * de 2 assaillants), esquive parfaite, élément neutre. Compétence : touche toujours, à son ratio et son élément.
+   * Défenses du joueur (contrat 2.10) : riposte (Riposte de Thrúd), blocage au bouclier, barrière, réductions
+   * (Manteau de seiðr, Mur de boucliers, races, éléments), renvoi de mêlée, protection d'un allié (Serment du gardien).
    */
   private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {
     // Attaquer révèle un monstre camouflé.
     m.hidden = false;
+    const melee = m.type.attackRange <= 2;
+    p.lastDamagedAt = this.time;
+    this.standUp(p);
+    // Riposte de Thrúd : pare une attaque normale de mêlée et riposte d'un coup critique.
+    if (!skill && melee && this.hasFlag(p, "counter")) {
+      p.buffs = p.buffs.filter((b) => b.flag !== "counter");
+      this.refreshStats(p);
+      this.events.push({ t: "event", kind: "blocked", target: p.id, source: m.id, skill: "thrud_counter" });
+      this.basicAttack(p, m, { forceCrit: true });
+      return;
+    }
+    // Rempart de chêne : chance de bloquer, bouclier porté.
+    if (p.stats.derived.blockPct > 0 && p.data.equipment.shield && this.rng() * 100 < p.stats.derived.blockPct) {
+      this.events.push({ t: "event", kind: "blocked", target: p.id, source: m.id, skill: "oak_wall" });
+      return;
+    }
     const attackElement = skill?.element ?? "neutral";
     let elementPct = elementModifier(attackElement, PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
     if (elementPct <= 0) return;
     // Âmes portées : dégâts reçus réduits selon la race du monstre et l'élément de la frappe.
-    const fromRace = Math.min(100, p.souls.reduceFromRace[m.type.race] ?? 0);
-    const fromElement = Math.min(100, p.souls.reduceFromElement[attackElement] ?? 0);
+    const fromRace = Math.min(100, (p.souls.reduceFromRace[m.type.race] ?? 0) + (p.passives.raceDamage[m.type.race] ?? 0));
+    const fromElement = Math.min(100, (p.souls.reduceFromElement[attackElement] ?? 0) + (p.passives.elementResist[attackElement] ?? 0));
     elementPct = Math.floor((((elementPct * (100 - fromRace)) / 100) * (100 - fromElement)) / 100);
     const st = monsterStats(m.type);
     const keep = 1 - this.monsterDebuffPct(m, "attack") / 100;
+    // Aveuglé : HIT réduit d'un quart (Ragnarok).
+    const blind = this.hasAilment(m, "blind") ? 0.75 : 1;
     const attacker: PhysicalAttacker = {
       kind: "monster",
       atkMin: Math.floor(st.atkMin * keep),
       atkMax: Math.floor(st.atkMax * keep),
-      hit: st.hit,
+      hit: Math.floor(st.hit * blind),
     };
     let attackers = 0;
     for (const o of this.monsters.values()) if (o.respawnAt === null && o.aggroTarget === p.id) attackers++;
@@ -2279,19 +3261,154 @@ export class World {
       { ratioPct: skill?.ratioPct ?? 100, basic: skill === null, multiplierPct: elementPct, flee: fleeUnderPressure(defender.flee, attackers) },
       this.rng,
     );
-    p.lastDamagedAt = this.time;
-    this.standUp(p);
     if (out.result === "miss") {
       this.events.push({ t: "event", kind: "miss", target: p.id, source: m.id, ...(out.perfect ? { perfect: true as const } : {}) });
       return;
     }
-    const amount = Math.min(out.amount, Math.ceil(p.hp));
-    p.hp -= amount;
-    this.events.push({ t: "event", kind: "damage", target: p.id, source: m.id, amount });
-    if (p.hp <= 0) this.killPlayer(p, m.id);
+    let amount = out.amount;
+    // Réductions : toutes les frappes, puis à distance, puis Protection de Frigg (fixe, morts-vivants et démons).
+    amount = Math.floor((amount * (100 - p.stats.derived.damageReductionPct)) / 100);
+    if (!melee) amount = Math.floor((amount * (100 - p.stats.derived.rangedReductionPct)) / 100);
+    amount = Math.max(1, amount - (p.passives.raceReduce[m.type.race] ?? 0));
+    // Mimétisme de Loki : la compétence d'attaque subie est copiée pour l'attaque normale suivante.
+    if (skill && p.passives.mimic) p.mimic = { ratioPct: skill.ratioPct, hits: skill.hits, ...(skill.element ? { element: skill.element } : {}) };
+    // Serment du gardien : le protecteur encaisse à la place, s'il est vivant et assez près.
+    let victim = p;
+    if (p.devotion && p.devotion.until > this.time) {
+      const by = this.players.get(p.devotion.by);
+      if (by && by.respawnAt === null && distance(by.pos, p.pos) <= p.devotion.range) victim = by;
+    }
+    // Voile des dísir : la barrière absorbe d'abord.
+    if (victim.barrier && victim.barrier.until > this.time && victim.barrier.hits > 0) {
+      const absorbed = Math.min(amount, victim.barrier.hp);
+      victim.barrier.hp -= absorbed;
+      victim.barrier.hits--;
+      amount -= absorbed;
+      if (victim.barrier.hp <= 0 || victim.barrier.hits <= 0) {
+        victim.barrier = null;
+        victim.buffs = victim.buffs.filter((b) => b.skill !== "disir_veil");
+        victim.selfDirty = true;
+      }
+      if (amount <= 0) {
+        this.events.push({ t: "event", kind: "blocked", target: victim.id, source: m.id, skill: "disir_veil" });
+        return;
+      }
+    }
+    amount = Math.min(amount, Math.ceil(victim.hp));
+    victim.hp -= amount;
+    victim.lastDamagedAt = this.time;
+    this.events.push({ t: "event", kind: "damage", target: victim.id, source: m.id, amount });
+    // Bouclier de Svalinn : renvoie une part des dégâts de mêlée.
+    if (melee && victim.stats.derived.reflectPct > 0 && m.hp > 0) {
+      const back = Math.max(1, Math.floor((amount * victim.stats.derived.reflectPct) / 100));
+      this.damageMonster(m, victim, back, "svalinn_shield");
+    }
+    // Riposte venimeuse : une chance sur deux de riposter par une Morsure de vipère.
+    if (melee && victim.poisonReactLeft > 0 && this.hasFlag(victim, "poison_react") && m.hp > 0 && this.rng() < 0.5) {
+      victim.poisonReactLeft--;
+      const bite = SKILLS_BY_ID.get("viper_bite")!;
+      const lv = Math.max(1, this.levelOf(victim, bite));
+      this.applySkill(victim, bite, lv, m, true);
+    }
+    if (victim.hp <= 0) this.killPlayer(victim, m.id);
   }
 }
 
 function round3(v: number): number {
   return Math.round(v * 1000) / 1000;
+}
+
+/** Regroupe les passifs de la classe active pour la simulation. */
+function passiveSet(all: PassiveEffect[]): PassiveSet {
+  const out: PassiveSet = {
+    all,
+    procs: [],
+    raceAtk: {},
+    raceReduce: {},
+    raceDamage: {},
+    elementResist: {},
+    regenFlat: 0,
+    regenPermil: 0,
+    rangeBonus: [],
+    shopPct: 0,
+    currencyPct: 0,
+    potionPct: 0,
+    lootPct: 0,
+    ravenAtk: 0,
+    companionPct: 0,
+    raven: false,
+    mimic: false,
+    craftPct: { weapon: 0, armor: 0 },
+    skillBoost: new Map(),
+    lowHp: [],
+  };
+  const add = (into: Partial<Record<string, number>>, keys: readonly string[], v: number) => {
+    for (const k of keys) into[k] = (into[k] ?? 0) + v;
+  };
+  for (const e of all) {
+    switch (e.kind) {
+      case "proc":
+        out.procs.push(e);
+        break;
+      case "raceAtk":
+        add(out.raceAtk, e.races, e.atk);
+        break;
+      case "raceReduce":
+        add(out.raceReduce, e.races, e.flat);
+        break;
+      case "raceDamage":
+        add(out.raceDamage, e.races, e.pct);
+        break;
+      case "elementResist":
+        add(out.elementResist, [e.element], e.pct);
+        break;
+      case "regen":
+        out.regenFlat += e.flat;
+        out.regenPermil += e.maxHpPermil;
+        break;
+      case "range":
+        out.rangeBonus.push({ tiles: e.tiles, weapons: e.weapons });
+        break;
+      case "shopPct":
+        out.shopPct = Math.max(out.shopPct, e.pct);
+        break;
+      case "currencyPct":
+        out.currencyPct += e.pct;
+        break;
+      case "potionPct":
+        out.potionPct += e.pct;
+        break;
+      case "lootPct":
+        out.lootPct += e.pct;
+        break;
+      case "ravenAtk":
+        out.ravenAtk += e.flat;
+        break;
+      case "companionPct":
+        out.companionPct += e.pct;
+        break;
+      case "raven":
+        out.raven = true;
+        break;
+      case "mimic":
+        out.mimic = true;
+        break;
+      case "craftPct":
+        if (e.only !== "armor") out.craftPct.weapon += e.pct;
+        if (e.only !== "weapon") out.craftPct.armor += e.pct;
+        break;
+      case "skillBoost":
+        out.skillBoost.set(e.skill, { pct: e.pct, hitPct: e.hitPct });
+        break;
+      case "lowHp":
+        out.lowHp.push(e);
+        break;
+      case "stat":
+      case "inventory":
+        break;
+    }
+  }
+  // Remplacements d'abord dans l'ordre : triple coup avant double frappe.
+  out.procs.sort((a, b) => (b.hits ?? 0) - (a.hits ?? 0));
+  return out;
 }

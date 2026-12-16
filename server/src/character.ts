@@ -9,7 +9,11 @@ import { randomUUID } from "node:crypto";
 import type {
   Attribute,
   AutoCombatConfig,
-  Build,
+  BaseClass,
+  Evolution,
+  Job,
+  SkillTree,
+  TreeState,
   EquipLocation,
   EquipSlot,
   HuntProgress,
@@ -21,14 +25,16 @@ import type {
   StatKey,
   Vec2,
 } from "../../shared/protocol.ts";
-import { EQUIP_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
+import { BASIC_ATTACK, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
-import { buildCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
-import { BUILDS, MAX_LEVEL, xpToNext } from "./content/progression.ts";
+import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
+import { MAX_LEVEL, xpToNext } from "./content/progression.ts";
+import { requirementsMet, SKILLS_BY_ID, spentPoints, treeOf, treePoints, type PassiveEffect, type SkillDef } from "./content/skills.ts";
 import {
   baseAttributes,
   computePlayerStats,
+  jobBonus,
   raiseAttribute as raise,
   unspentPoints,
   type Attributes,
@@ -47,23 +53,27 @@ export interface CharacterData {
   hp: number;
   level: number;
   xp: number;
-  /** Build actif. `attributes`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
-  build: Build;
-  /** Attributs de base du build actif (1 à 99) ; les points restants s'en déduisent (`unspent`). */
+  /** Classe active. `attributes`, `skills`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  job: Job;
+  /** Classes débloquées : niveau et XP de métier. La classe active y figure toujours. */
+  jobs: Partial<Record<Job, JobProgress>>;
+  /** Attributs de base de la classe active (1 à 99) ; les points restants s'en déduisent (`unspent`). */
   attributes: Attributes;
+  /** Compétences apprises de la classe active, par arbre. */
+  skills: SkillAllocation;
   currency: number;
   huntCurrency: number;
   autoCombat: { enabled: boolean; config: AutoCombatConfig };
-  /** Objets portés par aucun build. */
+  /** Objets portés par aucune classe. */
   inventory: ItemInstance[];
-  /** Équipement du build actif. */
+  /** Équipement de la classe active. */
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   /**
-   * Préréglages des builds. Celui du build actif n'est à jour qu'après `syncActivePreset` :
-   * les champs actifs ci-dessus font foi pour lui.
+   * Préréglages des classes jouées. Celui de la classe active n'est à jour qu'après `syncActivePreset` :
+   * les champs actifs ci-dessus font foi pour elle.
    */
-  presets: Record<Build, BuildPreset>;
-  /** Objets portés par au moins un build inactif et pas par le build actif. */
+  presets: Partial<Record<Job, JobPreset>>;
+  /** Objets portés par au moins une classe inactive et pas par la classe active. */
   wardrobe: ItemInstance[];
   /** Paliers de chasse : progression par type de monstre. */
   hunts: Record<MonsterTypeId, HuntProgress>;
@@ -93,46 +103,65 @@ export interface StoredQuests {
   auto: boolean;
 }
 
-/** Préréglage d'un build : ses attributs, son ordre de compétences et son équipement (par uid). */
-export interface BuildPreset {
+/** Niveau et XP de métier d'une classe. */
+export interface JobProgress {
+  level: number;
+  xp: number;
+}
+
+/** Niveaux appris par arbre : `base` = arbre de la classe de départ, `evolution` = celui de l'évolution. */
+export interface SkillAllocation {
+  base: Record<SkillId, number>;
+  evolution: Record<SkillId, number>;
+}
+
+/** Préréglage d'une classe : attributs, compétences apprises, ordre d'auto-combat, équipement (par uid). */
+export interface JobPreset {
   attributes: Attributes;
+  skills: SkillAllocation;
   skillOrder: SkillId[];
   equipment: Partial<Record<EquipSlot, string>>;
 }
 
-/** Préréglage vierge d'un build : attributs à 1, tous ses points à répartir. */
-export function freshPreset(equipment: Partial<Record<EquipSlot, string>> = {}): BuildPreset {
-  return { attributes: baseAttributes(), skillOrder: [], equipment: { ...equipment } };
+export function emptySkills(): SkillAllocation {
+  return { base: {}, evolution: {} };
+}
+
+/** Préréglage vierge d'une classe : attributs à 1, tous ses points à répartir. */
+export function freshPreset(equipment: Partial<Record<EquipSlot, string>> = {}): JobPreset {
+  return { attributes: baseAttributes(), skills: emptySkills(), skillOrder: [], equipment: { ...equipment } };
 }
 
 /** Seuil de repos par défaut de l'auto-combat (s'asseoir sous 50 % des PV). */
 export const DEFAULT_REST_BELOW_PCT = 50;
 
 export function defaultAutoConfig(): AutoCombatConfig {
-  return { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT };
+  return { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" } };
 }
 
-/** Points d'attributs non dépensés du build actif. */
+/** Points d'attributs non dépensés de la classe active. */
 export function unspent(c: Pick<CharacterData, "level" | "attributes">): number {
   return unspentPoints(c.level, c.attributes);
 }
 
 /** Données d'un nouveau personnage. */
-export function newCharacterData(zone: string, pos: Vec2, build: Build): CharacterData {
+export function newCharacterData(zone: string, pos: Vec2, job: BaseClass): CharacterData {
   const data: CharacterData = {
     zone,
     pos: { ...pos },
     hp: 0,
     level: 1,
     xp: 0,
-    build,
+    job,
+    jobs: { [job]: { level: 1, xp: 0 } },
     attributes: baseAttributes(),
+    skills: emptySkills(),
     currency: 0,
     huntCurrency: 0,
     autoCombat: { enabled: false, config: defaultAutoConfig() },
     inventory: [],
     equipment: {},
-    presets: Object.fromEntries(BUILDS.map((b) => [b, freshPreset()])) as Record<Build, BuildPreset>,
+    presets: { [job]: freshPreset() },
     wardrobe: [],
     hunts: {},
     storage: [],
@@ -142,23 +171,23 @@ export function newCharacterData(zone: string, pos: Vec2, build: Build): Charact
   return data;
 }
 
-/** Arme de départ de chaque build (la plus simple de son type). */
-export const STARTER_WEAPON: Record<Build, ItemDefId> = {
-  bulwark: "ash_blade",
-  valkyrie: "ash_blade",
-  thunder: "oak_cudgel",
-  hunter: "ash_bow",
-  runecaster: "seidr_wand",
-  volva: "seidr_wand",
+/** Arme de départ de chaque classe de départ (la plus simple de son type). */
+export const STARTER_WEAPON: Record<BaseClass, ItemDefId> = {
+  guardian: "ash_blade",
+  archer: "ash_bow",
+  mage: "seidr_wand",
+  support: "oak_cudgel",
+  thief: "birch_knife",
+  merchant: "hand_axe",
 };
 
 /**
  * Nouveau joueur : comme le novice de Ragnarok qui reçoit son couteau, il démarre avec l'arme de
- * départ de son build, portée.
+ * départ de sa classe, portée.
  */
-export function starterCharacterData(zone: string, pos: Vec2, build: Build): CharacterData {
-  const data = newCharacterData(zone, pos, build);
-  data.equipment.weapon = createItem(STARTER_WEAPON[build]);
+export function starterCharacterData(zone: string, pos: Vec2, job: BaseClass): CharacterData {
+  const data = newCharacterData(zone, pos, job);
+  data.equipment.weapon = createItem(STARTER_WEAPON[job]);
   data.hp = computeStats(data).derived.maxHp;
   return data;
 }
@@ -170,7 +199,7 @@ export function addBonus(into: StatBonus, from: Partial<Record<StatKey, number>>
   return into;
 }
 
-/** Objets portés par le build actif, chacun une fois (un couvre-chef couvrant occupe plusieurs emplacements). */
+/** Objets portés par la classe active, chacun une fois (un couvre-chef couvrant occupe plusieurs emplacements). */
 export function wornItems(c: Pick<CharacterData, "equipment">): ItemInstance[] {
   const seen = new Set<string>();
   const out: ItemInstance[] = [];
@@ -185,11 +214,11 @@ export function wornItems(c: Pick<CharacterData, "equipment">): ItemInstance[] {
 }
 
 /**
- * Stats du build actif : attributs, équipement (bonus totaux : raffinage, affixes, âmes) et `extra`
- * (renforts). Sur l'arme, `atk` est l'ATK d'arme ; ailleurs, une ATK fixe.
+ * Stats de la classe active : attributs, bonus de niveau de métier, équipement (bonus totaux : raffinage, affixes,
+ * âmes), compétences passives et `extra` (renforts). Sur l'arme, `atk` est l'ATK d'arme ; ailleurs, une ATK fixe.
  */
 export function computeStats(
-  c: Pick<CharacterData, "build" | "level" | "attributes" | "equipment">,
+  c: Pick<CharacterData, "job" | "jobs" | "level" | "attributes" | "equipment" | "skills">,
   extra: StatBonus = {},
   modifiers: readonly StatModifier[] = [],
 ): PlayerStats {
@@ -206,9 +235,14 @@ export function computeStats(
       addBonus(bonus, total);
     }
   }
+  addBonus(bonus, jobBonus(c.job, jobLevel(c, c.job)));
+  const weaponType = c.equipment.weapon?.equip?.weapon?.type;
+  for (const p of passivesOf(c)) {
+    if (p.kind === "stat" && (!p.weapons || (weaponType && p.weapons.includes(weaponType)))) addBonus(bonus, { [p.stat]: p.amount });
+  }
   addBonus(bonus, extra);
   return computePlayerStats({
-    build: c.build,
+    job: c.job,
     level: c.level,
     attributes: c.attributes,
     bonus,
@@ -245,7 +279,7 @@ export function addXp(c: CharacterData, amount: number): number[] {
   return reached;
 }
 
-/** Monte un attribut du build actif (`attributeCost` par cran, tout ou rien). */
+/** Monte un attribut de la classe active (`attributeCost` par cran, tout ou rien). */
 export function raiseAttribute(c: CharacterData, attribute: Attribute, amount: number): RaiseResult {
   return raise(c.attributes, c.level, attribute, amount);
 }
@@ -296,7 +330,7 @@ export function removeItems(c: CharacterData, defId: ItemDefId, quantity: number
   }
 }
 
-/** Où se trouve un objet du joueur : inventaire, porté par le build actif, ou garde-robe. */
+/** Où se trouve un objet du joueur : inventaire, porté par la classe active, ou garde-robe. */
 export function findOwnedItem(c: CharacterData, uid: string): { item: ItemInstance; where: "inventory" | "equipment" | "wardrobe" } | null {
   const inv = c.inventory.find((i) => i.uid === uid);
   if (inv) return { item: inv, where: "inventory" };
@@ -317,13 +351,14 @@ export function replaceOwnedItem(c: CharacterData, item: ItemInstance): void {
   if (w >= 0) c.wardrobe[w] = item;
 }
 
-/** Retire un objet partout : inventaire, emplacements du build actif, garde-robe et préréglages (objet détruit). */
+/** Retire un objet partout : inventaire, emplacements de la classe active, garde-robe et préréglages (objet détruit). */
 export function destroyOwnedItem(c: CharacterData, uid: string): void {
   c.inventory = c.inventory.filter((i) => i.uid !== uid);
   for (const slot of EQUIP_SLOTS) if (c.equipment[slot]?.uid === uid) delete c.equipment[slot];
   c.wardrobe = c.wardrobe.filter((i) => i.uid !== uid);
-  for (const b of BUILDS) {
-    const eq = c.presets[b].equipment;
+  for (const preset of Object.values(c.presets)) {
+    if (!preset) continue;
+    const eq = preset.equipment;
     for (const slot of EQUIP_SLOTS) if (eq[slot] === uid) delete eq[slot];
   }
 }
@@ -336,7 +371,7 @@ export { equipState };
  * (pile : son uid, avec la quantité reçue). `lost` : objets qui n'ont pas tenu (inventaire plein).
  */
 export function addItems(c: CharacterData, items: ItemInstance[]): { received: ItemInstance[]; lost: ItemInstance[] } {
-  return addToContainer(c.inventory, config.player.inventorySlots, items);
+  return addToContainer(c.inventory, inventorySlotsOf(c), items);
 }
 
 /** Même règle qu'`addItems`, pour un contenant quelconque (inventaire ou coffre) de `slots` entrées. */
@@ -364,7 +399,7 @@ export function addToContainer(list: ItemInstance[], slots: number, items: ItemI
 
 /** Vrai si `items` tiendraient tous dans l'inventaire (piles existantes ou emplacements libres). */
 export function canHold(c: CharacterData, items: ItemInstance[]): boolean {
-  return canHoldIn(c.inventory, config.player.inventorySlots, items);
+  return canHoldIn(c.inventory, inventorySlotsOf(c), items);
 }
 
 /** Même règle que `canHold`, pour un contenant quelconque. */
@@ -413,7 +448,7 @@ export function depositItem(c: CharacterData, uid: string, quantity: number): Tr
 
 /** Reprend du coffre `quantity` unités d'un objet. */
 export function withdrawItem(c: CharacterData, uid: string, quantity: number): TransferResult {
-  const r = transfer(c.storage, c.inventory, config.player.inventorySlots, uid, quantity);
+  const r = transfer(c.storage, c.inventory, inventorySlotsOf(c), uid, quantity);
   return r === "full" ? "inventory_full" : r;
 }
 
@@ -426,14 +461,14 @@ export function consumeOne(c: CharacterData, uid: string): void {
   if (item.quantity <= 0) c.inventory.splice(idx, 1);
 }
 
-export type EquipResult = "ok" | "invalid_item" | "inventory_full" | "wrong_build" | "not_unlocked";
+export type EquipResult = "ok" | "invalid_item" | "inventory_full" | "wrong_job" | "not_unlocked";
 
-/** Builds inactifs qui portent l'objet `uid`. */
-export function wornByInactive(c: CharacterData, uid: string): Build[] {
-  return BUILDS.filter((b) => b !== c.build && Object.values(c.presets[b].equipment).includes(uid));
+/** Classes inactives qui portent l'objet `uid`. */
+export function wornByInactive(c: CharacterData, uid: string): Job[] {
+  return JOBS.filter((j) => j !== c.job && !!c.presets[j] && Object.values(c.presets[j]!.equipment).includes(uid));
 }
 
-/** Range un objet qui quitte le build actif : garde-robe s'il reste porté ailleurs, sinon inventaire. */
+/** Range un objet qui quitte la classe active : garde-robe s'il reste porté ailleurs, sinon inventaire. */
 function stow(c: CharacterData, item: ItemInstance): void {
   if (wornByInactive(c, item.uid).length > 0) c.wardrobe.push(item);
   else c.inventory.push(item);
@@ -460,17 +495,17 @@ export function targetSlots(c: Pick<CharacterData, "equipment">, item: ItemInsta
   });
 }
 
-/** Le build actif peut-il porter cet objet maintenant (build, type d'arme, niveau) ? */
-export function canWear(c: Pick<CharacterData, "build" | "level">, item: ItemInstance): EquipResult {
+/** La classe active peut-elle porter cet objet maintenant (classe, type d'arme, niveau) ? */
+export function canWear(c: Pick<CharacterData, "job" | "level">, item: ItemInstance): EquipResult {
   const def = equipmentDef(item.def);
   if (!def) return "invalid_item";
-  if (!buildCanWear(def, c.build)) return "wrong_build";
+  if (!jobCanWear(def, c.job)) return "wrong_job";
   if (def.minLevel > c.level) return "not_unlocked";
   return "ok";
 }
 
 /**
- * Équipe dans le build actif un objet de l'inventaire ou de la garde-robe (porté par un autre build).
+ * Équipe dans la classe active un objet de l'inventaire ou de la garde-robe (porté par une autre classe).
  * Les objets déjà portés aux emplacements visés (et le bouclier, pour une arme à deux mains) sont rangés (`stow`).
  */
 export function equip(c: CharacterData, uid: string): EquipResult {
@@ -498,7 +533,7 @@ export function equip(c: CharacterData, uid: string): EquipResult {
   // Les anciens objets vont dans l'inventaire s'ils ne sont portés nulle part ailleurs : il faut la place
   // (une place est libérée d'office si le nouvel objet sort de l'inventaire).
   const toInventory = displaced.filter((d) => wornByInactive(c, d.uid).length === 0).length;
-  const free = config.player.inventorySlots - c.inventory.length + (source === c.inventory ? 1 : 0);
+  const free = inventorySlotsOf(c) - c.inventory.length + (source === c.inventory ? 1 : 0);
   if (toInventory > free) return "inventory_full";
   source.splice(idx, 1);
   for (const prev of displaced) {
@@ -509,46 +544,59 @@ export function equip(c: CharacterData, uid: string): EquipResult {
   return "ok";
 }
 
-/** Retire l'objet d'un emplacement du build actif (de tous ses emplacements) : `invalid_item` si vide, `inventory_full`. */
+/** Retire l'objet d'un emplacement de la classe active (de tous ses emplacements) : `invalid_item` si vide, `inventory_full`. */
 export function unequip(c: CharacterData, slot: EquipSlot): EquipResult {
   const item = c.equipment[slot];
   if (!item) return "invalid_item";
-  if (wornByInactive(c, item.uid).length === 0 && c.inventory.length >= config.player.inventorySlots) return "inventory_full";
+  if (wornByInactive(c, item.uid).length === 0 && c.inventory.length >= inventorySlotsOf(c)) return "inventory_full";
   for (const s of EQUIP_SLOTS) if (c.equipment[s]?.uid === item.uid) delete c.equipment[s];
   stow(c, item);
   return "ok";
 }
 
 // ---------------------------------------------------------------------------
-// Builds
+// Classes, niveaux de métier et compétences (contrat 2.10)
 // ---------------------------------------------------------------------------
 
-/** Recopie les champs actifs dans le préréglage du build actif. */
+/** Recopie les champs actifs dans le préréglage de la classe active. */
 export function syncActivePreset(c: CharacterData): void {
   const equipment: Partial<Record<EquipSlot, string>> = {};
   for (const slot of EQUIP_SLOTS) {
     const item = c.equipment[slot];
     if (item) equipment[slot] = item.uid;
   }
-  c.presets[c.build] = {
+  c.presets[c.job] = {
     attributes: { ...c.attributes },
+    skills: { base: { ...c.skills.base }, evolution: { ...c.skills.evolution } },
     skillOrder: [...c.autoCombat.config.skillOrder],
     equipment,
   };
 }
 
+/** Niveau de métier d'une classe (0 si jamais jouée). */
+export function jobLevel(c: Pick<CharacterData, "jobs">, job: Job): number {
+  return c.jobs[job]?.level ?? 0;
+}
+
+/** Une classe est-elle accessible ? Classes de départ : toujours. Évolution : débloquée (`evolve`). */
+export function jobUnlocked(c: Pick<CharacterData, "jobs">, job: Job): boolean {
+  return !isEvolution(job) || jobLevel(c, job) > 0;
+}
+
 /**
- * Change de build : sauvegarde le préréglage actif, charge celui du nouveau build et
- * répartit les objets portés entre l'équipement actif et la garde-robe.
+ * Change de classe : sauvegarde le préréglage actif, charge celui de la nouvelle classe (vierge la première
+ * fois, métier 1) et répartit les objets portés entre l'équipement actif et la garde-robe.
  */
-export function switchBuild(c: CharacterData, build: Build): void {
-  if (build === c.build) return;
+export function switchJob(c: CharacterData, job: Job): void {
+  if (job === c.job) return;
   syncActivePreset(c);
   const pool = new Map<string, ItemInstance>();
   for (const item of [...Object.values(c.equipment), ...c.wardrobe]) if (item) pool.set(item.uid, item);
-  c.build = build;
-  const preset = c.presets[build];
+  c.job = job;
+  c.jobs[job] ??= { level: 1, xp: 0 };
+  const preset = (c.presets[job] ??= freshPreset());
   c.attributes = { ...preset.attributes };
+  c.skills = { base: { ...preset.skills.base }, evolution: { ...preset.skills.evolution } };
   c.autoCombat.config = { ...c.autoCombat.config, skillOrder: [...preset.skillOrder] };
   c.equipment = {};
   const placed = new Set<string>();
@@ -561,10 +609,113 @@ export function switchBuild(c: CharacterData, build: Build): void {
   }
   for (const uid of placed) pool.delete(uid);
   c.wardrobe = [];
-  // Le reste : garde-robe s'il est porté par un autre build, sinon inventaire (cas anormal, par prudence).
+  // Le reste : garde-robe s'il est porté par une autre classe, sinon inventaire (cas anormal, par prudence).
   for (const item of pool.values()) stow(c, item);
 }
 
+export type EvolveResult = "ok" | "not_unlocked";
+
+/**
+ * Évoluer : la classe de départ de l'évolution doit être au métier maximal. L'évolution est débloquée au
+ * métier 1 (si elle ne l'était pas), puis devient la classe active.
+ */
+export function evolve(c: CharacterData, job: Evolution): EvolveResult {
+  if (jobLevel(c, EVOLUTION_BASE[job]) < MAX_JOB_LEVEL) return "not_unlocked";
+  c.jobs[job] ??= { level: 1, xp: 0 };
+  switchJob(c, job);
+  return "ok";
+}
+
+/** Points totaux d'un arbre de la classe active : l'arbre de départ d'une évolution a les 40 points du métier max. */
+function treeTotal(c: Pick<CharacterData, "job" | "jobs">, tree: SkillTree): number {
+  if (tree === "evolution") return isEvolution(c.job) ? treePoints(jobLevel(c, c.job)) : 0;
+  return treePoints(isEvolution(c.job) ? MAX_JOB_LEVEL : jobLevel(c, c.job));
+}
+
+/** État des arbres de la classe active (`SelfState.skills`). */
+export function treeStates(c: Pick<CharacterData, "job" | "jobs" | "skills">): { base: TreeState; evolution: TreeState | null } {
+  const state = (tree: SkillTree): TreeState => ({
+    levels: { ...c.skills[tree] },
+    points: treeTotal(c, tree) - spentPoints(c.skills[tree]),
+  });
+  return { base: state("base"), evolution: isEvolution(c.job) ? state("evolution") : null };
+}
+
+/** Niveau appris d'une compétence par la classe active (l'attaque normale : 1). */
+export function skillLevel(c: Pick<CharacterData, "skills">, skill: SkillId): number {
+  if (skill === BASIC_ATTACK) return 1;
+  return c.skills.base[skill] ?? c.skills.evolution[skill] ?? 0;
+}
+
+/** Compétences apprises de la classe active (niveau > 0), attaque normale comprise. */
+export function knownSkills(c: Pick<CharacterData, "skills">): Array<{ skill: SkillDef; level: number }> {
+  const out: Array<{ skill: SkillDef; level: number }> = [{ skill: SKILLS_BY_ID.get(BASIC_ATTACK)!, level: 1 }];
+  for (const tree of [c.skills.base, c.skills.evolution]) {
+    for (const [id, level] of Object.entries(tree)) {
+      const skill = SKILLS_BY_ID.get(id);
+      if (skill && level > 0) out.push({ skill, level: Math.min(level, skill.maxLevel) });
+    }
+  }
+  return out;
+}
+
+/** Effets passifs des compétences apprises de la classe active (à leur niveau appris). */
+export function passivesOf(c: Pick<CharacterData, "skills">): PassiveEffect[] {
+  const out: PassiveEffect[] = [];
+  for (const { skill, level } of knownSkills(c)) out.push(...skill.levels[level - 1]!.passives);
+  return out;
+}
+
+export type LearnResult = "ok" | "invalid_skill" | "not_enough_points" | "skill_max" | "requirements";
+
+/** Monte d'un niveau une compétence d'un arbre de la classe active (1 point). */
+export function learnSkill(c: CharacterData, id: SkillId): LearnResult {
+  const skill = SKILLS_BY_ID.get(id);
+  if (!skill || skill.basic) return "invalid_skill";
+  const tree = treeOf(skill, c.job);
+  if (!tree) return "invalid_skill";
+  const current = c.skills[tree][id] ?? 0;
+  if (current >= skill.maxLevel) return "skill_max";
+  if (treeTotal(c, tree) - spentPoints(c.skills[tree]) < 1) return "not_enough_points";
+  if (!requirementsMet(skill, (r) => skillLevel(c, r))) return "requirements";
+  c.skills[tree][id] = current + 1;
+  return "ok";
+}
+
+/** Remet un arbre de la classe active à zéro (points rendus) ; l'ordre d'auto-combat oublie ses compétences. */
+export function resetSkills(c: CharacterData, tree: SkillTree): "ok" | "invalid_skill" {
+  if (tree === "evolution" && !isEvolution(c.job)) return "invalid_skill";
+  c.skills[tree] = {};
+  c.autoCombat.config.skillOrder = c.autoCombat.config.skillOrder.filter((id) => skillLevel(c, id) > 0);
+  return "ok";
+}
+
+/** XP de métier de la classe active ; renvoie les niveaux de métier atteints. Plus rien au métier maximal. */
+export function addJobXp(c: CharacterData, amount: number): number[] {
+  const progress = (c.jobs[c.job] ??= { level: 1, xp: 0 });
+  const reached: number[] = [];
+  if (progress.level >= MAX_JOB_LEVEL) return reached;
+  progress.xp += Math.max(0, Math.round(amount));
+  while (progress.level < MAX_JOB_LEVEL && progress.xp >= jobXpToNext(c.job, progress.level)) {
+    progress.xp -= jobXpToNext(c.job, progress.level);
+    progress.level++;
+    reached.push(progress.level);
+  }
+  if (progress.level >= MAX_JOB_LEVEL) progress.xp = 0;
+  return reached;
+}
+
+/** Taille de l'inventaire : celle du jeu, plus Dos de mule. */
+export function inventorySlotsOf(c: Pick<CharacterData, "skills">): number {
+  let n = config.player.inventorySlots;
+  for (const p of passivesOf(c)) if (p.kind === "inventory") n += p.slots;
+  return n;
+}
+
+/** Classe de départ de la classe active. */
+export function activeBase(c: Pick<CharacterData, "job">): BaseClass {
+  return baseClassOf(c.job);
+}
 
 /** L'objet peut-il occuper cet emplacement ? */
 export function slotFits(item: ItemInstance, slot: EquipSlot): boolean {
@@ -574,7 +725,7 @@ export function slotFits(item: ItemInstance, slot: EquipSlot): boolean {
 }
 
 /**
- * Retire du build actif ce qu'il ne peut plus porter (build, type d'arme, niveau, emplacement) : vers
+ * Retire de la classe active ce qu'elle ne peut plus porter (classe, type d'arme, niveau, emplacement) : vers
  * l'inventaire, sinon le coffre (qui peut alors dépasser sa taille). Renvoie le nombre d'objets retirés.
  */
 export function dropUnwearable(c: CharacterData): number {
@@ -585,7 +736,7 @@ export function dropUnwearable(c: CharacterData): number {
     for (const s of slots) delete c.equipment[s];
     n++;
     if (wornByInactive(c, item.uid).length > 0) c.wardrobe.push(item);
-    else if (c.inventory.length < config.player.inventorySlots) c.inventory.push(item);
+    else if (c.inventory.length < inventorySlotsOf(c)) c.inventory.push(item);
     else c.storage.push(item);
   }
   if (c.equipment.shield && twoHandedWeapon(c)) {
@@ -593,7 +744,7 @@ export function dropUnwearable(c: CharacterData): number {
     delete c.equipment.shield;
     n++;
     if (wornByInactive(c, shield.uid).length > 0) c.wardrobe.push(shield);
-    else if (c.inventory.length < config.player.inventorySlots) c.inventory.push(shield);
+    else if (c.inventory.length < inventorySlotsOf(c)) c.inventory.push(shield);
     else c.storage.push(shield);
   }
   return n;

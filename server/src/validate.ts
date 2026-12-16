@@ -13,13 +13,19 @@ import {
   ATTRIBUTE_MAX,
   ATTRIBUTE_MIN,
   ATTRIBUTES,
-  BUILD_ROLE,
+  AUTO_SKILL_SLOTS,
+  BASE_CLASSES,
   ELEMENTS,
+  EVOLUTIONS,
+  JOBS,
   LIMITS,
   type Attribute,
   type AutoCombatConfig,
-  type Build,
+  type BaseClass,
   type ClientMessage,
+  type Evolution,
+  type HuntArea,
+  type Job,
   type Element,
   type EquipSlot,
   type Vec2,
@@ -32,7 +38,7 @@ type Fail = { ok: false; reason: string };
 
 /** Champs autorisés pour chaque type de message (obligatoires puis optionnels). */
 const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[] }> = {
-  hello: { required: ["t", "protocol", "name"], optional: ["token"] },
+  hello: { required: ["t", "protocol", "name"], optional: ["token", "job"] },
   move: { required: ["t", "seq", "dir"], optional: [] },
   move_to: { required: ["t", "pos"], optional: [] },
   use_skill: { required: ["t", "skill", "target"], optional: [] },
@@ -43,7 +49,10 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   unequip: { required: ["t", "slot"], optional: [] },
   raise_attribute: { required: ["t", "attribute", "amount"], optional: [] },
   sit: { required: ["t", "sitting"], optional: [] },
-  set_build: { required: ["t", "build"], optional: [] },
+  set_job: { required: ["t", "job"], optional: [] },
+  evolve: { required: ["t", "job"], optional: [] },
+  learn_skill: { required: ["t", "skill"], optional: [] },
+  reset_skills: { required: ["t", "tree"], optional: [] },
   use_item: { required: ["t", "item"], optional: [] },
   buy: { required: ["t", "item", "quantity"], optional: [] },
   storage_deposit: { required: ["t", "item", "quantity"], optional: [] },
@@ -64,7 +73,6 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   ping: { required: ["t", "clientTime"], optional: [] },
 };
 
-const BUILDS: readonly Build[] = Object.keys(BUILD_ROLE) as Build[];
 
 /** Longueur maximale d'un identifiant (entité, compétence, objet, type de monstre). */
 const MAX_ID_LENGTH = 64;
@@ -72,7 +80,7 @@ const MAX_TOKEN_LENGTH = 128;
 /** Tolérance sur la norme de `move.dir` (le contrat refuse au-delà de 1,001). */
 const DIR_NORM_TOLERANCE = 1e-3;
 /** Bornes des listes de la configuration d'auto-combat. */
-const MAX_SKILL_ORDER = 16;
+const MAX_SKILL_ORDER = AUTO_SKILL_SLOTS;
 const MAX_TARGET_TYPES = 32;
 /** Crans d'un attribut en un message : de 1 à 98 (de 1 à 99). */
 const MAX_RAISE = ATTRIBUTE_MAX - ATTRIBUTE_MIN;
@@ -132,7 +140,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "targets", "potionBelowPct", "restBelowPct"]);
+  const keyError = checkKeys(v, ["skillOrder", "targets", "potionBelowPct", "restBelowPct", "hunt"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -156,12 +164,24 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (rest !== null && (!Number.isInteger(rest) || (rest as number) < 1 || (rest as number) > 99)) {
     return fail("config.restBelowPct : entier de 1 à 99, ou null");
   }
+  const hunt = parseHunt(v.hunt);
+  if ("ok" in hunt) return hunt;
   return {
     skillOrder: [...(order as string[])],
     targets: targets === "all" ? "all" : [...(targets as string[])],
     potionBelowPct: pct as number | null,
     restBelowPct: rest as number | null,
+    hunt,
   };
+}
+
+function parseHunt(v: unknown): HuntArea | Fail {
+  const err = fail('config.hunt : { mode: "zone" }, { mode: "radius", tiles: 1 à 30 } ou { mode: "in_place" }');
+  if (!isPlainObject(v)) return err;
+  if (v.mode === "zone" || v.mode === "in_place") return checkKeys(v, ["mode"]) ? err : { mode: v.mode };
+  if (v.mode !== "radius" || checkKeys(v, ["mode", "tiles"])) return err;
+  if (typeof v.tiles !== "number" || !Number.isFinite(v.tiles) || v.tiles < 1 || v.tiles > 30) return err;
+  return { mode: "radius", tiles: v.tiles };
 }
 
 /** Analyse une trame texte reçue du client. */
@@ -193,9 +213,20 @@ export function parseClientMessage(raw: string): ParseResult {
         if (typeof data.token !== "string" || data.token.length === 0 || data.token.length > MAX_TOKEN_LENGTH) {
           return fail("token invalide");
         }
-        return { ok: true, msg: { t: "hello", protocol: data.protocol as number, name, token: data.token } };
       }
-      return { ok: true, msg: { t: "hello", protocol: data.protocol as number, name } };
+      if ("job" in data && (typeof data.job !== "string" || !BASE_CLASSES.includes(data.job as BaseClass))) {
+        return fail(`job : ${BASE_CLASSES.join(", ")}`);
+      }
+      return {
+        ok: true,
+        msg: {
+          t: "hello",
+          protocol: data.protocol as number,
+          name,
+          ...("token" in data ? { token: data.token as string } : {}),
+          ...("job" in data ? { job: data.job as BaseClass } : {}),
+        },
+      };
     }
 
     case "move": {
@@ -261,9 +292,24 @@ export function parseClientMessage(raw: string): ParseResult {
       return { ok: true, msg: { t: "sit", sitting: data.sitting } };
     }
 
-    case "set_build": {
-      if (typeof data.build !== "string" || !BUILDS.includes(data.build as Build)) return fail(`build : ${BUILDS.join(", ")}`);
-      return { ok: true, msg: { t: "set_build", build: data.build as Build } };
+    case "set_job": {
+      if (typeof data.job !== "string" || !JOBS.includes(data.job as Job)) return fail(`job : ${JOBS.join(", ")}`);
+      return { ok: true, msg: { t: "set_job", job: data.job as Job } };
+    }
+
+    case "evolve": {
+      if (typeof data.job !== "string" || !EVOLUTIONS.includes(data.job as Evolution)) return fail(`job : ${EVOLUTIONS.join(", ")}`);
+      return { ok: true, msg: { t: "evolve", job: data.job as Evolution } };
+    }
+
+    case "learn_skill": {
+      if (!isId(data.skill)) return fail("skill invalide");
+      return { ok: true, msg: { t: "learn_skill", skill: data.skill } };
+    }
+
+    case "reset_skills": {
+      if (data.tree !== "base" && data.tree !== "evolution") return fail('tree : "base" ou "evolution"');
+      return { ok: true, msg: { t: "reset_skills", tree: data.tree } };
     }
 
     case "use_item": {

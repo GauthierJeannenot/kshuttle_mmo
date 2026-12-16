@@ -3,8 +3,26 @@
  * à son niveau, comme le ferait un joueur réel (la sélection de monstres change souvent).
  */
 
-import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, type Attribute, type Build, type ItemDefId, type ItemInstance, type MonsterTypeId, type ZoneId } from "../../shared/protocol.ts";
-import { addXp, createItem, equip, newCharacterData, unspent, type CharacterData } from "../src/character.ts";
+import {
+  ATTRIBUTE_MAX,
+  ATTRIBUTES,
+  attributeCost,
+  baseClassOf,
+  EVOLUTION_BASE,
+  isEvolution,
+  MAX_JOB_LEVEL,
+  type Attribute,
+  type ItemDefId,
+  type ItemInstance,
+  type Job,
+  type MonsterTypeId,
+  type SkillId,
+  type Vec2,
+  type WeaponType,
+  type ZoneId,
+} from "../../shared/protocol.ts";
+import { addXp, createItem, equip, evolve, learnSkill, newCharacterData, skillLevel, unspent, type CharacterData } from "../src/character.ts";
+import { SKILLS_BY_ID, treeOf, treeSkills, type SkillDef } from "../src/content/skills.ts";
 import { TIER1_GEAR } from "../scripts/balance-gear.ts";
 import { equipmentDef } from "../src/content/items.ts";
 import { equipState, rebuild, refineTable } from "../src/equipment.ts";
@@ -51,21 +69,120 @@ export interface BotOptions {
 }
 
 /**
- * Répartition visée par build, façon joueurs de Ragnarok (poids relatifs des attributs) :
+ * Répartition visée par classe, façon joueurs de Ragnarok (poids relatifs des attributs) :
  * le bot monte toujours l'attribut le plus en retard sur ces proportions.
  */
-export const BOT_BUILDS: Record<Build, Partial<Record<Attribute, number>>> = {
+export const BOT_BUILDS: Record<Job, Partial<Record<Attribute, number>>> = {
+  guardian: { str: 3, vit: 2, dex: 1 },
   bulwark: { vit: 3, str: 2, dex: 1 },
   thunder: { str: 3, vit: 2, dex: 1 },
+  archer: { dex: 3, agi: 2, luk: 1 },
   hunter: { dex: 3, agi: 2, luk: 1 },
+  skald: { dex: 3, agi: 2, int: 1 },
+  mage: { int: 3, dex: 2, vit: 2 },
   runecaster: { int: 3, dex: 2, vit: 2 },
+  vitki: { int: 3, dex: 2, vit: 2 },
+  support: { int: 3, vit: 2, dex: 1 },
   volva: { int: 3, vit: 2, dex: 1 },
   valkyrie: { str: 2, vit: 2, int: 1, dex: 1 },
+  thief: { agi: 3, str: 2, dex: 1 },
+  shadowblade: { agi: 3, str: 2, luk: 1 },
+  vargr: { str: 3, agi: 2, dex: 1 },
+  merchant: { str: 3, vit: 2, dex: 1 },
+  smith: { str: 3, vit: 2, dex: 1 },
+  alchemist: { str: 2, vit: 2, int: 1, dex: 1 },
 };
 
-/** Dépense les points du build actif selon `BOT_BUILDS`, un cran à la fois. Renvoie les crans montés par attribut. */
+/** Type d'arme que porte le bot d'une classe (celle de son équipement de palier 1). */
+function botWeapon(job: Job): WeaponType | undefined {
+  return equipmentDef(TIER1_GEAR[job][0]!)?.weapon?.type;
+}
+
+/**
+ * Intérêt d'une compétence pour le bot : dégâts d'abord, puis soins et renforts, puis passifs. Une compétence
+ * qui exige une autre arme, ou des dégâts qui ne suivent pas l'attribut principal (MATK sans INT), ne sert à rien.
+ */
+function botScore(skill: SkillDef, job: Job): number {
+  const lv = skill.levels[0]!;
+  const weapon = botWeapon(job);
+  if (lv.needs.weapons && (!weapon || !lv.needs.weapons.includes(weapon))) return 0;
+  if (lv.needs.shield && ["bow", "katar", "axe_2h"].includes(weapon ?? "")) return 0;
+  const weights = BOT_BUILDS[job];
+  const caster = (weights.int ?? 0) >= Math.max(...Object.values(weights));
+  const damage = lv.effects.filter((e) => e.kind === "damage" || e.kind === "dot");
+  if (damage.length > 0) {
+    const fits = damage.some((e) => ("type" in e ? e.type : "physical") === "fixed" || (("type" in e ? e.type : "physical") === "magic") === caster);
+    return fits ? 3 : 0;
+  }
+  if (lv.effects.some((e) => e.kind === "heal" || e.kind === "hot" || e.kind === "buff")) return 2;
+  if (lv.passives.some((e) => e.kind === "stat")) return 1;
+  return 0;
+}
+
+/** Prochaine compétence à monter : la plus utile non maximale, ou son premier prérequis manquant. */
+function botNextSkill(data: CharacterData): SkillId | null {
+  const trees: Job[] = isEvolution(data.job) ? [baseClassOf(data.job), data.job] : [data.job];
+  const want = (skill: SkillDef, depth = 0): SkillId | null => {
+    if (depth > 8) return null;
+    for (const r of skill.requires) {
+      if (skillLevel(data, r.skill) < r.level) return want(SKILLS_BY_ID.get(r.skill)!, depth + 1);
+    }
+    return skillLevel(data, skill.id) < skill.maxLevel ? skill.id : null;
+  };
+  const candidates = trees
+    .flatMap((t) => treeSkills(t))
+    .filter((s) => treeOf(s, data.job) && !s.chained && skillLevel(data, s.id) < s.maxLevel)
+    .sort((a, b) => botScore(b, data.job) - botScore(a, data.job));
+  const tried = new Set<SkillId>();
+  for (const skill of candidates) {
+    const id = want(skill);
+    if (!id || tried.has(id)) continue;
+    tried.add(id);
+    const copy = structuredClone(data);
+    if (learnSkill(copy, id) === "ok") return id;
+  }
+  return null;
+}
+
+/** Dépense tous les points de compétence de la classe active (hors monde). Renvoie les compétences montées. */
+export function botLearn(data: CharacterData): SkillId[] {
+  const learned: SkillId[] = [];
+  for (let id = botNextSkill(data); id; id = botNextSkill(data)) {
+    learnSkill(data, id);
+    learned.push(id);
+  }
+  return learned;
+}
+
+/** Ordre d'auto-combat du bot : ses compétences actives apprises, les plus utiles d'abord (6 au plus). */
+export function botSkillOrder(data: CharacterData): SkillId[] {
+  return [...Object.keys(data.skills.base), ...Object.keys(data.skills.evolution)]
+    .map((id) => SKILLS_BY_ID.get(id)!)
+    .filter((s) => s.target !== "passive" && !s.chained && botScore(s, data.job) >= 2)
+    .sort((a, b) => botScore(b, data.job) - botScore(a, data.job))
+    .slice(0, 6)
+    .map((s) => s.id);
+}
+
+/**
+ * Personnage d'une classe donnée : une classe de départ au métier 1 ; une évolution avec sa classe de départ au
+ * métier maximal, arbre de départ rempli par le bot, puis évoluée (métier 1).
+ */
+export function jobCharacter(zone: string, pos: Vec2, job: Job): CharacterData {
+  const base = baseClassOf(job);
+  const data = newCharacterData(zone, pos, base);
+  if (isEvolution(job)) {
+    data.jobs[base] = { level: MAX_JOB_LEVEL, xp: 0 };
+    botLearn(data);
+    data.autoCombat.config.skillOrder = botSkillOrder(data);
+    evolve(data, job as keyof typeof EVOLUTION_BASE);
+  }
+  return data;
+}
+
+/** Dépense les points de la classe active selon `BOT_BUILDS`, un cran à la fois. Renvoie les crans montés par attribut. */
 export function botAllocate(data: CharacterData): Partial<Record<Attribute, number>> {
-  const weights = BOT_BUILDS[data.build];
+  const weights = BOT_BUILDS[data.job];
   const raised: Partial<Record<Attribute, number>> = {};
   for (;;) {
     let best: Attribute | null = null;
@@ -107,7 +224,7 @@ export function equipGear(data: CharacterData, gear: readonly ItemDefId[]): void
 }
 
 /** Simule un joueur seul en auto-combat pendant `minutes` minutes de jeu. */
-export function runBot(role: Build, minutes: number, seedOrOptions: number | BotOptions = 1): BotRun {
+export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOptions = 1): BotRun {
   const opts: BotOptions = typeof seedOrOptions === "number" ? { seed: seedOrOptions } : seedOrOptions;
   let s = opts.seed ?? 1;
   const rng = () => {
@@ -117,7 +234,7 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
   };
   const zone = zoneFromDef(ZONES.find((z) => z.id === (opts.zone ?? "jarnvidr"))!);
   const world = new World(zone, { rng });
-  const data = newCharacterData(zone.info.id, zone.playerSpawn, role);
+  const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
   const startLevel = opts.startLevel ?? 1;
   while (data.level < startLevel) addXp(data, xpToNext(data.level) - data.xp);
   data.xp = 0;
@@ -125,6 +242,8 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
   // Équipement forgé du palier 1 quand aucun équipement n'est donné.
   equipGear(data, opts.gear ?? TIER1_GEAR[role]);
   botAllocate(data);
+  botLearn(data);
+  data.autoCombat.config.skillOrder = botSkillOrder(data);
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
@@ -137,7 +256,7 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
     const t = targetsForLevel(p.data.level, zone.info.id);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
-      world.setAutoConfig(p.id, { skillOrder: [], targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50 });
+      world.setAutoConfig(p.id, { skillOrder: botSkillOrder(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" } });
     }
     // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
     if (lastLevel !== p.data.level) {
@@ -148,6 +267,12 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
     world.step();
     for (const ev of world.drainEvents()) {
       if (ev.kind === "level_up") run.levelTimes.set(ev.level, world.time);
+      // Niveau de métier : le bot dépense son point aussitôt et remet son ordre à jour.
+      if (ev.kind === "job_level_up" && ev.target === p.id) {
+        const copy = structuredClone(p.data);
+        for (const id of botLearn(copy)) world.learn(p.id, id);
+        world.setAutoConfig(p.id, { ...p.data.autoCombat.config, skillOrder: botSkillOrder(p.data) });
+      }
       if (ev.kind === "death" && ev.target === p.id) run.deaths++;
       if (ev.kind === "death" && ev.target !== p.id) run.kills++;
     }

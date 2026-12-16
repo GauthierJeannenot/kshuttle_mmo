@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { ELEMENT_TABLE, ELEMENTS, MONSTER_SKILL_NAMES } from "../../shared/protocol.ts";
 import { PLAYER_SPEED } from "../../shared/simulation.ts";
 import { newCharacterData } from "../src/character.ts";
+import { jobData } from "./helpers.ts";
 import { elementModifier } from "../src/combat/element.ts";
 import { MELEE_RANGE, MONSTER_TYPES, MONSTER_TYPES_BY_ID, type MonsterSkill } from "../src/content/monsters.ts";
 import { World, type Monster } from "../src/world.ts";
@@ -19,7 +20,7 @@ function arena(line: string, spawns: Record<string, string>, rng = () => 0.99) {
   const map = [WALL, "#" + line.padEnd(28, ".") + "#", ROW, WALL];
   const zone = zoneFromMap("t", "Test", map, spawns);
   const world = new World(zone, { rng });
-  const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", zone.playerSpawn, "bulwark") });
+  const p = world.addPlayer({ characterId: 1, name: "J1", data: jobData("t", zone.playerSpawn, "bulwark", { shield_bash: 1, oak_wall: 1 }) });
   return { world, p, monsters: world.allMonsters() as Monster[] };
 }
 
@@ -103,15 +104,15 @@ describe("comportements", () => {
     const wight = monsters.find((m) => m.type.id === "moss_wight")!;
     const troll = monsters.find((m) => m.type.id === "cave_troll")!;
     // L'attaque normale ne l'alerte pas, une compétence si.
-    assert.equal(world.useSkill(p.id, "shield_bash", wight.id), "ok");
+    assert.equal(world.useSkill(p.id, "attack", wight.id), "ok");
     assert.equal(troll.aggroTarget, null);
-    assert.equal(world.useSkill(p.id, "oak_wall", null), "ok");
+    assert.equal(world.useSkill(p.id, "shield_bash", wight.id), "ok");
     assert.equal(troll.aggroTarget, p.id);
   });
 
   it("change de cible : un agressif suit son dernier agresseur, un passif garde le premier", () => {
     const { world, p, monsters } = arena("Pdb", { d: "fallen_dvergr", b: "rime_boar" });
-    const p2 = world.addPlayer({ characterId: 2, name: "J2", data: newCharacterData("t", p.pos, "bulwark") });
+    const p2 = world.addPlayer({ characterId: 2, name: "J2", data: jobData("t", p.pos, "bulwark", { shield_bash: 1, oak_wall: 1 }) });
     const dvergr = monsters.find((m) => m.type.id === "fallen_dvergr")!;
     const boar = monsters.find((m) => m.type.id === "rime_boar")!;
     for (const m of [dvergr, boar]) {
