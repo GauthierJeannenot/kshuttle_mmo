@@ -4,17 +4,19 @@
  * `DAILY_QUESTS.minutes` et compte ses victoires (trois rôles), jusqu'à trouver 3 monstres faisables.
  * Équipement : celui du bot d'équilibrage (aucun avant 10, palier 2 de 10 à 19, palier 3 ensuite),
  * plus une réserve de potions de sa tranche, bues automatiquement sous 40 % de PV.
+ * Chaque rôle joue son premier build, attributs répartis comme le bot d'équilibrage (`botAllocate`).
+ * Niveaux calibrés : ceux des zones actuelles (1 à 30) ; au-delà, repli sur la proximité de niveau.
  * Écrit `src/content/quest-kills.ts`. Lancer : `npm run quest-calibrate`.
  */
 import { writeFileSync } from "node:fs";
-import { DAILY_QUESTS, type ItemDefId, type MonsterTypeId, type Role } from "../../shared/protocol.ts";
+import { DAILY_QUESTS, type Attribute, type ItemDefId, type MonsterTypeId, type Role } from "../../shared/protocol.ts";
 import { addXp, createItem, newCharacterData } from "../src/character.ts";
-import { MAX_LEVEL, xpToNext } from "../src/content/progression.ts";
+import { ROLE_BUILDS, xpToNext } from "../src/content/progression.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
-import { mainStat } from "../test/sim-helpers.ts";
+import { botAllocate } from "../test/sim-helpers.ts";
 import { TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
 
 const ROLES: Role[] = ["striker", "guardian", "support"];
@@ -28,8 +30,12 @@ function zoneOfType(type: MonsterTypeId) {
 function gearFor(level: number, role: Role): ItemDefId[] {
   if (level >= 20) return TIER3_GEAR[role];
   if (level >= 10) return TIER2_GEAR[role];
-  return [];
+  // Arme de départ, comme le bot d'équilibrage.
+  return [role === "support" ? "seidr_wand" : "ash_blade"];
 }
+
+/** Dernier niveau calibré : celui des monstres les plus forts des zones actuelles. */
+const LAST_LEVEL = Math.max(...MONSTER_TYPES.map((t) => t.level));
 
 /** Victoires d'un joueur parti du niveau `level` sur `type` en `minutes` de jeu (il peut monter de niveau, comme en vrai). */
 function killsIn(level: number, type: MonsterTypeId, role: Role, minutes: number, seed: number): number {
@@ -37,7 +43,7 @@ function killsIn(level: number, type: MonsterTypeId, role: Role, minutes: number
   const rng = () => ((s = (s * 1664525 + 1013904223) % 4294967296), s / 4294967296);
   const zone = zoneOfType(type);
   const world = new World(zone, { rng });
-  const data = newCharacterData(zone.info.id, zone.playerSpawn, role);
+  const data = newCharacterData(zone.info.id, zone.playerSpawn, ROLE_BUILDS[role][0]);
   while (data.level < level) addXp(data, xpToNext(data.level) - data.xp);
   data.xp = 0;
   data.hp = Number.MAX_SAFE_INTEGER;
@@ -46,12 +52,18 @@ function killsIn(level: number, type: MonsterTypeId, role: Role, minutes: number
     if (item.slot) data.equipment[item.slot] = item;
   }
   data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : level >= 10 ? "mead_horn" : "mead_sip", { quantity: 999 }));
+  botAllocate(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
-  if (p.data.unspentPoints > 0) world.assignPoints(p.id, mainStat(role), p.data.unspentPoints);
   world.setAutoEnabled(p.id, true);
-  world.setAutoConfig(p.id, { skillOrder: [], targets: [type], potionBelowPct: 40 });
+  world.setAutoConfig(p.id, { skillOrder: [], targets: [type], potionBelowPct: 40, restBelowPct: 50 });
   let kills = 0;
+  let lastLevel = p.data.level;
   for (let i = 0; i < minutes * 60 * 20; i++) {
+    if (lastLevel !== p.data.level) {
+      lastLevel = p.data.level;
+      const copy = structuredClone(p.data);
+      for (const [a, n] of Object.entries(botAllocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
+    }
     world.step();
     for (const ev of world.drainEvents()) if (ev.kind === "death" && ev.target !== p.id) kills++;
     world.drainOutbox();
@@ -68,7 +80,7 @@ function byCloseness(level: number): MonsterTypeId[] {
 }
 
 const table: Record<number, Array<[MonsterTypeId, number]>> = {};
-for (let level = 1; level <= MAX_LEVEL; level++) {
+for (let level = 1; level <= LAST_LEVEL; level++) {
   const chosen: Array<[MonsterTypeId, number]> = [];
   const parts: string[] = [];
   for (const type of byCloseness(level)) {

@@ -105,7 +105,7 @@ interface Hot {
 interface Dot {
   skill: SkillId;
   source: EntityId;
-  type: DamageType;
+  type: "physical" | "magic";
   perTick: number;
   ticksLeft: number;
   nextTickAt: number;
@@ -1234,11 +1234,11 @@ export class World {
   }
 
   /**
-   * Modificateur d'élément d'une frappe de joueur sur ce monstre, en % (au moins 1 : le calcul de dégâts
-   * garde 1 dégât au minimum). Les attaques des joueurs sont neutres jusqu'aux métiers (2.10) et armes (2.9).
+   * Modificateur d'élément d'une frappe de joueur sur ce monstre, en % (0 ou moins : aucun dégât).
+   * Les attaques des joueurs sont neutres jusqu'aux métiers (2.10) et armes (2.9).
    */
   private elementPctOn(m: Monster): number {
-    return Math.max(1, elementModifier("neutral", m.type.element, m.type.elementLevel));
+    return elementModifier("neutral", m.type.element, m.type.elementLevel);
   }
 
   /** Garde de monstre active : bloque une part des frappes physiques (comptées comme ratées). */
@@ -1278,9 +1278,10 @@ export class World {
       switch (effect.kind) {
         case "damage": {
           let dealt = 0;
+          const type = this.damageType(p, effect.type);
           for (const m of monsters) {
             if (!alive(m)) continue;
-            if (effect.type === "magic") {
+            if (type === "magic") {
               const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct, multiplierPct: this.elementPctOn(m) }, this.rng);
               dealt += this.damageMonster(m, p, amount, skill.id);
               continue;
@@ -1310,7 +1311,8 @@ export class World {
         case "dot": {
           const ticks = ticksOf(effect.durationMs);
           // Total avant défense : ATK de statut + ATK d'arme moyenne, ou MATK moyenne, × ratio.
-          const base = effect.type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
+          const type = this.damageType(p, effect.type);
+          const base = type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
           const perTick = (base * effect.pct) / 100 / ticks;
           for (const m of monsters) {
             if (!alive(m)) continue;
@@ -1320,7 +1322,7 @@ export class World {
             m.dots.push({
               skill: skill.id,
               source: p.id,
-              type: effect.type,
+              type,
               perTick,
               ticksLeft: ticks,
               nextTickAt: this.time + EFFECT_TICK_MS / 1000,
@@ -1369,6 +1371,13 @@ export class World {
         }
       }
     }
+  }
+
+  /** Type de dégâts effectif : `auto` = magique si la MATK moyenne dépasse l'ATK (statut + arme). */
+  private damageType(p: Player, type: DamageType): "physical" | "magic" {
+    if (type !== "auto") return type;
+    const d = p.stats.derived;
+    return (d.matkMin + d.matkMax) / 2 > d.atk + d.weaponAtk ? "magic" : "physical";
   }
 
   /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
@@ -1453,7 +1462,7 @@ export class World {
           d.type === "magic"
             ? Math.floor((perTick * (100 - def.mdef)) / 100) - def.mdefSoft
             : Math.floor((perTick * (100 - def.def)) / 100) - softDef(def, this.rng);
-        this.damageMonster(m, source, Math.max(1, raw), d.skill);
+        this.damageMonster(m, source, perTick <= 0 ? 0 : Math.max(1, raw), d.skill);
       }
     }
     m.dots = m.dots.filter((d) => d.ticksLeft > 0);

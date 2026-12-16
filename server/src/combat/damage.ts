@@ -115,10 +115,12 @@ export function physicalAttack(a: PhysicalAttacker, d: Defender, opts: AttackOpt
   raw = Math.floor((raw * opts.ratioPct) / 100);
   raw = Math.floor((raw * (opts.multiplierPct ?? 100)) / 100);
   if (!crit) raw = Math.floor((raw * (100 - d.def)) / 100) - softDef(d, rng);
+  // Élément à 0 % (ou moins) : aucun dégât, comme dans Ragnarok ; sinon au moins 1.
+  if ((opts.multiplierPct ?? 100) <= 0) return { result: "hit", amount: 0, crit };
   return { result: "hit", amount: Math.max(1, raw), crit };
 }
 
-/** Dégâts magiques : jet de MATK × ratio, puis MDEF dure et douce. Toujours au moins 1. */
+/** Dégâts magiques : jet de MATK × ratio, puis MDEF dure et douce. Au moins 1, sauf élément à 0 %. */
 export function magicAttack(
   a: { matkMin: number; matkMax: number },
   d: Defender,
@@ -129,6 +131,7 @@ export function magicAttack(
   raw = Math.floor((raw * opts.ratioPct) / 100);
   raw = Math.floor((raw * (opts.multiplierPct ?? 100)) / 100);
   raw = Math.floor((raw * (100 - d.mdef)) / 100) - d.mdefSoft;
+  if ((opts.multiplierPct ?? 100) <= 0) return 0;
   return Math.max(1, raw);
 }
 

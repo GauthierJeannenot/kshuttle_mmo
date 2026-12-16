@@ -13,7 +13,7 @@ const bad = (raw: unknown) => {
   assert.equal(r.ok, false, `accepté à tort : ${JSON.stringify(raw)}`);
 };
 
-const cfg = { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null };
+const cfg = { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null, restBelowPct: 50 };
 
 describe("validation des messages entrants", () => {
   it("hello : nom normalisé, jeton optionnel, bornes du contrat", () => {
@@ -53,24 +53,34 @@ describe("validation des messages entrants", () => {
     ok({ t: "auto_toggle", enabled: true });
     bad({ t: "auto_toggle", enabled: "oui" });
     assert.deepEqual(ok({ t: "auto_config", config: cfg }), { t: "auto_config", config: cfg });
-    ok({ t: "auto_config", config: { ...cfg, targets: ["moss_wight"], potionBelowPct: 40 } });
-    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 0 } });
-    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 100 } });
+    ok({ t: "auto_config", config: { ...cfg, targets: ["moss_wight"], potionBelowPct: 40, restBelowPct: null } });
+    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 0, restBelowPct: null } });
+    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 100, restBelowPct: null } });
     bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 30.5 } });
     bad({ t: "auto_config", config: { ...cfg, targets: "some" } });
     bad({ t: "auto_config", config: { ...cfg, skillOrder: ["a", "a"] } });
     bad({ t: "auto_config", config: { ...cfg, extra: 1 } });
     bad({ t: "auto_config", config: { skillOrder: [], targets: "all" } });
+    ok({ t: "auto_config", config: { ...cfg, restBelowPct: null } });
+    bad({ t: "auto_config", config: { ...cfg, restBelowPct: 0 } });
+    bad({ t: "auto_config", config: { ...cfg, restBelowPct: 100 } });
+    bad({ t: "auto_config", config: { skillOrder: [], targets: "all", potionBelowPct: null } });
   });
 
-  it("equip, unequip, assign_points", () => {
+  it("equip, unequip, raise_attribute, sit", () => {
     ok({ t: "equip", item: "uid-1" });
     ok({ t: "unequip", slot: "weapon" });
     bad({ t: "unequip", slot: "tail" });
-    ok({ t: "assign_points", stat: "attack", points: 3 });
-    bad({ t: "assign_points", stat: "luck", points: 3 });
-    bad({ t: "assign_points", stat: "attack", points: 0 });
-    bad({ t: "assign_points", stat: "attack", points: 1.5 });
+    ok({ t: "raise_attribute", attribute: "str", amount: 3 });
+    ok({ t: "raise_attribute", attribute: "luk", amount: 98 });
+    bad({ t: "raise_attribute", attribute: "luck", amount: 3 });
+    bad({ t: "raise_attribute", attribute: "str", amount: 0 });
+    bad({ t: "raise_attribute", attribute: "str", amount: 99 });
+    bad({ t: "raise_attribute", attribute: "str", amount: 1.5 });
+    bad({ t: "assign_points", stat: "attack", points: 3 });
+    ok({ t: "sit", sitting: true });
+    bad({ t: "sit", sitting: 1 });
+    bad({ t: "sit" });
   });
 
   it("chat : canal zone, global ou groupe, texte borné", () => {
