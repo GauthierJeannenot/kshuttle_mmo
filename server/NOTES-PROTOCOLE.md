@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier serveur, contrat 2.1)
+# Notes sur le protocole (chantier serveur, contrat 2.2)
 
 `shared/protocol.ts` et `shared/simulation.ts` n'ont pas été modifiés. Ce document liste ce
 que le serveur a dû interpréter faute de précision dans le contrat v2, et les changements
@@ -49,8 +49,8 @@ demandés à la session de pilotage.
 | Choix de cible (auto) | 1) le focus ; 2) la cible en cours si elle reste valable ; 3) un monstre qui attaque le joueur (légitime défense, hors filtre) ; 4) le monstre autorisé le plus proche, libre ou attribué au joueur, et accessible (un monstre inaccessible est écarté 5 s). |
 | Ordre des compétences | `skillOrder` filtré aux compétences utilisables (rôle actif, niveau) ; s'il est vide après filtrage, ordre par défaut du rôle (déblocage décroissant). Les compétences absentes de la liste ne sont pas utilisées. Identifiants inconnus acceptés (ignorés). |
 | Conditions de l'auto | Offensive : cible à portée. Soin sur soi : PV < 75 %. Soin d'allié : l'allié le plus blessé à portée, sous 75 %. Renfort : en combat, s'il n'est pas déjà actif. Sinon, approche par le chemin jusqu'à la portée de la première compétence offensive de l'ordre. |
-| Repos | **Sans potion**, l'auto n'engage pas de nouvelle cible sous 50 % des PV et attend d'être revenu à 90 % (régénération hors combat : 6 %/s après 3 s sans dégâts). Il se défend s'il est attaqué. |
-| `potionBelowPct` | Accepté (entier 1 à 99 ou `null`), stocké et renvoyé dans `self`, **sans effet** : il n'y a pas encore de potions. |
+| Repos | Entre deux combats, l'auto n'engage pas de nouvelle cible sous 50 % des PV et attend d'être revenu à 90 % (régénération hors combat : 6 %/s après 3 s sans dégâts). Il se défend s'il est attaqué. |
+| `potionBelowPct` | Auto-combat actif, PV sous le seuil, recharge des potions prête **et un monstre qui attaque le joueur** (hors de danger, la régénération est gratuite) : le serveur boit la potion la plus forte que le joueur possède et peut utiliser. Agit aussi pendant un déplacement manuel. |
 | Monstres | Passifs. Frappés, ils poursuivent (chemin A*) et frappent leur dernier agresseur. Au-delà de 10 tuiles de leur point d'apparition, ou si l'agresseur meurt ou part, ils abandonnent : PV rendus, attribution levée, retour au point d'apparition, **inattaquables pendant le retour** (`invalid_target`), sinon un tireur à distance les ferait osciller à la limite. |
 | Attribution | `taggedBy` = premier joueur qui inflige des dégâts. Levée à la mort, à l'abandon, ou quand ce joueur quitte la zone. XP et butin au seul attributaire, même si un autre achève le monstre. |
 | Mort | Entité dans les instantanés avec `hp = 0` jusqu'à `respawn` (joueur : 5 s au point d'apparition de la zone, PV pleins ; monstre : 10 à 14 s selon le type). Aucune perte. L'auto reste actif. |
@@ -69,6 +69,15 @@ demandés à la session de pilotage.
 | Rôle | Les nouveaux personnages sont `striker`, puis changent par `set_role` (sauvegardé). |
 | Identifiants | Joueur : `p<id du personnage en base>`, stable. Monstre : `m<n>`, stable jusqu'au redémarrage (le même monstre réapparaît sous le même id). Objet : UUID. |
 
+### Potions, boutique, paliers de chasse (contrat 2.2)
+
+| Sujet | Choix du serveur |
+|---|---|
+| Potions | Gorgée d'hydromel (100 PV, niveau 1), Corne d'hydromel (250 PV, niveau 10), Hydromel de Heiðrún (500 PV, niveau 20). Recharge commune de 10 s, sans recharge globale. `use_item` exécuté à réception. Le soin est plafonné aux PV manquants (`event heal` avec `item`, `source` = celui qui boit). |
+| Boutique | Prix 10, 40 et 90 ◉. Achat tout ou rien : monnaie puis place vérifiées avant (une pile existante ne prend pas de place). Refus : `invalid_item`, `not_enough_currency`, `inventory_full`, `dead`. Renvoie `self` et `inventory`. |
+| Paliers de chasse | Comptés à la mort du monstre, pour l'attributaire seul (comme l'XP). Cycle de 150 victoires (âme rare) ou 250 (âme épique), +25 % à chaque cycle ; paliers à 25, 50, 75 et 100 % : Alliage ou Renfort d'armure, 35 × niveau en ◉, monnaie de chasse, âme du monstre. `hunt_reward` envoyé au joueur seul ; inventaire plein : l'objet est perdu et listé dans `lost`. |
+| Persistance | `characters.hunts` (JSONB, migration 3). Monnaies et potions dans les colonnes et la table existantes. |
+
 ### Zones et portes
 
 | Sujet | Choix du serveur |
@@ -83,15 +92,14 @@ demandés à la session de pilotage.
 
 Satisfaites par le contrat 2.1 et intégrées : changement de rôle (`set_role`), types de monstres
 de la zone, monstre qui rentre (`evading`), inventaire plein (`inventory_full`, `loot.lost`),
-renforts visibles (`buffs`), description des compétences.
+renforts visibles (`buffs`), description des compétences. Satisfaites par le contrat 2.2 : potions
+(`use_item`), boutique (`buy`), paliers de chasse.
 
 Toujours ouvertes :
 
-0. **Portes** : un champ `ZoneInfo.exits: { id; pos; to: ZoneId; toName: string }[]` (ou
+1. **Portes** : un champ `ZoneInfo.exits: { id; pos; to: ZoneId; toName: string }[]` (ou
    `EntityKind` `"gate"`) éviterait de faire passer les portes pour des PNJ.
 
-1. **Potions** : `potionBelowPct` n'a d'effet qu'avec des consommables ; il faudra `use_item`,
-   la boutique et des potions dans le contenu.
 2. **Fréquence de `self`** : renvoyé à chaque compétence lancée, à chaque entrée ou sortie de
    combat et à chaque changement de cible de l'auto. Suffisant à 30 joueurs ; plus tard, un
    message léger `{ t: "cooldown"; skill; until }` ou des deltas de `self`.
