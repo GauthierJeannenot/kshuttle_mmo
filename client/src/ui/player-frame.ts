@@ -59,7 +59,7 @@ export class PlayerFrame {
       ...(me?.sitting ? [el("span", { className: "buff sit", title: "Assis : régénération doublée (V pour se relever)" }, "Assis")] : []),
       ...active.map((b) => {
         const left = Math.ceil((b.until - serverNow!) / 1000);
-        // Renfort sans stat (2.10) : élément d'arme, riposte, barrière… décrit par le nom de la compétence.
+        // Renfort sans stat (2.11) : élément d'arme, riposte, barrière… décrit par le nom de la compétence.
         const what = b.stat ? formatStat(b.stat, b.amount) : b.element ? `Arme : ${ELEMENT_NAMES[b.element]}` : skillName(b.skill);
         return el("span", { className: "buff", title: `${skillName(b.skill)} : ${what}` }, `${what} · ${left} s`);
       }),

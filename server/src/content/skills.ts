@@ -1,5 +1,5 @@
 /**
- * Compétences (contrat 2.10) : arbres des 18 classes façon Ragnarok 3, compétences à niveaux.
+ * Compétences (contrat 2.11) : arbres des 18 classes façon Ragnarok 3, compétences à niveaux.
  *
  * Chaque compétence appartient à un arbre (`tree`) : celui d'une classe de départ (partagé par la classe et ses
  * deux évolutions, chacune avec sa propre répartition) ou celui d'une évolution. Les mécaniques et les chiffres
@@ -30,7 +30,7 @@ import { MELEE_RANGE, SKILL_TREE_SOURCES } from "./skill-trees.ts";
 
 export { BOW_RANGE, MELEE_RANGE } from "./skill-trees.ts";
 
-/** États infligés aux monstres (le contrat 2.11 les complétera : affichage, résistances, soins). */
+/** États infligés aux monstres (le contrat 2.12 les complétera : affichage, résistances, soins). */
 export type Ailment = "stun" | "freeze" | "stone" | "sleep" | "root" | "blind" | "silence" | "poison" | "bleed";
 
 /** États qui empêchent un monstre d'agir (et de bouger). `root` empêche seulement de bouger. */
@@ -154,7 +154,7 @@ export type SkillEffect =
   | { kind: "devotion"; durationMs: number; range: number }
   /** Retire garde, accélération et renforts d'un monstre. */
   | { kind: "dispel"; chancePct: number }
-  /** Retire les états (contrat 2.11). */
+  /** Retire les états (contrat 2.12). */
   | { kind: "cure" }
   /** Fonce jusqu'à la cible. */
   | { kind: "charge" }
@@ -546,7 +546,7 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
     case "dispel":
       return `${e.chancePct} % de chance de retirer garde, accélération et renforts de la cible.`;
     case "cure":
-      return "Retire certains états de l'allié (effets d'état, contrat 2.11).";
+      return "Retire certains états de l'allié (effets d'état, contrat 2.12).";
     case "charge":
       return "Fonce jusqu'à la cible.";
     case "potion":

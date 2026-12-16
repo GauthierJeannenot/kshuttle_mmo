@@ -30,7 +30,7 @@ export type StatBonus = Partial<Record<StatKey, number>>;
 export type WeaponClass = "fist" | WeaponType;
 
 /**
- * Métier de Ragnarok de chaque classe (contrat 2.10) : PV (`hpFactor`, `hpIncrease` comme dans la base de métiers),
+ * Métier de Ragnarok de chaque classe (contrat 2.11) : PV (`hpFactor`, `hpIncrease` comme dans la base de métiers),
  * délai d'attaque de base par type d'arme (en dixièmes de ms × 10, « amotion »), bonus d'attributs par niveau de
  * métier (`bonus` : `[niveau de métier de Ragnarok, attribut]`, un point chacun).
  * Classes de départ = 1res classes de Ragnarok (Épéiste, Archer, Mage, Acolyte, Voleur, Marchand) ; évolutions =

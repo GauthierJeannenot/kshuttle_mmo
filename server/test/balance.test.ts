@@ -8,7 +8,7 @@
  * Le temps imparti borne le rythme ; les morts sont bornées par zone, avec des exceptions pour les builds
  * dont les compétences sont encore provisoires.
  *
- * Métiers (contrat 2.10) : le bot apprend ses compétences à chaque niveau de métier (`botLearn`). Les classes
+ * Métiers (contrat 2.11) : le bot apprend ses compétences à chaque niveau de métier (`botLearn`). Les classes
  * de départ jouent la première zone ; les évolutions (classe de départ au métier maximal) les suivantes.
  */
 
@@ -30,26 +30,26 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
     "nidafjoll/runecaster": 260,
     // Objets de Ragnarok (contrat 2.9) : moins de PV qu'avec nos anciens objets inventés (mesuré : 70 et 92).
     "nidafjoll/hunter": 90,
-    // Métiers (contrat 2.10, mesuré graine 7) : forgeron sans soin, Vitki et Alchimiste fragiles face aux Dvergar.
+    // Métiers (contrat 2.11, mesuré graine 7) : forgeron sans soin, Vitki et Alchimiste fragiles face aux Dvergar.
     "hrimheidr/smith": 15,
     "nidafjoll/vitki": 110,
     "nidafjoll/alchemist": 60,
   };
   /** Temps imparti allongé (contrat 2.9) : la Völva a moins de MATK avec les bâtons de Ragnarok (mesuré : 55 min). */
   const minutesAllowance: Record<string, number> = {
-    // Contrat 2.10 : sans novice, les classes de départ commencent sans compétence (métier 1) ; le mage et
+    // Contrat 2.11 : sans novice, les classes de départ commencent sans compétence (métier 1) ; le mage et
     // l'acolyte de Ragnarok démarrent lentement (mesuré : 63 et 104 min, voleur 54 min).
     "jarnvidr/mage": 75,
     "jarnvidr/support": 120,
     "jarnvidr/thief": 65,
   };
   /**
-   * Classe de groupe (contrat 2.10) : comme le prêtre de Ragnarok, la Völva n'a qu'un sort d'attaque (Étincelle de
+   * Classe de groupe (contrat 2.11) : comme le prêtre de Ragnarok, la Völva n'a qu'un sort d'attaque (Étincelle de
    * seiðr) et ne chasse pas seule au-delà de la première zone (mesuré : niveau 19 en 400 min dans la Lande).
    */
   const groupOnly = new Set(["hrimheidr/volva", "nidafjoll/volva"]);
   /**
-   * Niveau de départ propre à un build (contrat 2.9, provisoire jusqu'aux sorts défensifs du mage, contrat 2.10) :
+   * Niveau de départ propre à un build (contrat 2.9, provisoire jusqu'aux sorts défensifs du mage, contrat 2.11) :
    * avec les objets de Ragnarok, le Runiste (292 PV au niveau 20) ne tient les Monts sombres qu'à partir du
    * niveau 25 ; de 20 à 25 il chasse dans la Lande (mesuré : ~8 h, trop long pour ce test).
    */

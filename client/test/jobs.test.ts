@@ -5,7 +5,7 @@ import { jobChoice } from "../src/ui/character";
 import { missingRequirements } from "../src/ui/skill-tree";
 import { selfState, SKILLS } from "./helpers";
 
-describe("métiers (contrat 2.10)", () => {
+describe("métiers (contrat 2.11)", () => {
   it("libellés et résumés pour les 18 classes, 6 classes de départ à 2 évolutions", () => {
     for (const j of JOBS) expect(JOB_LABELS[j] && JOB_HINTS[j]).toBeTruthy();
     expect([...BASE_CLASS_ORDER].sort()).toEqual([...BASE_CLASSES].sort());

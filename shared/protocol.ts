@@ -1,7 +1,7 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.10 (`PROTOCOL_VERSION` 12).
+ * Contrat de protocole client <-> serveur — version 2.11 (`PROTOCOL_VERSION` 13).
  *
- * Nouveautés de la 2.10 : classes et arbres de compétences façon Ragnarok 3. Six classes de départ
+ * Nouveautés de la 2.11 : classes et arbres de compétences façon Ragnarok 3. Six classes de départ
  * (`BaseClass`), deux évolutions chacune (`Evolution`, `EVOLUTION_BASE`), `Job` qui remplace `Role` et
  * `Build` (`set_job` remplace `set_build`, `evolve`, `hello.job`, refus `wrong_job` qui remplace
  * `wrong_build`). Niveau de métier 1 à `MAX_JOB_LEVEL` gagné par l'XP de métier (`jobXpToNext`,
@@ -14,6 +14,9 @@
  * Nouveaux types d'armes (`dagger`, `katar`, `instrument`, `book`, `axe_1h`), `JOB_WEAPONS` remplace
  * `BUILD_WEAPONS`, `EquipInfo.jobs` remplace `builds`. `GLOBAL_COOLDOWN_MS` laisse la place au délai
  * après lancer de chaque compétence (`SkillLevelInfo.afterCastMs`).
+ *
+ * Nouveautés de la 2.10 : nature des obstacles dans la grille de zone (`ZoneInfo.tiles`, `TILE`),
+ * pour que le client place arbres, rochers et eau. Rétrocompatible : toute valeur ≠ 0 reste un obstacle.
  *
  * Nouveautés de la 2.9 : itémisation de Ragnarok pre-renewal. Dix emplacements (`EquipSlot`,
  * `EquipLocation`), objets fixes réservés par build avec niveau requis (`EquipInfo`, refus `wrong_build`),
@@ -78,7 +81,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -115,7 +118,7 @@ export function attributePointsAt(level: number): number {
  * `*Pct` : en pourcentage. `perfectDodge` et `crit` : en dixièmes de pourcent (10 = 1 %).
  * `def` et `mdef` : dures, en % de réduction ; `defSoft` et `mdefSoft` : soustraites.
  * `castPct` : réduction de la durée d'incantation, en %. `healPct` : soins donnés, en %.
- * Contrat 2.10 : `delayPct` réduction du délai après lancer, en % ; `moveSpeedPct` vitesse des déplacements
+ * Contrat 2.11 : `delayPct` réduction du délai après lancer, en % ; `moveSpeedPct` vitesse des déplacements
  * automatiques (auto-combat, `move_to`), en % ; `damageReductionPct` dégâts reçus en moins, en % ;
  * `rangedReductionPct` dégâts reçus des attaques à distance en moins, en % ; `reflectPct` part des dégâts de
  * mêlée renvoyée à l'attaquant, en % ; `blockPct` chance de bloquer une attaque (bouclier porté), en %.
@@ -172,7 +175,7 @@ export interface DerivedStats {
   attackDelayMs: number;
   /** Durée d'incantation en % de la durée de base (0 = instantanée). */
   castPct: number;
-  /** Contrat 2.10 : voir `DerivedStat` (0 par défaut). */
+  /** Contrat 2.11 : voir `DerivedStat` (0 par défaut). */
   delayPct: number;
   moveSpeedPct: number;
   damageReductionPct: number;
@@ -538,7 +541,7 @@ export interface EntityState {
   /**
    * Monstres : camouflé, jusqu'à sa prochaine attaque. Inattaquable (`rejected` `invalid_target`),
    * ignoré par l'auto-combat ; le client le dessine presque transparent.
-   * Joueurs (2.10) : caché (Fondu dans l'ombre, Pas d'ombre) ; les monstres l'ignorent.
+   * Joueurs (2.11) : caché (Fondu dans l'ombre, Pas d'ombre) ; les monstres l'ignorent.
    */
   hidden?: true;
   /** Joueurs seulement : incantation en cours (`until` = fin, temps serveur). */
@@ -604,12 +607,24 @@ export interface HuntProgress {
   cycles: number;
 }
 
+/** Valeurs de `ZoneInfo.tiles`. */
+export const TILE = {
+  floor: 0,
+  /** Rocher, falaise ou mur (en ville : murs des maisons et enceinte). */
+  rock: 1,
+  tree: 2,
+  water: 3,
+} as const;
+
 export interface ZoneInfo {
   id: ZoneId;
   name: string;
   width: number;
   height: number;
-  /** Grille de tuiles, ligne par ligne : 0 = sol, 1 = obstacle. */
+  /**
+   * Grille de tuiles, ligne par ligne : 0 = sol, toute autre valeur = obstacle infranchissable.
+   * La valeur dit la nature de l'obstacle (`TILE`) ; une valeur inconnue se dessine comme un rocher.
+   */
   tiles: number[][];
   /** Tous les types de monstres de la zone, vivants ou non. */
   monsterTypes: MonsterTypeInfo[];
@@ -951,7 +966,7 @@ export interface DailyQuest {
   kills: number;
   /** Vrai une fois la récompense rendue. */
   claimed: boolean;
-  /** `jobXp` (2.10) : XP de métier, pour la classe active au moment du rendu. */
+  /** `jobXp` (2.11) : XP de métier, pour la classe active au moment du rendu. */
   reward: { currency: number; xp: number; jobXp: number; item: { item: ItemDefId; name: string; rarity: Rarity; quantity: number } };
 }
 
@@ -963,7 +978,7 @@ export interface SelfState {
   xpToNext: number;
   currency: number;
   huntCurrency: number;
-  /** Taille de l'inventaire, Dos de mule compris (2.10). */
+  /** Taille de l'inventaire, Dos de mule compris (2.11). */
   inventorySize: number;
   /** Classe active. `attributes`, `unspentPoints`, `skills`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
   job: Job;
@@ -1047,12 +1062,12 @@ export interface SelfState {
 export interface ActiveBuff {
   skill: SkillId;
   /**
-   * Montant négatif = affaiblissement. Absent (2.10) : effet sans stat, décrit par la compétence (élément d'arme
+   * Montant négatif = affaiblissement. Absent (2.11) : effet sans stat, décrit par la compétence (élément d'arme
    * `element`, ATK d'arme maximale, sans malus de taille, riposte, lien de protection, barrière…).
    */
   stat?: StatKey;
   amount: number;
-  /** Élément donné à l'arme (2.10). */
+  /** Élément donné à l'arme (2.11). */
   element?: Element;
   /** Fin du renfort, temps serveur. */
   until: number;

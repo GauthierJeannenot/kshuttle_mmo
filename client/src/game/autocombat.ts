@@ -57,7 +57,7 @@ export function moveSkill(order: readonly SkillId[], skill: SkillId, delta: -1 |
 
 /**
  * Active ou retire une compétence de la rotation (ajoutée en fin de liste). Au plus `AUTO_SKILL_SLOTS`
- * compétences (contrat 2.10) : une de plus est ignorée.
+ * compétences (contrat 2.11) : une de plus est ignorée.
  */
 export function toggleSkillInOrder(order: readonly SkillId[], skill: SkillId): SkillId[] {
   if (order.includes(skill)) return order.filter((s) => s !== skill);

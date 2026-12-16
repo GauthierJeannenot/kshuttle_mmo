@@ -1120,7 +1120,7 @@ export class MockWorld {
     }
   }
 
-  // --- Métiers (contrat 2.10) ------------------------------------------------------------
+  // --- Métiers (contrat 2.11) ------------------------------------------------------------
 
   private jobLevel(c: Character): number {
     return c.jobs[c.job]?.level ?? 1;
@@ -1185,7 +1185,7 @@ export class MockWorld {
       }
       if (c.level >= MAX_LEVEL) c.xp = 0;
     }
-    // XP de métier (contrat 2.10) : généreuse dans le factice pour voir les niveaux de métier monter.
+    // XP de métier (contrat 2.11) : généreuse dans le factice pour voir les niveaux de métier monter.
     this.addJobXp(c, 10 + m.level * 5);
     this.advanceHunt(c, m);
     if (c.questsTaken) for (const q of c.quests) if (q.monsterType === m.type.id && !q.claimed && q.kills < q.target) q.kills++;

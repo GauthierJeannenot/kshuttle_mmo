@@ -289,7 +289,7 @@ export function parseSkills(raw: unknown, job: Job, jobs: Partial<Record<Job, Jo
 
 /**
  * Préréglages relus de la base, pour les classes jouées seulement (une classe absente reçoit un préréglage
- * vierge au premier passage). `legacy` : préréglages d'avant le contrat 2.10 (builds), sans compétences.
+ * vierge au premier passage). `legacy` : préréglages d'avant le contrat 2.11 (builds), sans compétences.
  */
 export function parsePresets(raw: unknown, level: number, jobs: Partial<Record<Job, JobProgress>>): Partial<Record<Job, JobPreset>> {
   const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, Partial<JobPreset> | null>;
@@ -341,10 +341,10 @@ interface CharacterRow {
   level: number;
   xp: number;
   role: string;
-  /** Classe active (avant le contrat 2.10 : le build, devenu l'évolution du même nom). */
+  /** Classe active (avant le contrat 2.11 : le build, devenu l'évolution du même nom). */
   build: string;
   presets: unknown;
-  /** Niveaux de métier (`{ "<job>": { level, xp } }`) ; `{}` avant le contrat 2.10. */
+  /** Niveaux de métier (`{ "<job>": { level, xp } }`) ; `{}` avant le contrat 2.11. */
   jobs: unknown;
   /** Compétences apprises de la classe active (`{ base, evolution }`). */
   skills: unknown;
@@ -368,7 +368,7 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   let job: Job = isJob(row.build) ? row.build : DEFAULT_JOB;
   let presetsRaw = row.presets;
   if (Object.keys(jobs).length === 0) {
-    // Personnage d'avant le contrat 2.10 : son build devient l'évolution du même nom, débloquée au métier 1,
+    // Personnage d'avant le contrat 2.11 : son build devient l'évolution du même nom, débloquée au métier 1,
     // et sa classe de départ est au métier maximal. Attributs et équipement gardés, compétences à apprendre.
     jobs = { [baseClassOf(job)]: { level: MAX_JOB_LEVEL, xp: 0 }, [job]: { level: 1, xp: 0 } };
     presetsRaw = Object.fromEntries(

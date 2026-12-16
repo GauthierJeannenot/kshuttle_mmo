@@ -555,7 +555,7 @@ export function unequip(c: CharacterData, slot: EquipSlot): EquipResult {
 }
 
 // ---------------------------------------------------------------------------
-// Classes, niveaux de métier et compétences (contrat 2.10)
+// Classes, niveaux de métier et compétences (contrat 2.11)
 // ---------------------------------------------------------------------------
 
 /** Recopie les champs actifs dans le préréglage de la classe active. */

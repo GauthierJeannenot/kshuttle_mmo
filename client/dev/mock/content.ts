@@ -156,7 +156,7 @@ type MockSkill = Omit<SkillInfo, "levels" | "requires" | "maxLevel"> & {
 };
 
 /**
- * Compétences du factice (contrat 2.10) : l'attaque normale, puis quelques compétences par arbre (classes de
+ * Compétences du factice (contrat 2.11) : l'attaque normale, puis quelques compétences par arbre (classes de
  * départ et quelques évolutions), à 5 niveaux. Plus court que le vrai contenu du serveur, même règle : une classe
  * utilise l'arbre de sa classe de départ et, pour une évolution, le sien.
  */

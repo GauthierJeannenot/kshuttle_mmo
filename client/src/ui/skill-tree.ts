@@ -1,5 +1,5 @@
 /**
- * Fenêtre des compétences (touche P), façon fenêtre de compétences de Ragnarok (contrat 2.10) : l'arbre de la
+ * Fenêtre des compétences (touche P), façon fenêtre de compétences de Ragnarok (contrat 2.11) : l'arbre de la
  * classe de départ et, pour une évolution, son arbre propre. Un point par niveau de métier ; « + » monte une
  * compétence d'un niveau (`learn_skill`), « Remettre à zéro » rend les points d'un arbre (`reset_skills`).
  */

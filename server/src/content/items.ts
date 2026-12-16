@@ -27,7 +27,7 @@ export interface MaterialDef extends BaseDef {
 
 /**
  * Effet d'une âme, repris de la carte Ragnarok du monstre modèle. Les effets qui dépendent de la race ou de
- * l'élément des monstres (contrat 2.8), des effets d'état (2.11) ou des compétences (2.10) sont décrits ici
+ * l'élément des monstres (contrat 2.8), des effets d'état (2.12) ou des compétences (2.11) sont décrits ici
  * et appliqués par la simulation quand ces systèmes existent.
  */
 export interface SoulEffect {
@@ -202,7 +202,7 @@ export const ITEMS: ItemDef[] = [
   weapon("seidr_wand", "Baguette de seiðr", "staff", 1, 1, 15, 3, { matkPct: 15 }), // Rod [3]
   weapon("cairn_staff", "Bâton de cairn", "staff", 2, 12, 40, 475, { int: 2, matkPct: 15 }), // Staff [2]
   weapon("ember_rod", "Sceptre de braise", "staff", 3, 24, 60, 2250, { int: 3, matkPct: 15 }), // Arc Wand [1]
-  // Contrat 2.10 : armes des nouvelles classes.
+  // Contrat 2.11 : armes des nouvelles classes.
   weapon("birch_knife", "Couteau de bouleau", "dagger", 1, 1, 17, 3), // Knife [3]
   weapon("bog_cutter", "Coutelas des tourbières", "dagger", 1, 6, 30, 63), // Cutter [3]
   weapon("rime_dirk", "Dague de givre", "dagger", 2, 12, 47, 975), // Stiletto [2]
@@ -273,7 +273,7 @@ export const ITEMS: ItemDef[] = [
   soul("soul_fallen_dvergr", "Âme de dvergr déchu", "rare", "accessory", { bonus: { dex: 3 } }, "Accessoire : DEX +3."), // Zerom
   soul("soul_cave_troll", "Âme de troll des cavernes", "rare", "armor", { bonus: { vit: 3 } }, "Armure : VIT +3."), // Savage
   soul("soul_abyss_wyrmling", "Âme de wyrmeau des abîmes", "rare", "weapon", { damageVsElement: { poison: 20 } }, "Arme : +20 % de dégâts contre les monstres de poison."), // Anacondaq
-  // Boss (contrat 2.12) : réservées ici.
+  // Boss (contrat 2.13) : réservées ici.
   soul("soul_eldklo", "Âme d'Eldklo", "epic", "shoes", { bonus: { maxHpPct: -25 }, slowImmune: true }, "Chaussures : PV max −25 %, insensible aux ralentissements."), // Eddga
   soul("soul_hati", "Âme de Hati", "epic", "armor", { inflict: { ailment: "freeze", chancePct: 50, on: "hit_taken" } }, "Armure : 50 % de geler l'attaquant quand on est frappé."), // Garm
   soul("soul_brokkr", "Âme de Brokkr", "epic", "head_top", { bonus: { vit: 3 }, resist: { ailment: "stun", pct: 100 } }, "Tête : VIT +3, insensible à l'étourdissement."), // Orc Hero

@@ -354,7 +354,7 @@ export interface Monster {
   hasteSpeedPct: number;
   /** Prochaine tentative possible de chaque compétence de monstre (temps de simulation, s). */
   skillReadyAt: Map<string, number>;
-  /** États infligés par les joueurs (contrat 2.10, complétés par le 2.11) : fin et lanceur. */
+  /** États infligés par les joueurs (contrat 2.11, complétés par le 2.12) : fin et lanceur. */
   ailments: Map<Ailment, { until: number; source: EntityId; nextTickAt: number }>;
   /** Marque des Nornes : le prochain coup fait double dégâts. */
   marked: boolean;
@@ -2062,7 +2062,7 @@ export class World {
         }
         return;
       case "cure":
-        // États des joueurs : contrat 2.11.
+        // États des joueurs : contrat 2.12.
         return;
       case "charge":
         if (resolved.kind === "monster") this.chargeTo(p, resolved);
@@ -3213,7 +3213,7 @@ export class World {
   /**
    * Frappe d'un monstre sur un joueur. Attaque normale (`skill` nul) : HIT contre FLEE (moins de FLEE à plus
    * de 2 assaillants), esquive parfaite, élément neutre. Compétence : touche toujours, à son ratio et son élément.
-   * Défenses du joueur (contrat 2.10) : riposte (Riposte de Thrúd), blocage au bouclier, barrière, réductions
+   * Défenses du joueur (contrat 2.11) : riposte (Riposte de Thrúd), blocage au bouclier, barrière, réductions
    * (Manteau de seiðr, Mur de boucliers, races, éléments), renvoi de mêlée, protection d'un allié (Serment du gardien).
    */
   private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {

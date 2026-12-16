@@ -1,6 +1,6 @@
 /**
  * Équipement du bot d'équilibrage, par palier et par classe (contrat 2.9 : tout l'équipement se fabrique ;
- * le bot porte ce qu'un joueur aurait forgé avec les composants de la zone précédente). Contrat 2.10 :
+ * le bot porte ce qu'un joueur aurait forgé avec les composants de la zone précédente). Contrat 2.11 :
  * une liste par famille d'armes, reprise par les classes qui la portent.
  */
 import type { ItemDefId, Job } from "../../shared/protocol.ts";

@@ -1,4 +1,4 @@
-/** Écran de connexion : choix du nom et, pour un nouveau personnage, de sa classe de départ (contrat 2.10). */
+/** Écran de connexion : choix du nom et, pour un nouveau personnage, de sa classe de départ (contrat 2.11). */
 import { LIMITS, type BaseClass } from "../../../shared/protocol";
 import { BASE_CLASS_ORDER, JOB_HINTS, JOB_LABELS } from "../game/labels";
 import { cleanText, validateName } from "../game/text";

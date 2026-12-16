@@ -260,7 +260,7 @@ export function soulFits(soul: SoulDef, def: EquipmentDef): boolean {
  * Chance de réussite d'une fabrication, en %, sans le dé (forge de Ragnarok, sans niveau de classe ni
  * compétences de forgeron, remplacés par une maîtrise fixe de 25) : `25 + 0,2 × niveau + 0,1 × (DEX + CHA)
  * + bonus` ; bonus = {40, 20, 10} selon le niveau d'arme, ou {40, 20, 10, 0} selon le palier d'une armure ;
- * −25 avec une pierre élémentaire, −15 par éclat d'étoile. `skillPct` : compétences de fabrication (contrat 2.10).
+ * −25 avec une pierre élémentaire, −15 par éclat d'étoile. `skillPct` : compétences de fabrication (contrat 2.11).
  */
 export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0, element = false, skillPct = 0): number {
   const bonus = def.weapon ? [0, 40, 20, 10][def.weapon.level]! : [0, 40, 20, 10, 0][def.tier]!;

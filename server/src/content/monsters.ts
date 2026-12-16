@@ -42,7 +42,7 @@ export interface MonsterSkill {
   /**
    * Effet :
    * - `attack` : frappe physique à `ratioPct` % de l'attaque, `hits` fois, de l'élément `element`
-   *   (absent = élément de l'attaque normale du monstre) ; `ailment` posé par le contrat 2.11 ;
+   *   (absent = élément de l'attaque normale du monstre) ; `ailment` posé par le contrat 2.12 ;
    * - `cloak` : se camoufle jusqu'à sa prochaine attaque ;
    * - `guard` : bloque `blockPct` % des frappes au contact pendant `durationMs` ;
    * - `haste` : +`agi` AGI (donc FLEE) et +`speedPct` % de vitesse pendant `durationMs`.
@@ -81,13 +81,13 @@ export interface MonsterType {
   elementLevel: ElementLevel;
   race: Race;
   size: Size;
-  /** Boss : immunités aux effets d'état (contrat 2.11). */
+  /** Boss : immunités aux effets d'état (contrat 2.12). */
   boss: boolean;
   ai: MonsterAi;
   skills: MonsterSkill[];
   /** XP de base de la fiche, donnée au joueur qui l'a attribué (avant l'écart de niveau). */
   xp: number;
-  /** XP de métier de la fiche (JobExp), pour le niveau de métier (contrat 2.10). */
+  /** XP de métier de la fiche (JobExp), pour le niveau de métier (contrat 2.11). */
   jobXp: number;
   /** Durée d'un pas, en ms par case (fiche brute). */
   walkSpeedMs: number;
@@ -205,7 +205,7 @@ function elementalAttack(element: Element, lv: number, ratePermil: number, castM
 
 /**
  * Frappe qui inflige un état (poison, étourdissement, silence), chance de Ragnarok 50 % + 10 % par niveau
- * avant résistance. L'état lui-même est appliqué par le moteur d'états du contrat 2.11.
+ * avant résistance. L'état lui-même est appliqué par le moteur d'états du contrat 2.12.
  */
 function ailmentAttack(id: string, ailment: string, lv: number, ratePermil: number, castMs: number): MonsterSkill {
   return {

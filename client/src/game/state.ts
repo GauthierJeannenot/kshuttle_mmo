@@ -558,7 +558,7 @@ export class GameState {
         break;
       }
       case "job_level_up": {
-        // Contrat 2.10 : un point de compétence par niveau de métier.
+        // Contrat 2.11 : un point de compétence par niveau de métier.
         this.addFloaterAt(msg.target, "level_up", `Métier ${msg.level} !`, now);
         if (msg.target === this.you) {
           this.notify("level_up", `Niveau de métier ${msg.level} : +1 point de compétence (P)`, now);

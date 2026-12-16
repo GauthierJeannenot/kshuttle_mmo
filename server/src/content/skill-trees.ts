@@ -1,5 +1,5 @@
 /**
- * Arbres de compétences des 18 classes (contrat 2.10), liste validée par le propriétaire le 16/12/2026
+ * Arbres de compétences des 18 classes (contrat 2.11), liste validée par le propriétaire le 16/12/2026
  * (`/mnt/project-files/metiers/arbres-proposition.md`, hors dépôt).
  *
  * Chaque entrée reprend la mécanique et les chiffres d'une compétence de Ragnarok pre-renewal (nommée en

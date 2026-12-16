@@ -1,5 +1,5 @@
 /**
- * Métiers (contrat 2.10) : 6 classes de départ et 12 évolutions, niveau de métier, arbres de compétences
+ * Métiers (contrat 2.11) : 6 classes de départ et 12 évolutions, niveau de métier, arbres de compétences
  * séparés, apprentissage, préréglages par classe, et effets des compétences dans la simulation.
  */
 

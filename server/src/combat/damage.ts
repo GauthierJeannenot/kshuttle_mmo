@@ -87,7 +87,7 @@ export interface AttackOptions {
   multiplierPct?: number;
   /** FLEE effective de la cible (après la pénalité de nombre), si différente de `Defender.flee`. */
   flee?: number;
-  /** Compétence physique (contrat 2.10) : peut rater (HIT contre FLEE), sans critique ni esquive parfaite. */
+  /** Compétence physique (contrat 2.11) : peut rater (HIT contre FLEE), sans critique ni esquive parfaite. */
   canMiss?: boolean;
   /** Chance de toucher en plus, en % (compétences). */
   hitBonus?: number;

@@ -1,5 +1,5 @@
 /**
- * Barre de compétences : compétences actives apprises par la classe active (contrat 2.10), dans quel
+ * Barre de compétences : compétences actives apprises par la classe active (contrat 2.11), dans quel
  * emplacement, en recharge ou non. L'ordre d'auto-combat passe en premier, puis les autres compétences apprises.
  */
 import type { SelfState, SkillId, SkillInfo, SkillLevelInfo } from "../../../shared/protocol";

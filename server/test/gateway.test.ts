@@ -45,7 +45,7 @@ describe("passerelle WebSocket", () => {
     assert.ok(welcome.token.length >= 32);
     assert.equal(welcome.zone.id, "town");
     assert.equal(welcome.zone.tiles.length, welcome.zone.height);
-    // Contrat 2.10 : toutes les compétences des 18 arbres, et l'attaque normale.
+    // Contrat 2.11 : toutes les compétences des 18 arbres, et l'attaque normale.
     assert.equal(welcome.skills.length, SKILLS.length);
     for (const job of JOBS) assert.ok(welcome.skills.some((s) => s.tree === job), job);
     assert.equal(welcome.self.level, 1);

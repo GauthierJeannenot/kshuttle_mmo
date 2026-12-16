@@ -4,7 +4,7 @@
  *
  * Les monstres ne lâchent que des composants de forge (dont les pierres élémentaires, selon leur élément), leur âme (0,01 %, comme les cartes de Ragnarok)
  * et, très rarement, la version à emplacements d'âme d'un équipement de leur zone (0,01 % ; 5 % sur un boss).
- * Les tables des boss (contrat 2.12) viendront s'ajouter ici.
+ * Les tables des boss (contrat 2.13) viendront s'ajouter ici.
  */
 
 import type { ItemDefId, MonsterTypeId } from "../../../shared/protocol.ts";

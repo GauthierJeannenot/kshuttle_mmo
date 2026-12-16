@@ -35,7 +35,7 @@ export function monster(id: string, x: number, y: number, type = "imp", extra: P
   return entity(id, x, y, { kind: "monster", name: `Monstre ${type}`, monsterType: type, taggedBy: null, ...extra });
 }
 
-/** Compétence de test à un niveau (contrat 2.10 : données par niveau). */
+/** Compétence de test à un niveau (contrat 2.11 : données par niveau). */
 function skill(id: string, name: string, tree: SkillInfo["tree"], target: SkillInfo["target"], range: number, cooldownMs: number, extra: Partial<SkillInfo> = {}): SkillInfo {
   return { id, name, tree, target, maxLevel: 5, requires: [], levels: [{ description: "", range, cooldownMs, castMs: 0, afterCastMs: 500 }], ...extra };
 }
