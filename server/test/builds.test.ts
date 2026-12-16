@@ -72,34 +72,44 @@ describe("préréglages par build", () => {
   });
 
   it("un objet peut être porté par plusieurs builds ; il ne revient à l'inventaire que s'il n'est plus porté", () => {
-    const c = fresh("hunter");
-    const blade = createItem("ash_blade", { rng: () => 0 });
-    const wand = createItem("seidr_wand", { rng: () => 0 });
-    c.inventory.push(blade, wand);
+    const c = fresh("valkyrie");
+    c.equipment.weapon = undefined; // sans l'arme de départ
+    const blade = createItem("ash_blade");
+    const spear = createItem("ironwood_spear");
+    c.inventory.push(blade, spear);
     assert.equal(equip(c, blade.uid), "ok");
-    switchBuild(c, "runecaster");
-    assert.equal(c.equipment.weapon, undefined, "le Runiste n'a rien d'équipé");
+    switchBuild(c, "bulwark");
+    assert.equal(c.equipment.weapon, undefined, "le Rempart n'a rien d'équipé");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid], "la lame est dans la garde-robe");
-    assert.deepEqual(wornByInactive(c, blade.uid), ["hunter"]);
-    // Le Runiste équipe la même lame, directement depuis la garde-robe.
+    assert.deepEqual(wornByInactive(c, blade.uid), ["valkyrie"]);
+    // Le Rempart équipe la même lame, directement depuis la garde-robe.
     assert.equal(equip(c, blade.uid), "ok");
     assert.equal(c.equipment.weapon?.uid, blade.uid);
     assert.equal(c.wardrobe.length, 0);
-    // Il prend la baguette : la lame, encore portée par le Chasseur, retourne en garde-robe.
-    assert.equal(equip(c, wand.uid), "ok");
+    // Il prend la lance : la lame, encore portée par la Valkyrie, retourne en garde-robe.
+    assert.equal(equip(c, spear.uid), "ok");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.ok(!c.inventory.some((i) => i.uid === blade.uid));
-    // La baguette n'est portée que par le Runiste : la retirer la renvoie à l'inventaire.
+    // La lance n'est portée que par le Rempart : la retirer la renvoie à l'inventaire.
     assert.equal(unequip(c, "weapon"), "ok");
-    assert.ok(c.inventory.some((i) => i.uid === wand.uid));
-    switchBuild(c, "hunter");
-    assert.equal(c.equipment.weapon?.uid, blade.uid, "le Chasseur a gardé sa lame");
+    assert.ok(c.inventory.some((i) => i.uid === spear.uid));
+    switchBuild(c, "valkyrie");
+    assert.equal(c.equipment.weapon?.uid, blade.uid, "la Valkyrie a gardé sa lame");
     assert.equal(c.wardrobe.length, 0);
   });
 
-  it("conversion en lignes : garde-robe et préréglages survivent à la sauvegarde", () => {
+  it("un build ne porte pas les armes d'un autre (wrong_build)", () => {
     const c = fresh("hunter");
-    const blade = createItem("ash_blade", { rng: () => 0 });
+    const blade = createItem("ash_blade");
+    c.inventory.push(blade);
+    assert.equal(equip(c, blade.uid), "wrong_build");
+    assert.ok(c.inventory.some((i) => i.uid === blade.uid));
+  });
+
+  it("conversion en lignes : garde-robe et préréglages survivent à la sauvegarde", () => {
+    const c = fresh("valkyrie");
+    c.equipment.weapon = undefined;
+    const blade = createItem("ash_blade");
     c.inventory.push(blade);
     equip(c, blade.uid);
     switchBuild(c, "bulwark");
@@ -108,7 +118,7 @@ describe("préréglages par build", () => {
     assert.deepEqual(back.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.deepEqual(back.inventory, []);
     const presets = parsePresets(JSON.parse(JSON.stringify(c.presets)), c.level, {});
-    assert.equal(presets.hunter.equipment.weapon, blade.uid);
+    assert.equal(presets.valkyrie.equipment.weapon, blade.uid);
   });
 
   it("préréglages manquants (personnage d'avant les builds) : tous les points et l'équipement actif", () => {

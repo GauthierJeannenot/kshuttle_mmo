@@ -18,11 +18,22 @@ import {
   type EquipSlot,
   type HuntProgress,
   type ItemInstance,
-  type Rarity,
 } from "../../shared/protocol.ts";
-import { defaultAutoConfig, EQUIP_SLOTS, freshPreset, syncActivePreset, unspent, type BuildPreset, type CharacterData } from "./character.ts";
+import {
+  createItem,
+  defaultAutoConfig,
+  dropUnwearable,
+  EQUIP_SLOTS,
+  equipState,
+  freshPreset,
+  syncActivePreset,
+  unspent,
+  type BuildPreset,
+  type CharacterData,
+} from "./character.ts";
 import { baseAttributes, unspentPoints, type Attributes } from "./combat/stats.ts";
-import { consumableDescription, convertLegacyStats, ITEMS_BY_ID } from "./content/items.ts";
+import { ITEMS_BY_ID } from "./content/items.ts";
+import type { EquipState } from "./equipment.ts";
 import { BUILDS, DEFAULT_BUILD } from "./content/progression.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
@@ -59,7 +70,11 @@ export interface ItemRow {
   def: string;
   rarity: string;
   quantity: number;
-  stats: Record<string, number> | null;
+  /**
+   * Équipement : son état (`EquipState` : raffinage, affixes, âmes, éclats, forgeron). Une valeur sans
+   * `refine` vient d'avant le contrat 2.9 (anciennes stats aléatoires) : l'objet repart neuf.
+   */
+  stats: EquipState | Record<string, number> | null;
   equipped_slot: string | null;
   position: number;
   /** Vrai : objet rangé dans le coffre. */
@@ -70,29 +85,64 @@ export interface ItemRow {
 
 /** Lignes de la table `items` pour un personnage. */
 export function itemsToRows(data: CharacterData): ItemRow[] {
+  const state = (item: ItemInstance) => (item.kind === "equipment" ? equipState(item) : null);
   const rows: ItemRow[] = data.inventory.map((item, position) => ({
     uid: item.uid,
     def: item.def,
     rarity: item.rarity,
     quantity: item.quantity,
-    stats: item.stats ?? null,
+    stats: state(item),
     equipped_slot: null,
     position,
     in_storage: false,
     worn: false,
   }));
   data.storage.forEach((item, position) =>
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: item.stats ?? null, equipped_slot: null, position, in_storage: true, worn: false }),
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: state(item), equipped_slot: null, position, in_storage: true, worn: false }),
   );
+  // Un objet porté à plusieurs emplacements (couvre-chef couvrant) : une seule ligne, au premier.
+  const seen = new Set<string>();
   for (const slot of EQUIP_SLOTS) {
     const item = data.equipment[slot];
-    if (!item) continue;
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: slot, position: 0, in_storage: false, worn: false });
+    if (!item || seen.has(item.uid)) continue;
+    seen.add(item.uid);
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: state(item), equipped_slot: slot, position: 0, in_storage: false, worn: false });
   }
   data.wardrobe.forEach((item, position) =>
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: null, position, in_storage: false, worn: true }),
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: state(item), equipped_slot: null, position, in_storage: false, worn: true }),
   );
   return rows;
+}
+
+/** Anciens emplacements (contrat 2.8 et avant) → nouveaux. Les gants deviennent un accessoire. */
+const LEGACY_SLOTS: Record<string, EquipSlot> = {
+  head: "head_top",
+  body: "armor",
+  feet: "shoes",
+  hands: "accessory_2",
+  accessory: "accessory_1",
+};
+
+export function normalizeSlot(slot: string): EquipSlot | null {
+  if ((EQUIP_SLOTS as readonly string[]).includes(slot)) return slot as EquipSlot;
+  return LEGACY_SLOTS[slot] ?? null;
+}
+
+/** État d'équipement relu : valeurs mal formées ou d'avant le contrat 2.9 → objet neuf (`null`). */
+export function parseEquipState(raw: unknown, slotsOfDef: number): EquipState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<EquipState>;
+  if (!Number.isInteger(r.refine) || (r.refine as number) < 0 || (r.refine as number) > 10) return null;
+  const affixes = Array.isArray(r.affixes)
+    ? r.affixes.filter((a) => a && typeof a.stat === "string" && Number.isFinite(a.value) && typeof a.rarity === "string").slice(0, 3)
+    : [];
+  const souls = Array.isArray(r.souls)
+    ? r.souls.slice(0, slotsOfDef).map((s) => (typeof s === "string" && ITEMS_BY_ID.get(s)?.kind === "soul" ? s : null))
+    : [];
+  const out: EquipState = { refine: r.refine as number, affixes, souls };
+  if (Number.isInteger(r.stars) && (r.stars as number) > 0 && (r.stars as number) <= 3) out.stars = r.stars;
+  if (typeof r.crafter === "string" && r.crafter) out.crafter = r.crafter;
+  return out;
 }
 
 /**
@@ -107,26 +157,27 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
   for (const row of [...rows].sort((a, b) => a.position - b.position)) {
     const def = ITEMS_BY_ID.get(row.def);
     if (!def) continue;
-    const item: ItemInstance = {
-      uid: row.uid,
-      def: def.id,
-      name: def.name,
-      kind: def.kind,
-      rarity: row.rarity as Rarity,
-      quantity: row.quantity,
-    };
+    let item: ItemInstance;
     if (def.kind === "equipment") {
-      item.slot = def.slot;
-      // Stats d'avant le contrat 2.7 (attack, defense, power, heal) : converties au chargement.
-      item.stats = row.stats ? convertLegacyStats(row.stats, def.slot === "weapon") : { ...def.base };
+      // Objets d'avant le contrat 2.9 (bonus aléatoires) : valeurs fixes du catalogue, sans emplacement.
+      const state = parseEquipState(row.stats, def.slots) ?? undefined;
+      item = createItem(def.id, { uid: row.uid, ...(state ? { state } : {}) });
+    } else {
+      item = createItem(def.id, { uid: row.uid, quantity: row.quantity });
     }
-    if (def.kind === "consumable") item.description = consumableDescription(def);
     if (row.in_storage) {
       storage.push(item);
     } else if (row.worn && def.kind === "equipment") {
       wardrobe.push(item);
-    } else if (row.equipped_slot && def.kind === "equipment" && row.equipped_slot === def.slot) {
-      equipment[def.slot] = item;
+    } else if (row.equipped_slot && def.kind === "equipment") {
+      const wanted = normalizeSlot(row.equipped_slot);
+      const slots = def.locations.map((l): EquipSlot => {
+        if (l !== "accessory") return l;
+        if (wanted === "accessory_2" && !equipment.accessory_2) return "accessory_2";
+        return equipment.accessory_1 ? "accessory_2" : "accessory_1";
+      });
+      if (slots.some((s) => equipment[s])) inventory.push(item);
+      else for (const s of slots) equipment[s] = item;
     } else {
       inventory.push(item);
     }
@@ -179,9 +230,9 @@ export function parsePresets(raw: unknown, level: number, defaultEquipment: Part
       continue;
     }
     const equipment: Partial<Record<EquipSlot, string>> = {};
-    for (const slot of EQUIP_SLOTS) {
-      const uid = p.equipment?.[slot];
-      if (typeof uid === "string") equipment[slot] = uid;
+    for (const [key, uid] of Object.entries(p.equipment ?? {})) {
+      const slot = normalizeSlot(key);
+      if (slot && typeof uid === "string" && !equipment[slot]) equipment[slot] = uid;
     }
     out[b] = {
       attributes: parseAttributes(p.attributes, level),
@@ -241,7 +292,7 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     if (item) activeEquipment[slot] = item.uid;
   }
   const build = isBuild(row.build) ? row.build : DEFAULT_BUILD;
-  return {
+  const data: CharacterData = {
     zone: row.zone,
     pos: { x: row.x, y: row.y },
     hp: row.hp,
@@ -257,6 +308,10 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     quests: parseQuests(row.quests),
     ...items,
   };
+  // Contrat 2.9 : ce que le build actif ne peut plus porter (build, type d'arme, niveau) va à l'inventaire,
+  // sinon au coffre ; rien n'est perdu.
+  dropUnwearable(data);
+  return data;
 }
 
 export class PgCharacterStore implements CharacterStore {

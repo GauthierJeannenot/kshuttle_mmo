@@ -4,7 +4,10 @@
  */
 
 import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, type Attribute, type Build, type ItemDefId, type ItemInstance, type MonsterTypeId, type ZoneId } from "../../shared/protocol.ts";
-import { addXp, createItem, newCharacterData, unspent, type CharacterData } from "../src/character.ts";
+import { addXp, createItem, equip, newCharacterData, unspent, type CharacterData } from "../src/character.ts";
+import { TIER1_GEAR } from "../scripts/balance-gear.ts";
+import { equipmentDef } from "../src/content/items.ts";
+import { equipState, rebuild, refineTable } from "../src/equipment.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { ZONES } from "../src/content/zones.ts";
@@ -84,8 +87,23 @@ export function botAllocate(data: CharacterData): Partial<Record<Attribute, numb
 
 /** Valeur grossière d'un objet pour le bot : somme des statistiques, PV comptés pour 1/6. */
 function itemScore(item: ItemInstance | undefined): number {
-  if (!item?.stats) return 0;
-  return Object.entries(item.stats).reduce((s, [k, v]) => s + (k === "maxHp" ? (v ?? 0) / 6 : (v ?? 0)), 0);
+  const total = item?.equip?.total;
+  if (!total) return 0;
+  return Object.entries(total).reduce((s, [k, v]) => s + (k === "maxHp" ? (v ?? 0) / 6 : (v ?? 0)), 0);
+}
+
+/**
+ * Équipe une liste d'objets neufs, raffinés jusqu'à leur palier sûr comme le ferait tout joueur
+ * (réussite garantie, seul le métal coûte) ; ceux que le build ne peut pas porter sont ignorés.
+ */
+export function equipGear(data: CharacterData, gear: readonly ItemDefId[]): void {
+  for (const def of gear) {
+    const fresh = createItem(def);
+    const eqDef = equipmentDef(def);
+    const item = eqDef ? rebuild(fresh, { ...equipState(fresh), refine: refineTable(eqDef).safe }) : fresh;
+    data.inventory.push(item);
+    if (equip(data, item.uid) !== "ok") data.inventory = data.inventory.filter((i) => i.uid !== item.uid);
+  }
 }
 
 /** Simule un joueur seul en auto-combat pendant `minutes` minutes de jeu. */
@@ -104,12 +122,8 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
   while (data.level < startLevel) addXp(data, xpToNext(data.level) - data.xp);
   data.xp = 0;
   data.hp = Number.MAX_SAFE_INTEGER; // ramené aux PV max par addPlayer
-  // Arme de départ (comme le Couteau des novices de Ragnarok) quand aucun équipement n'est donné.
-  const gear = opts.gear ?? [role === "runecaster" || role === "volva" ? "seidr_wand" : "ash_blade"];
-  for (const def of gear) {
-    const item = createItem(def, { rarity: "common", rng: () => 0 });
-    if (item.slot) data.equipment[item.slot] = item;
-  }
+  // Équipement forgé du palier 1 quand aucun équipement n'est donné.
+  equipGear(data, opts.gear ?? TIER1_GEAR[role]);
   botAllocate(data);
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
@@ -137,10 +151,12 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
       if (ev.kind === "death" && ev.target === p.id) run.deaths++;
       if (ev.kind === "death" && ev.target !== p.id) run.kills++;
     }
-    for (const o of world.drainOutbox()) run.loot += o.msg.items.length;
+    for (const o of world.drainOutbox()) if ("items" in o.msg) run.loot += o.msg.items.length;
     // Équipe tout objet trouvé qui vaut mieux que l'objet porté (simplification).
     for (const item of [...p.data.inventory]) {
-      if (item.kind === "equipment" && item.slot && itemScore(item) > itemScore(p.data.equipment[item.slot])) world.equipItem(p.id, item.uid);
+      const loc = item.equip?.locations[0];
+      const slot = loc === "accessory" ? "accessory_1" : loc;
+      if (item.kind === "equipment" && slot && itemScore(item) > itemScore(p.data.equipment[slot])) world.equipItem(p.id, item.uid);
     }
     if (p.data.level >= stopAt && run.levelTimes.has(stopAt)) break;
   }

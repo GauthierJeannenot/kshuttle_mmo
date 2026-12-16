@@ -1,5 +1,14 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.8 (`PROTOCOL_VERSION` 10).
+ * Contrat de protocole client <-> serveur — version 2.9 (`PROTOCOL_VERSION` 11).
+ *
+ * Nouveautés de la 2.9 : itémisation de Ragnarok pre-renewal. Dix emplacements (`EquipSlot`,
+ * `EquipLocation`), objets fixes réservés par build avec niveau requis (`EquipInfo`, refus `wrong_build`),
+ * types et niveaux d'armes (`WeaponType`, `BUILD_WEAPONS`, `TWO_HANDED`), raffinage +1 à +10 avec casse
+ * (`refine`, `REFINE`, `refine_result`, annonces `announce`), âmes enchâssées (`insert_soul`, `SoulInfo`),
+ * fabrication par le menu (`craft`, `Recipe`, `welcome.recipes`, `craft_result`), affixes de forge
+ * (`forge_affix`, `EquipInfo.affixes`, `affix_result`), recyclage (`salvage`, `ItemInstance.value`,
+ * `salvage_result`), refus `not_enough_materials`. Les monstres ne lâchent plus que des composants,
+ * des âmes et, très rarement, des équipements à emplacements d'âme.
  *
  * Nouveautés de la 2.8 : monstres de Ragnarok pre-renewal. Éléments, races et tailles (`Element`,
  * `ELEMENTS`, `ElementLevel`, `Race`, `Size`), table des éléments (`ELEMENT_TABLE`), informations de
@@ -54,7 +63,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -526,22 +535,173 @@ export interface SkillInfo {
   description: string;
 }
 
-export type EquipSlot = "weapon" | "head" | "body" | "hands" | "feet" | "accessory";
+/**
+ * Les dix emplacements de Ragnarok. Un couvre-chef peut occuper plusieurs emplacements de tête :
+ * il apparaît alors sous chacun dans `SelfState.equipment` (même `uid`).
+ */
+export type EquipSlot =
+  | "head_top"
+  | "head_mid"
+  | "head_low"
+  | "armor"
+  | "weapon"
+  | "shield"
+  | "garment"
+  | "shoes"
+  | "accessory_1"
+  | "accessory_2";
+
+export const EQUIP_SLOTS: readonly EquipSlot[] = [
+  "head_top",
+  "head_mid",
+  "head_low",
+  "armor",
+  "weapon",
+  "shield",
+  "garment",
+  "shoes",
+  "accessory_1",
+  "accessory_2",
+];
+
+/** Où se porte un objet ; un accessoire va dans l'un ou l'autre emplacement d'accessoire. */
+export type EquipLocation = Exclude<EquipSlot, "accessory_1" | "accessory_2"> | "accessory";
+
+/** Types d'armes de nos builds (tables de taille de Ragnarok, `SIZE_MODIFIER`). */
+export type WeaponType = "sword_1h" | "spear_1h" | "mace" | "axe_2h" | "staff" | "bow";
+
+/** Armes à deux mains : les porter retire le bouclier, et un bouclier ne s'équipe pas avec. */
+export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow"];
+
+/** Types d'armes que chaque build peut porter (les objets précisent en plus leurs builds, `EquipInfo.builds`). */
+export const BUILD_WEAPONS: Record<Build, readonly WeaponType[]> = {
+  bulwark: ["sword_1h", "spear_1h"],
+  valkyrie: ["sword_1h", "spear_1h"],
+  thunder: ["mace", "axe_2h"],
+  hunter: ["bow"],
+  runecaster: ["staff"],
+  volva: ["staff", "mace"],
+};
+
+/**
+ * Raffinage (Ragnarok pre-renewal) : +1 à +10. Jusqu'au palier sûr (`safe`) la tentative réussit toujours ;
+ * au-delà, `rates[n − 1]` % de réussite pour passer à +n, et un échec DÉTRUIT l'objet (âmes comprises).
+ * Arme : +`atkPerLevel` ATK d'arme par niveau, plus un bonus tiré de 0 à `overBonusMax` à chaque coup
+ * par niveau au-delà du sûr. Armure (tout sauf arme) : +`defPerLevel` DEF dure par niveau (arrondi par pièce).
+ * Coût d'une tentative : 1 métal (`material`) et `currency`.
+ */
+export const REFINE = {
+  maxLevel: 10,
+  armor: {
+    safe: 4,
+    defPerLevel: 0.7,
+    rates: [100, 100, 100, 100, 60, 40, 40, 20, 20, 10],
+    material: "armor_reinforcement",
+    currency: 100,
+  },
+  weapon: {
+    1: { safe: 7, atkPerLevel: 2, overBonusMax: 3, rates: [100, 100, 100, 100, 100, 100, 100, 60, 40, 20], material: "alloy", currency: 3 },
+    2: { safe: 6, atkPerLevel: 3, overBonusMax: 5, rates: [100, 100, 100, 100, 100, 100, 60, 40, 20, 20], material: "alloy", currency: 10 },
+    3: { safe: 5, atkPerLevel: 5, overBonusMax: 8, rates: [100, 100, 100, 100, 100, 60, 50, 20, 20, 20], material: "alloy", currency: 250 },
+    4: { safe: 4, atkPerLevel: 7, overBonusMax: 13, rates: [100, 100, 100, 100, 60, 40, 40, 20, 20, 10], material: "alloy", currency: 1000 },
+  },
+  /** Annonce à tout le serveur (`announce`) : +10 réussi, ou casse en tentant ce niveau ou plus. */
+  announceBreakFrom: 8,
+} as const;
+
+/** Forge : ATK d'arme ajoutée par 0, 1, 2 ou 3 éclats d'étoile (« solide », « très solide », « indestructible »). */
+export const FORGE_STAR_ATK = [0, 5, 10, 40] as const;
+
+/** Affixes de forge : 3 au plus par objet ; chances de rareté de base, en %. */
+export const AFFIXES = {
+  max: 3,
+  rarityWeights: { common: 60, uncommon: 25, rare: 10, epic: 4, legendary: 1 },
+} as const;
+
 export type Rarity = "common" | "uncommon" | "rare" | "epic" | "legendary";
+
+/** Affixe de forge : bonus de `value` sur `stat`, de rareté `rarity`. */
+export interface Affix {
+  stat: StatKey;
+  value: number;
+  rarity: Rarity;
+}
+
+/** Arme : type, niveau d'arme (1 à 4), ATK d'arme de base (sans raffinage). */
+export interface WeaponInfo {
+  type: WeaponType;
+  level: 1 | 2 | 3 | 4;
+  atk: number;
+  /** Arme forgée sans emplacement : éclats d'étoile (0 à 3) et nom du forgeron. */
+  stars?: number;
+  crafter?: string;
+}
+
+/** Description d'un équipement. */
+export interface EquipInfo {
+  /** Emplacements occupés (plusieurs pour un couvre-chef couvrant) ; `["accessory"]` = l'un des deux. */
+  locations: EquipLocation[];
+  /** Builds qui peuvent le porter. */
+  builds: Build[];
+  minLevel: number;
+  /** Palier de l'objet (1 à 4 : zone et difficulté de forge). */
+  tier: number;
+  /** Bonus fixes de l'objet (sans raffinage, affixes ni âmes). */
+  bonus: Partial<Record<StatKey, number>>;
+  weapon?: WeaponInfo;
+  /** DEF dure de la pièce (armures), sans raffinage. */
+  def?: number;
+  refine: number;
+  /** Affixes de forge, dans l'ordre d'obtention (`AFFIXES.max` au plus). */
+  affixes: Affix[];
+  /** Emplacements d'âme : une entrée par emplacement, `null` = libre. Version sans emplacement : `[]`. */
+  souls: Array<{ def: ItemDefId; name: string } | null>;
+  /** Bonus total de l'objet, raffinage, affixes et âmes compris ; sur une arme, `atk` = ATK d'arme. */
+  total: Partial<Record<StatKey, number>>;
+  /** Coût de « Forger un affixe » sur cet objet. */
+  affixCost: { currency: number; materials: Array<{ item: ItemDefId; name: string; quantity: number }> };
+}
+
+/** Âme (carte) : où elle s'enchâsse et son effet, chiffré. */
+export interface SoulInfo {
+  location: EquipLocation;
+  description: string;
+}
 
 export interface ItemInstance {
   uid: ItemUid;
   def: ItemDefId;
   name: string;
   kind: "equipment" | "material" | "soul" | "consumable";
+  /** Équipement : rareté de son meilleur affixe (commun sans affixe). Autres : rareté de la définition. */
   rarity: Rarity;
   quantity: number;
-  /** Équipement seulement. */
-  slot?: EquipSlot;
-  /** Équipement seulement : statistiques de base fixes puis bonus aléatoire, déjà additionnés par stat. */
-  stats?: Partial<Record<StatKey, number>>;
-  /** Consommables seulement : texte d'aide chiffré (même texte que l'offre de la boutique). */
+  /** Valeur de référence, par unité ; le recyclage rend la moitié (arrondie à l'inférieur). */
+  value: number;
+  /** Texte d'aide chiffré (consommables : même texte que l'offre de la boutique). */
   description?: string;
+  /** Équipement seulement. */
+  equip?: EquipInfo;
+  /** Âme seulement. */
+  soul?: SoulInfo;
+}
+
+/** Recette de fabrication (bouton Fabrication du menu, partout). */
+export interface Recipe {
+  id: string;
+  /** Aperçu de l'objet obtenu (sans affixe, élément ni éclats). */
+  item: ItemInstance;
+  materials: Array<{ item: ItemDefId; name: string; quantity: number }>;
+  currency: number;
+  minLevel: number;
+  /** Recette à composants de boss : donne la version à emplacements d'âme (ni élément ni éclats). */
+  slotted: boolean;
+  /**
+   * Chance de réussite, en %, avant élément et éclats : arme `25 + 0,2 × niveau + 0,1 × (DEX + CHA)
+   * + d(1..10) + {40, 20, 10}[niveau d'arme]`, puis −25 avec un élément, −15 par éclat ; armure : même formule
+   * avec `{40, 20, 10, 0}[palier]`. Ici sans le dé, pour le personnage qui reçoit la recette.
+   */
+  baseChance: number;
 }
 
 /**
@@ -738,8 +898,11 @@ export type ClientMessage =
   /**
    * Équiper, dans le build actif, un objet de l'inventaire ou porté par un autre build
    * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs builds.
-   * L'objet que le build actif portait à cet emplacement retourne dans l'inventaire s'il n'est plus
-   * porté par aucun build (`inventory_full` si l'inventaire est plein). Refus : `invalid_item`.
+   * Les objets que le build actif portait aux emplacements visés retournent dans l'inventaire s'ils ne sont
+   * plus portés par aucun build (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
+   * emplacement d'accessoire libre, sinon remplace `accessory_1`. Une arme à deux mains (`TWO_HANDED`) retire le
+   * bouclier ; un bouclier ne s'équipe pas avec elle (`invalid_item`).
+   * Refus : `invalid_item`, `wrong_build` (build ou type d'arme), `not_unlocked` (niveau requis).
    */
   | { t: "equip"; item: ItemUid }
   /**
@@ -811,6 +974,34 @@ export type ClientMessage =
    * Refus : `quests_not_taken`, `quest_not_done` (plus rien à faire), `dead`.
    */
   | { t: "quest_auto"; enabled: boolean }
+  /**
+   * Fabriquer un objet (partout). `stars` (0 à 3 éclats d'étoile) : armes forgées sans emplacement seulement.
+   * Un échec consomme composants et monnaie. Réussite : un affixe offert.
+   * Refus : `invalid_item` (recette inconnue, éclats sur une recette qui n'en prend pas), `not_unlocked` (niveau),
+   * `not_enough_materials`, `not_enough_currency`, `inventory_full`, `dead`.
+   */
+  | { t: "craft"; recipe: string; stars: number }
+  /**
+   * Raffiner un objet de l'inventaire ou porté (voir `REFINE`). Refus : `invalid_item` (pas un équipement, déjà +10),
+   * `not_enough_materials`, `not_enough_currency`, `dead`.
+   */
+  | { t: "refine"; item: ItemUid }
+  /**
+   * Forger un affixe sur un objet de l'inventaire ou porté : moins de `AFFIXES.max` affixes, en ajoute un ;
+   * sinon re-tire tous les affixes. Toujours réussi. Refus : `invalid_item`, `not_enough_materials`,
+   * `not_enough_currency`, `dead`.
+   */
+  | { t: "forge_affix"; item: ItemUid }
+  /**
+   * Enchâsser une âme de l'inventaire dans le premier emplacement libre d'un objet (inventaire ou porté),
+   * pour toujours. Refus : `invalid_item` (pas une âme, mauvais type d'objet, aucun emplacement libre), `dead`.
+   */
+  | { t: "insert_soul"; soul: ItemUid; item: ItemUid }
+  /**
+   * Recycler `quantity` unités (1 à la taille de la pile) d'un objet de l'inventaire contre la moitié de sa
+   * valeur (`ItemInstance.value`), partout. Un objet porté se retire d'abord. Refus : `invalid_item`, `dead`.
+   */
+  | { t: "salvage"; item: ItemUid; quantity: number }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -840,7 +1031,9 @@ export type RejectReason =
   | "too_far"
   | "storage_full"
   | "quest_not_done"
-  | "quests_not_taken";
+  | "quests_not_taken"
+  | "not_enough_materials"
+  | "wrong_build";
 
 export type ServerMessage =
   | {
@@ -860,6 +1053,8 @@ export type ServerMessage =
       /** Contenu du coffre et sa taille, en emplacements. */
       storage: ItemInstance[];
       storageSize: number;
+      /** Recettes de fabrication. */
+      recipes: Recipe[];
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
@@ -877,6 +1072,16 @@ export type ServerMessage =
   | { t: "quest_reward"; quest: string; currency: number; xp: number; items: ItemInstance[] }
   /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
   | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
+  /** Fabrication tentée (`craft`) : `chance` = chance réelle tirée, en %. Réussite : `item` déjà dans l'inventaire. */
+  | { t: "craft_result"; recipe: string; success: boolean; chance: number; item?: ItemInstance }
+  /** Raffinage tenté : niveau obtenu, ou objet détruit (retiré de tous les builds). */
+  | { t: "refine_result"; item: ItemUid; name: string; success: boolean; refine: number; destroyed: boolean }
+  /** Affixes forgés : l'objet à jour (aussi dans `inventory` ou `self`). */
+  | { t: "affix_result"; item: ItemInstance }
+  /** Recyclage : monnaie reçue. */
+  | { t: "salvage_result"; currency: number }
+  /** Annonce à tous les joueurs connectés : +10 réussi ou objet brisé au raffinage (à `REFINE.announceBreakFrom` ou plus). */
+  | { t: "announce"; kind: "refine_success" | "refine_break"; player: string; item: string; refine: number }
   /**
    * Palier de chasse atteint sur `monsterType`, à `kills` victoires du cycle. Récompense déjà
    * appliquée (inventaire, `self`) : objets reçus (`items`, `lost` si l'inventaire est plein),

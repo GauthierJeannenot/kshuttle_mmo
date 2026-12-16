@@ -37,6 +37,8 @@ import {
   type StatKey,
   type Vec2,
   REGEN,
+  REFINE,
+  type Recipe,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import {
@@ -55,10 +57,32 @@ import {
   withdrawItem,
   unequip,
   wornByInactive,
+  countItem,
+  removeItems,
+  findOwnedItem,
+  replaceOwnedItem,
+  destroyOwnedItem,
+  equipState,
+  weaponRefineInfo,
+  wornItems,
   type CharacterData,
 } from "./character.ts";
+import {
+  craftBaseChance,
+  forgeAffixes,
+  rebuild,
+  recipeAcceptsStars,
+  refineTable,
+  rollCraftChance,
+  rollRefine,
+  salvageValue,
+  soulFits,
+  wornSoulEffects,
+  type WornSoulEffects,
+} from "./equipment.ts";
+import { RECIPES, RECIPES_BY_ID } from "./content/recipes.ts";
 import { config } from "./config.ts";
-import { ITEMS_BY_ID, POTION_COOLDOWN_MS, type ConsumableDef } from "./content/items.ts";
+import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
 import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
@@ -83,7 +107,11 @@ import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestR
 import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
-export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" | "quest_reward" | "rejected" }>;
+export type PrivateMessage = Extract<
+  ServerMessage,
+  { t: "loot" | "hunt_reward" | "quest_reward" | "rejected" | "craft_result" | "refine_result" | "affix_result" | "salvage_result" }
+>;
+export type Announcement = Extract<ServerMessage, { t: "announce" }>;
 
 /** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
 export interface ZoneTransfer {
@@ -140,6 +168,8 @@ export interface Player {
   hp: number;
   /** Stats du build actif, équipement et renforts compris (recalculées par `refreshStats`). */
   stats: PlayerStats;
+  /** Effets des âmes portées (recalculés par `refreshStats`). */
+  souls: WornSoulEffects;
   /** Incantation en cours ; `until` en temps de simulation (s). */
   casting: { skill: SkillDef; target: Player | Monster; until: number } | null;
   /** Assis : régénération doublée. */
@@ -264,6 +294,7 @@ export class World {
   private readonly monsters = new Map<EntityId, Monster>();
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
+  private announcements: Announcement[] = [];
   private transfers: ZoneTransfer[] = [];
   private readonly rng: () => number;
   private readonly now: () => number;
@@ -311,6 +342,7 @@ export class World {
       facing: 0,
       hp: Math.min(hp, stats.derived.maxHp),
       stats,
+      souls: wornSoulEffects(wornItems(data)),
       casting: null,
       sitting: false,
       nextRegenAt: REGEN.intervalMs / 1000,
@@ -652,12 +684,178 @@ export class World {
     if (!offer || !Number.isInteger(quantity) || quantity < 1 || quantity > LIMITS.buyMax) return "invalid_item";
     const cost = offer.price * quantity;
     if (cost > p.data.currency) return "not_enough_currency";
-    const items = [createItem(offer.item, { quantity, rng: this.rng })];
+    const items = [createItem(offer.item, { quantity })];
     if (!canHold(p.data, items)) return "inventory_full";
     p.data.currency -= cost;
     addItems(p.data, items);
     p.selfDirty = true;
     p.inventoryDirty = true;
+    return "ok";
+  }
+
+  // -------------------------------------------------------------------------
+  // Forge : fabrication, raffinage, affixes, âmes, recyclage (contrat 2.9)
+  // -------------------------------------------------------------------------
+
+  /** Recettes telles qu'envoyées à ce joueur (chance de base selon ses stats). */
+  recipesFor(playerId: EntityId): Recipe[] {
+    const p = this.players.get(playerId);
+    return RECIPES.map((r) => {
+      const def = equipmentDef(r.item)!;
+      const a = p?.stats.attributes;
+      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1);
+      return {
+        id: r.id,
+        item: createItem(r.item, { slotted: r.slotted, uid: `recipe:${r.id}` }),
+        materials: r.materials.map((m) => ({ item: m.item, name: ITEMS_BY_ID.get(m.item)?.name ?? m.item, quantity: m.quantity })),
+        currency: r.currency,
+        minLevel: r.minLevel,
+        slotted: r.slotted,
+        baseChance: Math.round(chance),
+      };
+    });
+  }
+
+  /** Composants et monnaie présents ? */
+  private hasCost(p: Player, materials: ReadonlyArray<{ item: string; quantity: number }>, currency: number): "ok" | "not_enough_materials" | "not_enough_currency" {
+    for (const m of materials) if (countItem(p.data, m.item) < m.quantity) return "not_enough_materials";
+    if (p.data.currency < currency) return "not_enough_currency";
+    return "ok";
+  }
+
+  private payCost(p: Player, materials: ReadonlyArray<{ item: string; quantity: number }>, currency: number): void {
+    for (const m of materials) removeItems(p.data, m.item, m.quantity);
+    p.data.currency -= currency;
+    p.selfDirty = true;
+    p.inventoryDirty = true;
+  }
+
+  /** Un objet de l'inventaire ou porté a changé : instance remplacée partout, stats recalculées. */
+  private itemChanged(p: Player, item: ItemInstance): void {
+    replaceOwnedItem(p.data, item);
+    this.refreshStats(p);
+    p.inventoryDirty = true;
+  }
+
+  /** Fabrication : composants (+ éclats d'étoile) et monnaie consommés ; réussite = objet et un affixe offert. */
+  craft(playerId: EntityId, recipeId: string, stars: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const recipe = RECIPES_BY_ID.get(recipeId);
+    const def = recipe ? equipmentDef(recipe.item) : undefined;
+    if (!recipe || !def || !recipeAcceptsStars(recipe, def, stars)) return "invalid_item";
+    if (recipe.minLevel > p.data.level) return "not_unlocked";
+    const materials = stars > 0 ? [...recipe.materials, { item: "star_shard", quantity: stars }] : recipe.materials;
+    const cost = this.hasCost(p, materials, recipe.currency);
+    if (cost !== "ok") return cost;
+    if (!canHold(p.data, [createItem(def.id)])) return "inventory_full";
+    this.payCost(p, materials, recipe.currency);
+    const a = p.stats.attributes;
+    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, this.rng);
+    if (this.rng() * 100 >= chance) {
+      this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
+      return "ok";
+    }
+    const base = createItem(def.id, { slotted: recipe.slotted });
+    const state = equipState(base);
+    if (stars > 0) {
+      state.stars = stars;
+      state.crafter = p.name;
+    }
+    state.affixes = forgeAffixes(def, [], a.dex, a.luk, this.rng);
+    const item = rebuild(base, state);
+    addItems(p.data, [item]);
+    this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: true, chance, item } });
+    return "ok";
+  }
+
+  /** Raffinage d'un objet de l'inventaire ou porté : au-delà du sûr, un échec le détruit. */
+  refine(playerId: EntityId, uid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const owned = findOwnedItem(p.data, uid);
+    const def = owned ? equipmentDef(owned.item.def) : undefined;
+    if (!owned || !def) return "invalid_item";
+    const state = equipState(owned.item);
+    if (state.refine >= REFINE.maxLevel) return "invalid_item";
+    const table = refineTable(def);
+    const cost = this.hasCost(p, [{ item: table.material, quantity: 1 }], table.currency);
+    if (cost !== "ok") return cost;
+    this.payCost(p, [{ item: table.material, quantity: 1 }], table.currency);
+    const target = state.refine + 1;
+    if (rollRefine(def, state.refine, this.rng) === "break") {
+      destroyOwnedItem(p.data, uid);
+      this.refreshStats(p);
+      this.outbox.push({ to: p.id, msg: { t: "refine_result", item: uid, name: owned.item.name, success: false, refine: state.refine, destroyed: true } });
+      if (target >= REFINE.announceBreakFrom) {
+        this.announcements.push({ t: "announce", kind: "refine_break", player: p.name, item: owned.item.name, refine: target });
+      }
+      return "ok";
+    }
+    state.refine = target;
+    this.itemChanged(p, rebuild(owned.item, state));
+    this.outbox.push({ to: p.id, msg: { t: "refine_result", item: uid, name: owned.item.name, success: true, refine: target, destroyed: false } });
+    if (target === REFINE.maxLevel) this.announcements.push({ t: "announce", kind: "refine_success", player: p.name, item: owned.item.name, refine: target });
+    return "ok";
+  }
+
+  /** « Forger un affixe » : en ajoute un, ou re-tire les trois. */
+  forgeAffix(playerId: EntityId, uid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const owned = findOwnedItem(p.data, uid);
+    const def = owned ? equipmentDef(owned.item.def) : undefined;
+    if (!owned || !def || !owned.item.equip) return "invalid_item";
+    const { currency, materials } = owned.item.equip.affixCost;
+    const cost = this.hasCost(p, materials, currency);
+    if (cost !== "ok") return cost;
+    this.payCost(p, materials, currency);
+    const state = equipState(owned.item);
+    const a = p.stats.attributes;
+    state.affixes = forgeAffixes(def, state.affixes, a.dex, a.luk, this.rng);
+    const item = rebuild(owned.item, state);
+    this.itemChanged(p, item);
+    this.outbox.push({ to: p.id, msg: { t: "affix_result", item } });
+    return "ok";
+  }
+
+  /** Enchâsse une âme de l'inventaire dans le premier emplacement libre d'un objet (définitif). */
+  insertSoul(playerId: EntityId, soulUid: string, itemUid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const soulItem = p.data.inventory.find((i) => i.uid === soulUid);
+    const soulDef = soulItem ? ITEMS_BY_ID.get(soulItem.def) : undefined;
+    const owned = findOwnedItem(p.data, itemUid);
+    const def = owned ? equipmentDef(owned.item.def) : undefined;
+    if (!soulItem || soulDef?.kind !== "soul" || !owned || !def || !soulFits(soulDef, def)) return "invalid_item";
+    const state = equipState(owned.item);
+    const free = state.souls.indexOf(null);
+    if (free < 0) return "invalid_item";
+    state.souls[free] = soulDef.id;
+    consumeOne(p.data, soulUid);
+    this.itemChanged(p, rebuild(owned.item, state));
+    return "ok";
+  }
+
+  /** Recycle `quantity` unités d'un objet de l'inventaire contre la moitié de sa valeur. */
+  salvage(playerId: EntityId, uid: string, quantity: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const idx = p.data.inventory.findIndex((i) => i.uid === uid);
+    const item = p.data.inventory[idx];
+    if (!item || !Number.isInteger(quantity) || quantity < 1 || quantity > item.quantity) return "invalid_item";
+    const currency = salvageValue(item, quantity);
+    item.quantity -= quantity;
+    if (item.quantity <= 0) p.data.inventory.splice(idx, 1);
+    p.data.currency += currency;
+    p.selfDirty = true;
+    p.inventoryDirty = true;
+    this.outbox.push({ to: p.id, msg: { t: "salvage_result", currency } });
     return "ok";
   }
 
@@ -727,7 +925,7 @@ export class World {
     const q = p.data.quests.list.find((x) => x.id === questId);
     if (!q || q.claimed || q.kills < questTarget(q.monsterType, q.level)) return "quest_not_done";
     const reward = questReward(q);
-    const items = [createItem(reward.item.item, { quantity: reward.item.quantity, rng: this.rng })];
+    const items = [createItem(reward.item.item, { quantity: reward.item.quantity })];
     if (!canHold(p.data, items)) return "inventory_full";
     q.claimed = true;
     p.data.currency += reward.currency;
@@ -893,6 +1091,13 @@ export class World {
     return out;
   }
 
+  /** Annonces à tout le serveur (raffinage) depuis le dernier appel. */
+  drainAnnouncements(): Announcement[] {
+    const out = this.announcements;
+    this.announcements = [];
+    return out;
+  }
+
   // -------------------------------------------------------------------------
   // Joueurs
   // -------------------------------------------------------------------------
@@ -937,7 +1142,10 @@ export class World {
     // Régénération naturelle de Ragnarok : toutes les 6 s debout, 3 s assis, même en combat.
     const maxHp = this.maxHpOf(p);
     if (this.time >= p.nextRegenAt) {
-      if (p.hp < maxHp) p.hp = Math.min(maxHp, p.hp + regenAmount(p.stats.attributes.vit, maxHp));
+      if (p.hp < maxHp) {
+        const regen = Math.floor((regenAmount(p.stats.attributes.vit, maxHp) * (100 + p.souls.hpRegenPct)) / 100);
+        p.hp = Math.min(maxHp, p.hp + Math.max(1, regen));
+      }
       p.nextRegenAt = this.time + (p.sitting ? REGEN.sittingIntervalMs : REGEN.intervalMs) / 1000;
     }
     if (p.hp > maxHp) p.hp = maxHp;
@@ -1106,6 +1314,7 @@ export class World {
     const buffs: StatBonus = {};
     for (const b of p.buffs) addBonus(buffs, { [b.stat]: b.amount });
     p.stats = computeStats(p.data, buffs);
+    p.souls = wornSoulEffects(wornItems(p.data));
     const maxHp = this.maxHpOf(p);
     if (p.hp > maxHp) p.hp = maxHp;
     p.selfDirty = true;
@@ -1197,11 +1406,15 @@ export class World {
   /** Attaquant physique : un joueur, d'après ses stats. */
   private playerAttacker(p: Player): PhysicalAttacker {
     const d = p.stats.derived;
+    // Sur-raffinage (Ragnarok) : 0 à `overBonusMax` d'ATK d'arme en plus par niveau au-delà du sûr, à chaque coup.
+    const w = weaponRefineInfo(p.data);
+    let over = 0;
+    for (let i = 0; i < w.overLevels; i++) over += roll(this.rng, 0, w.overMax);
     return {
       kind: "player",
       atk: d.atk,
-      weaponAtk: d.weaponAtk,
-      weaponLevel: 1,
+      weaponAtk: d.weaponAtk + (d.weaponAtk > 0 ? over : 0),
+      weaponLevel: w.level,
       ranged: p.stats.weapon === "bow",
       dex: p.stats.attributes.dex,
       hit: d.hit,
@@ -1581,7 +1794,7 @@ export class World {
         p.data.huntCurrency += r.amount;
         msg.huntCurrency = r.amount;
       } else {
-        const { received, lost } = addItems(p.data, [createItem(r.item, { quantity: r.quantity, rng: this.rng })]);
+        const { received, lost } = addItems(p.data, [createItem(r.item, { quantity: r.quantity })]);
         msg.items = received;
         if (received.length > 0) p.inventoryDirty = true;
         if (lost.length > 0) msg.lost = lost;
@@ -1609,11 +1822,17 @@ export class World {
     const out: ItemInstance[] = [];
     for (const entry of LOOT_TABLES[type] ?? []) {
       if (this.rng() >= entry.chance) continue;
+      if (entry.slottedFromZone !== undefined) {
+        const pool = slottedEquipmentOfZone(entry.slottedFromZone);
+        const def = pool[Math.floor(this.rng() * pool.length)];
+        if (def) out.push(createItem(def.id, { slotted: true }));
+        continue;
+      }
+      if (!entry.item) continue;
       const min = entry.min ?? 1;
       const max = entry.max ?? min;
       const quantity = min + Math.floor(this.rng() * (max - min + 1));
-      const rarity = entry.uncommonChance !== undefined && this.rng() < entry.uncommonChance ? "uncommon" : "common";
-      out.push(createItem(entry.item, { quantity, rarity, rng: this.rng }));
+      out.push(createItem(entry.item, { quantity, slotted: entry.slotted ?? false }));
     }
     return out;
   }

@@ -7,12 +7,6 @@ import { attributePointsAt, type Build } from "../../shared/protocol.ts";
 
 const fresh = (build: Build = "hunter") => newCharacterData("z", { x: 1.5, y: 1.5 }, build);
 
-/** Aléa fixe : renvoie les valeurs données en boucle. */
-function seq(...values: number[]) {
-  let i = 0;
-  return () => values[i++ % values.length]!;
-}
-
 describe("progression", () => {
   it("nouveau personnage : niveau 1, attributs à 1, 48 points, PV pleins", () => {
     const c = fresh("bulwark");
@@ -83,17 +77,19 @@ describe("progression", () => {
 });
 
 describe("objets et équipement", () => {
-  it("équipement commun : base fixe + un bonus ; peu commun : deux bonus plus gros", () => {
-    const common = createItem("ash_blade", { rarity: "common", rng: seq(0, 0.99) });
-    // bonusPool ["atk", "matk"] : rng 0 -> ATK d'arme ; rng 0.99 -> valeur max (2) × tier 1 × 3 (ATK d'arme).
-    assert.deepEqual(common.stats, { atk: 15 + 6 });
-    assert.equal(common.kind, "equipment");
-    assert.equal(common.slot, "weapon");
-    const uncommon = createItem("ash_blade", { rarity: "uncommon", rng: seq(0.99, 0, 0.99, 0.99) });
-    // Deux tirages : MATK +2, puis MATK +4.
-    assert.deepEqual(uncommon.stats, { atk: 15, matk: 6 });
-    assert.equal(uncommon.rarity, "uncommon");
-    assert.notEqual(common.uid, uncommon.uid);
+  it("objets fixes : bonus de la définition, sans affixe ni emplacement d'âme à la création", () => {
+    const blade = createItem("ash_blade");
+    assert.equal(blade.kind, "equipment");
+    assert.deepEqual(blade.equip!.locations, ["weapon"]);
+    assert.deepEqual(blade.equip!.weapon, { type: "sword_1h", level: 1, atk: 25 });
+    assert.deepEqual(blade.equip!.total, { atk: 25 });
+    assert.deepEqual(blade.equip!.affixes, []);
+    assert.deepEqual(blade.equip!.souls, []);
+    assert.equal(blade.rarity, "common");
+    const slotted = createItem("ash_blade", { slotted: true });
+    assert.ok(slotted.equip!.souls.length > 0, "version à emplacements d'âme");
+    assert.equal(slotted.value, 2 * blade.value, "valeur doublée");
+    assert.notEqual(blade.uid, slotted.uid);
   });
 
   it("composants et âmes s'empilent, l'équipement non", () => {
@@ -118,13 +114,14 @@ describe("objets et équipement", () => {
   });
 
   it("équiper modifie les stats ; l'objet remplacé revient dans l'inventaire ; déséquiper le range", () => {
-    const c = fresh();
+    const c = fresh("valkyrie");
+    c.equipment.weapon = undefined;
     const base = computeStats(c);
-    const a = createItem("ash_blade", { rarity: "common", rng: seq(0, 0) });
-    const b = createItem("ironwood_spear", { rarity: "common", rng: seq(0, 0) });
+    const a = createItem("ash_blade");
+    const b = createItem("ironwood_spear");
     addItems(c, [a, b]);
     assert.equal(equip(c, a.uid), "ok");
-    assert.equal(computeStats(c).derived.weaponAtk, base.derived.weaponAtk + a.stats!.atk!);
+    assert.equal(computeStats(c).derived.weaponAtk, base.derived.weaponAtk + 25);
     assert.equal(c.inventory.length, 1);
     assert.equal(equip(c, b.uid), "ok");
     assert.equal(c.equipment.weapon!.uid, b.uid);
@@ -134,13 +131,37 @@ describe("objets et équipement", () => {
     assert.equal(c.inventory.length, 2);
   });
 
+  it("arme à deux mains : retire le bouclier ; bouclier refusé avec une arme à deux mains", () => {
+    const c = fresh("thunder");
+    addXp(c, 1e5);
+    assert.ok(c.level >= 14);
+    const mace = createItem("oak_cudgel");
+    const targe = createItem("barrow_targe");
+    const axe = createItem("boarding_axe");
+    addItems(c, [mace, targe, axe]);
+    assert.equal(equip(c, mace.uid), "ok");
+    assert.equal(equip(c, targe.uid), "ok");
+    assert.equal(equip(c, axe.uid), "ok");
+    assert.equal(c.equipment.weapon!.uid, axe.uid);
+    assert.equal(c.equipment.shield, undefined, "le bouclier est retiré");
+    assert.deepEqual(c.inventory.map((i) => i.uid).sort(), [mace.uid, targe.uid].sort());
+    assert.equal(equip(c, targe.uid), "invalid_item", "pas de bouclier avec une hache à deux mains");
+  });
+
+  it("niveau requis : not_unlocked", () => {
+    const c = fresh("valkyrie");
+    const sword = createItem("black_iron_blade");
+    addItems(c, [sword]);
+    assert.equal(equip(c, sword.uid), "not_unlocked");
+  });
+
   it("refuse d'équiper un objet absent ou qui n'est pas de l'équipement, ou de vider un emplacement vide", () => {
     const c = fresh();
     const mat = createItem("iron_fang");
     addItems(c, [mat]);
     assert.equal(equip(c, mat.uid), "invalid_item");
     assert.equal(equip(c, "inconnu"), "invalid_item");
-    assert.equal(unequip(c, "head"), "invalid_item");
+    assert.equal(unequip(c, "head_top"), "invalid_item");
   });
 
   it("déséquiper avec un inventaire plein : inventory_full", () => {
@@ -149,7 +170,7 @@ describe("objets et équipement", () => {
     addItems(c, [hood]);
     assert.equal(equip(c, hood.uid), "ok");
     for (let i = 0; i < config.player.inventorySlots; i++) c.inventory.push(createItem("moss_hood"));
-    assert.equal(unequip(c, "head"), "inventory_full");
-    assert.equal(c.equipment.head!.uid, hood.uid);
+    assert.equal(unequip(c, "head_top"), "inventory_full");
+    assert.equal(c.equipment.head_top!.uid, hood.uid);
   });
 });

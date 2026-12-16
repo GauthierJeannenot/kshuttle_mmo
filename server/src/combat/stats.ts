@@ -19,35 +19,34 @@ import {
   type DerivedStat,
   type DerivedStats,
   type StatKey,
+  type WeaponType,
 } from "../../../shared/protocol.ts";
 
 export type Attributes = Record<Attribute, number>;
 export type StatBonus = Partial<Record<StatKey, number>>;
 
-/** Types d'armes de transition (le lot itémisation les remplacera). `fist` = sans arme. */
-export type WeaponClass = "fist" | "sword_1h" | "mace" | "bow" | "staff";
+/** Type de l'arme portée (contrat 2.9), ou `fist` = sans arme. */
+export type WeaponClass = "fist" | WeaponType;
 
 /**
  * Métier de Ragnarok de chaque build : PV (`hpFactor`, `hpIncrease` comme dans la base de métiers),
- * délai d'attaque de base par type d'arme (en dixièmes de ms × 10, « amotion »), arme portée par défaut.
+ * délai d'attaque de base par type d'arme (en dixièmes de ms × 10, « amotion »).
  * Rempart et Valkyrie = Croisé, Fils du tonnerre = Chevalier, Chasseur d'Ullr = Chasseur,
  * Runiste = Sorcier, Völva = Prêtre.
  */
 export interface JobStats {
   hpFactor: number;
   hpIncrease: number;
-  /** Arme du build tant que les types d'armes n'existent pas : celle-ci si une arme est portée. */
-  weapon: WeaponClass;
   aspdBase: Partial<Record<WeaponClass, number>> & { fist: number };
 }
 
 export const JOB_STATS: Record<Build, JobStats> = {
-  bulwark: { hpFactor: 110, hpIncrease: 700, weapon: "sword_1h", aspdBase: { fist: 400, sword_1h: 500, mace: 650 } },
-  thunder: { hpFactor: 150, hpIncrease: 500, weapon: "mace", aspdBase: { fist: 400, sword_1h: 500, mace: 650 } },
-  hunter: { hpFactor: 85, hpIncrease: 500, weapon: "bow", aspdBase: { fist: 400, bow: 600 } },
-  runecaster: { hpFactor: 55, hpIncrease: 500, weapon: "staff", aspdBase: { fist: 500, staff: 625 } },
-  volva: { hpFactor: 75, hpIncrease: 500, weapon: "mace", aspdBase: { fist: 400, mace: 600, staff: 600 } },
-  valkyrie: { hpFactor: 110, hpIncrease: 700, weapon: "sword_1h", aspdBase: { fist: 400, sword_1h: 500, mace: 650 } },
+  bulwark: { hpFactor: 110, hpIncrease: 700, aspdBase: { fist: 400, sword_1h: 500, spear_1h: 600, mace: 650 } },
+  thunder: { hpFactor: 150, hpIncrease: 500, aspdBase: { fist: 400, sword_1h: 500, mace: 650, axe_2h: 750 } },
+  hunter: { hpFactor: 85, hpIncrease: 500, aspdBase: { fist: 400, bow: 600 } },
+  runecaster: { hpFactor: 55, hpIncrease: 500, aspdBase: { fist: 500, staff: 625 } },
+  volva: { hpFactor: 75, hpIncrease: 500, aspdBase: { fist: 400, mace: 600, staff: 600 } },
+  valkyrie: { hpFactor: 110, hpIncrease: 700, aspdBase: { fist: 400, sword_1h: 500, spear_1h: 600, mace: 650 } },
 };
 
 /** PV de base d'un métier à un niveau : `35 + niveau × hpIncrease/100 + Σ(2..niveau) arrondi(hpFactor × i / 100)`. */
@@ -115,8 +114,8 @@ export interface PlayerStatsInput {
   attributes: Attributes;
   /** Bonus de l'équipement et des renforts, additionnés. */
   bonus: StatBonus;
-  /** Une arme est portée (sinon : mains nues). */
-  armed: boolean;
+  /** Type de l'arme portée ; absent = mains nues. */
+  weapon?: WeaponType;
   /** ATK de l'arme portée. */
   weaponAtk: number;
   modifiers?: readonly StatModifier[];
@@ -148,7 +147,7 @@ export function statusAtk(attrs: Attributes, ranged: boolean): number {
 /** Stats d'un joueur, bonus et modificateurs compris. */
 export function computePlayerStats(input: PlayerStatsInput): PlayerStats {
   const job = JOB_STATS[input.build];
-  const weapon: WeaponClass = input.armed ? job.weapon : "fist";
+  const weapon: WeaponClass = input.weapon ?? "fist";
   const attributeBonus = zeroAttributes();
   const attrs = { ...input.attributes };
   for (const a of ATTRIBUTES) {
@@ -179,7 +178,7 @@ export function computePlayerStats(input: PlayerStatsInput): PlayerStats {
   const derived: DerivedStats = {
     maxHp,
     atk: Math.floor(((statusAtk(attrs, ranged) + bonusOf(b, "atk")) * (100 + bonusOf(b, "atkPct"))) / 100),
-    weaponAtk: input.armed ? Math.max(0, input.weaponAtk) : 0,
+    weaponAtk: input.weapon ? Math.max(0, input.weaponAtk) : 0,
     matkMin: Math.floor(((attrs.int + intMin * intMin + matkFlat) * matkPct) / 100),
     matkMax: Math.floor(((attrs.int + intMax * intMax + matkFlat) * matkPct) / 100),
     def: Math.min(99, bonusOf(b, "def")),

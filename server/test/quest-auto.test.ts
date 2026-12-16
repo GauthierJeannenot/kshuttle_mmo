@@ -66,7 +66,7 @@ function strongStriker(): CharacterData {
   const data = newCharacterData("town", zoneFromDef(ZONES.find((z) => z.id === "town")!).playerSpawn, "hunter");
   data.level = 5;
   botAllocate(data);
-  data.equipment.weapon = createItem("ash_blade", { rng: () => 0 });
+  data.equipment.weapon = createItem("ash_blade");
   return data;
 }
 

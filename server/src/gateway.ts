@@ -211,6 +211,7 @@ export class GameServer {
         const s = this.byPlayer.get(to);
         if (s) this.send(s, msg);
       }
+      for (const msg of world.drainAnnouncements()) this.broadcastAll(msg);
     }
     for (const world of this.worlds.values()) {
       for (const t of world.drainTransfers()) this.transfer(world, t);
@@ -428,6 +429,7 @@ export class GameServer {
       self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,
       inventorySize: config.player.inventorySlots,
+      recipes: world.recipesFor(player.id),
       shop: shopOffers(),
       storage: player.data.storage,
       storageSize: config.player.storageSlots,
@@ -495,6 +497,21 @@ export class GameServer {
         return;
       case "quest_take":
         reply("quest_take", w.takeQuests(player.id));
+        return;
+      case "craft":
+        reply("craft", w.craft(player.id, msg.recipe, msg.stars));
+        return;
+      case "refine":
+        reply("refine", w.refine(player.id, msg.item));
+        return;
+      case "forge_affix":
+        reply("forge_affix", w.forgeAffix(player.id, msg.item));
+        return;
+      case "insert_soul":
+        reply("insert_soul", w.insertSoul(player.id, msg.soul, msg.item));
+        return;
+      case "salvage":
+        reply("salvage", w.salvage(player.id, msg.item, msg.quantity));
         return;
       case "quest_auto":
         reply("quest_auto", w.setQuestAuto(player.id, msg.enabled));
