@@ -307,15 +307,16 @@ describe("attribution, XP et butin", () => {
     assert.equal(other.data.inventory.length, 0);
   });
 
-  it("le monstre riposte contre son agresseur puis abandonne à sa mort (PV rendus, attribution levée)", () => {
+  it("le monstre riposte contre son agresseur puis abandonne à sa mort (attribution levée, PV gardés comme dans Ragnarok)", () => {
     const { world, p, wight } = setup();
     p.pos = { x: 3.5, y: 1.5 };
     world.useSkill(p.id, "ash_arrow", wight.id);
+    const hpAfterHit = wight.hp;
     p.hp = 1;
     ticks(world, 40);
     assert.ok(p.respawnAt !== null, "le joueur est mort");
     assert.equal(wight.taggedBy, null);
-    assert.equal(wight.hp, wight.maxHp);
+    assert.ok(wight.hp <= hpAfterHit && wight.hp < wight.maxHp, "pas de soin à l'abandon");
     assert.equal(wight.aggroTarget, null);
     ticks(world, 20 * 6);
     assert.equal(p.respawnAt, null, "réapparition");
@@ -458,16 +459,30 @@ describe("contrat 2.1", () => {
     assert.equal(wight.taggedBy, p.id);
   });
 
-  it("monstre qui rentre : evading dans l'instantané, inattaquable", () => {
+  it("poursuite façon Ragnarok : hors de portée de poursuite, le monstre lâche sa cible sur place, sans soin ni retour", () => {
     const { world, p, wight } = setup();
     world.useSkill(p.id, "ash_arrow", wight.id);
-    world.removePlayer(p.id);
-    const snap = world.snapshot().find((e) => e.id === wight.id)!;
-    assert.equal(snap.evading, true);
+    assert.equal(wight.aggroTarget, p.id);
+    const hp = wight.hp;
+    p.pos = { x: wight.pos.x + wight.type.chaseRange + 1, y: wight.pos.y };
+    const where = { ...wight.pos };
+    world.step();
+    assert.equal(wight.aggroTarget, null, "cible perdue");
+    assert.equal(wight.hp, hp, "PV gardés");
+    assert.ok(Math.hypot(wight.pos.x - where.x, wight.pos.y - where.y) < 0.5, "reste sur place");
+    assert.equal(world.snapshot().find((e) => e.id === wight.id)!.evading, undefined, "jamais inattaquable");
     const q = addPlayer(world, 2);
-    assert.equal(world.useSkill(q.id, "ash_arrow", wight.id), "invalid_target");
-    ticks(world, 200);
-    assert.equal(world.snapshot().find((e) => e.id === wight.id)!.evading, undefined, "rentré : de nouveau attaquable");
+    q.pos = { x: wight.pos.x + 2, y: wight.pos.y };
+    assert.equal(world.useSkill(q.id, "ash_arrow", wight.id), "ok", "attaquable aussitôt");
+  });
+
+  it("poursuite façon Ragnarok : pas de laisse autour du point d'apparition", () => {
+    const { world, p, wight } = setup();
+    world.useSkill(p.id, "ash_arrow", wight.id);
+    wight.pos = { x: wight.spawn.x + 15, y: wight.spawn.y };
+    p.pos = { x: wight.pos.x + 2, y: wight.pos.y };
+    world.step();
+    assert.equal(wight.aggroTarget, p.id, "loin de son point d'apparition, il poursuit toujours");
   });
 
   it("zone : types de monstres présents", () => {

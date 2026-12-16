@@ -52,8 +52,6 @@ export const config = {
     wanderRadius: 3,
     /** Durée d'une phase d'errance (marche ou pause), en secondes : [min, max]. */
     wanderPhase: [1.5, 4] as [number, number],
-    /** Distance au point d'apparition au-delà de laquelle le monstre abandonne et rentre. */
-    leashDistance: 10,
     /** Demi-côté de la boîte de collision d'un monstre, en tuiles. */
     radius: 0.35,
   },

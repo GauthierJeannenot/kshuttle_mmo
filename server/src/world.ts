@@ -207,8 +207,6 @@ export interface Monster {
   aggroTarget: EntityId | null;
   /** Premier joueur qui l'a frappé : lui seul gagne XP et butin. */
   taggedBy: EntityId | null;
-  /** Le monstre rentre à son point d'apparition (après avoir abandonné une poursuite). */
-  returning: boolean;
   path: Vec2[] | null;
   nextRepathAt: number;
   wanderDir: Vec2;
@@ -354,7 +352,7 @@ export class World {
     this.players.delete(id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
-      if (m.aggroTarget === id) this.resetMonster(m);
+      if (m.aggroTarget === id) this.loseTarget(m);
     }
     return p;
   }
@@ -375,7 +373,6 @@ export class World {
       nextAttackAt: 0,
       aggroTarget: null,
       taggedBy: null,
-      returning: false,
       path: null,
       nextRepathAt: 0,
       wanderDir: { x: 0, y: 0 },
@@ -864,7 +861,6 @@ export class World {
         level: m.type.level,
         monsterType: m.type.id,
         taggedBy: m.taggedBy,
-        ...(m.returning ? { evading: true } : {}),
         ...(m.hidden ? { hidden: true as const } : {}),
         ...(m.debuffs.length > 0
           ? { debuffs: m.debuffs.map((d) => ({ skill: d.skill, stat: d.stat, pct: d.pct, until: toServerTime(d.until) })) }
@@ -1097,7 +1093,7 @@ export class World {
     p.selfDirty = true;
     this.events.push({ t: "event", kind: "death", target: p.id, source });
     for (const m of this.monsters.values()) {
-      if (m.aggroTarget === p.id) this.resetMonster(m);
+      if (m.aggroTarget === p.id) this.loseTarget(m);
     }
   }
 
@@ -1147,9 +1143,8 @@ export class World {
       if (ally.kind !== "player" || ally.respawnAt !== null) return "invalid_target";
       resolved = ally;
     } else {
-      // Un monstre qui rentre chez lui (poursuite abandonnée) ne peut pas être frappé.
-      // Un monstre camouflé non plus.
-      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.returning || target.hidden) return "invalid_target";
+      // Un monstre camouflé ne peut pas être frappé.
+      if (!target || target.kind !== "monster" || target.respawnAt !== null || target.hidden) return "invalid_target";
       resolved = target;
     }
     if (resolved !== p && distance(p.pos, resolved.pos) > skill.range) return "out_of_range";
@@ -1183,7 +1178,7 @@ export class World {
     p.selfDirty = true;
     if (!c) return;
     const t = c.target;
-    const valid = t.kind === "player" ? t.respawnAt === null : t.respawnAt === null && !t.returning && t.hp > 0;
+    const valid = t.kind === "player" ? t.respawnAt === null : t.respawnAt === null && t.hp > 0;
     if (valid) this.applySkill(p, c.skill, t);
   }
 
@@ -1393,20 +1388,19 @@ export class World {
     if (m.taggedBy === null) m.taggedBy = p.id;
     // Ragnarok : un monstre qui « change de cible » suit son dernier agresseur, les autres gardent le premier.
     if (m.aggroTarget === null || m.type.ai.changeTarget || !this.players.has(m.aggroTarget)) m.aggroTarget = p.id;
-    m.returning = false;
     p.lastAttackAt = this.time;
     this.callAssist(m, p);
   }
 
   /**
-   * Monstres touchés par une zone : vivants, qui ne rentrent pas, libres pour le lanceur (non
+   * Monstres touchés par une zone : vivants, visibles, libres pour le lanceur (non
    * attribués, ou à lui ou à son groupe), à `radius` tuiles au plus de `center`. La cible visée
    * est toujours comprise.
    */
   private monstersAround(p: Player, center: Vec2, radius: number, main: Monster): Monster[] {
     const out: Monster[] = [main];
     for (const m of this.monsters.values()) {
-      if (m === main || m.respawnAt !== null || m.returning || m.hidden || m.hp <= 0) continue;
+      if (m === main || m.respawnAt !== null || m.hidden || m.hp <= 0) continue;
       if (!this.freeFor(m, p) || distance(center, m.pos) > radius) continue;
       out.push(m);
     }
@@ -1629,9 +1623,9 @@ export class World {
     return targets === "all" || targets.includes(m.type.id);
   }
 
-  /** Vivant et attaquable (pas en train de rentrer à son point d'apparition). */
+  /** Vivant et attaquable (pas camouflé). */
   private isAlive(m: Monster | undefined): m is Monster {
-    return !!m && m.respawnAt === null && !m.returning && !m.hidden;
+    return !!m && m.respawnAt === null && !m.hidden;
   }
 
   /**
@@ -1816,15 +1810,13 @@ export class World {
   // Monstres
   // -------------------------------------------------------------------------
 
-  /** Le monstre abandonne : PV rendus, attribution levée, retour au point d'apparition. */
-  private resetMonster(m: Monster): void {
-    this.clearMonsterState(m);
-    m.debuffs = [];
-    m.dots = [];
+  /**
+   * Le monstre perd sa cible (hors de poursuite, morte ou partie), comme dans Ragnarok : il garde
+   * ses PV et ses effets, reste où il est et reprend son errance ; l'attribution est levée.
+   */
+  private loseTarget(m: Monster): void {
     m.aggroTarget = null;
     m.taggedBy = null;
-    m.hp = m.maxHp;
-    m.returning = true;
     m.path = null;
   }
 
@@ -1835,7 +1827,6 @@ export class World {
     m.respawnAt = null;
     m.aggroTarget = null;
     m.taggedBy = null;
-    m.returning = false;
     m.path = null;
     m.nextAttackAt = this.time;
     this.events.push({ t: "event", kind: "respawn", target: m.id });
@@ -1873,7 +1864,7 @@ export class World {
   private callAssist(m: Monster, attacker: Player): void {
     for (const o of this.monsters.values()) {
       if (o === m || o.type.id !== m.type.id || !o.type.ai.assist) continue;
-      if (o.respawnAt !== null || o.returning || o.aggroTarget !== null) continue;
+      if (o.respawnAt !== null || o.aggroTarget !== null) continue;
       if (distance(o.pos, m.pos) > o.type.viewRange) continue;
       o.aggroTarget = attacker.id;
     }
@@ -1882,7 +1873,7 @@ export class World {
   /** Sensibles aux incantations : un monstre au repos se jette sur le joueur qui lance une compétence près de lui. */
   private alertCastSensors(p: Player): void {
     for (const m of this.monsters.values()) {
-      if (!m.type.ai.castSensor || m.respawnAt !== null || m.returning || m.aggroTarget !== null) continue;
+      if (!m.type.ai.castSensor || m.respawnAt !== null || m.aggroTarget !== null) continue;
       if (distance(m.pos, p.pos) <= m.type.viewRange) m.aggroTarget = p.id;
     }
   }
@@ -1902,21 +1893,20 @@ export class World {
     }
 
     // Agressif : prend pour cible le joueur vivant le plus proche à portée de vue.
-    if (m.aggroTarget === null && !m.returning && m.type.ai.aggressive) {
+    if (m.aggroTarget === null && m.type.ai.aggressive) {
       const prey = this.nearestPlayer(m.pos, m.type.viewRange);
       if (prey) m.aggroTarget = prey.id;
     }
 
-    // Combat : poursuivre et frapper la cible, sans la perdre de vue ni trop s'éloigner.
+    // Combat : poursuivre et frapper la cible tant qu'elle reste à portée de poursuite (Ragnarok : pas de laisse).
     if (m.aggroTarget !== null) {
       const target = this.players.get(m.aggroTarget);
       const lost =
         !target ||
         target.respawnAt !== null ||
-        distance(m.pos, target.pos) > m.type.chaseRange ||
-        distance(m.pos, m.spawn) > config.monster.leashDistance;
+        distance(m.pos, target.pos) > m.type.chaseRange;
       if (lost) {
-        this.resetMonster(m);
+        this.loseTarget(m);
       } else {
         const d = distance(m.pos, target.pos);
         if (d <= m.type.attackRange) {
@@ -1937,14 +1927,6 @@ export class World {
         }
         return;
       }
-    }
-
-    // Retour au point d'apparition après une poursuite abandonnée.
-    if (m.returning) {
-      if (!m.path || m.path.length === 0) m.path = findPath(this.zone.info, m.pos, m.spawn, radius) ?? [];
-      this.followPath(m, m.path, Math.max(m.type.speed, 1) * 1.5, dt, undefined, radius);
-      if (m.path.length === 0) m.returning = false;
-      return;
     }
 
     this.rollMonsterSkills(m, "idle", null);
