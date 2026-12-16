@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { GameState, FLOATER_LIFETIME_MS, NOTICE_LIFETIME_MS, errorText } from "../src/game/state";
 import { parseServerMessage } from "../src/net/messages";
-import { entity, item, monster, openZone, selfState, snapshot, welcome } from "./helpers";
+import { entity, HUNT, item, monster, openZone, selfState, snapshot, welcome } from "./helpers";
 
 function ready() {
   const onToken = vi.fn();
@@ -42,7 +42,7 @@ describe("welcome et instantanés", () => {
   it("types de monstres : ceux de la zone (contrat 2.1), même s'ils n'ont pas encore été vus", () => {
     const { s } = ready();
     expect([...s.monsterTypes.keys()]).toEqual(["imp"]);
-    expect(s.monsterTypes.get("imp")).toEqual({ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2 });
+    expect(s.monsterTypes.get("imp")).toEqual({ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, hunt: HUNT });
     s.handle(snapshot(1, [monster("c", 7, 7, "wolf")]), 0);
     expect([...s.monsterTypes.keys()]).toEqual(["imp"]);
     s.handle({ t: "zone_change", zone: { ...openZone(10, 10), id: "autre", monsterTypes: [] } }, 0);

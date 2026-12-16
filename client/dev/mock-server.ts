@@ -23,6 +23,7 @@ import {
   type Role,
   type ServerMessage,
 } from "../../shared/protocol";
+import { SHOP } from "./mock/content";
 import { validateClientMessage } from "./mock/validate";
 import { INVENTORY_SIZE, MockWorld, POINT_VALUE, type Character } from "./mock/world";
 
@@ -140,6 +141,7 @@ function handle(c: Client, msg: ClientMessage): void {
       inventory: structuredClone(character.inventory),
       pointValues: { ...POINT_VALUE },
       inventorySize: INVENTORY_SIZE,
+      shop: structuredClone(SHOP),
     });
     chatAll("Serveur factice", `${character.name} entre dans la zone.`);
     return;

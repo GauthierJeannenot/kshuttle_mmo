@@ -229,3 +229,28 @@ input { font: inherit; }
 .pf-buffs .buff { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #2e4a33; color: #b9f0c4; }
 .label.evading .label-name { color: #9aa3b5; font-style: italic; }
 h3.full { color: #ffb3ad; }
+
+/* Boutique et potions */
+.win-shop { width: 380px; }
+.shop-purse { margin: 0 0 8px; font-weight: 600; }
+.shop-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin-bottom: 4px; background: #2b3247; border-radius: 4px; }
+.shop-row.locked { opacity: 0.6; }
+.shop-info { flex: 1; display: flex; flex-direction: column; }
+.shop-desc, .shop-owned { color: #9aa4b8; }
+.shop-price { color: #f0c44c; white-space: nowrap; }
+.shop-buy { display: flex; gap: 4px; }
+.buy-btn { padding: 2px 8px; }
+.potion-slot { position: relative; }
+.potion-slot .slot-count { position: absolute; right: 3px; bottom: 2px; font-size: 11px; color: #f0c44c; }
+.potion-slot.empty { opacity: 0.55; }
+.inv-item.usable { cursor: pointer; }
+.inv-item.usable:hover { background: #343d57; }
+
+/* Tableau de chasse */
+.win-hunts { width: 360px; }
+.hunt-row { padding: 6px 8px; margin-bottom: 6px; background: #2b3247; border-radius: 4px; }
+.hunt-head small, .hunt-next { color: #9aa4b8; }
+.hunt-bar { position: relative; height: 8px; margin: 5px 0 3px; background: #1b2030; border-radius: 4px; }
+.hunt-fill { height: 100%; background: #6fd48a; border-radius: 4px; }
+.hunt-mark { position: absolute; top: -2px; width: 3px; height: 12px; margin-left: -1px; background: #f0c44c; }
+.hunt-mark.done { background: #8ff0a4; }

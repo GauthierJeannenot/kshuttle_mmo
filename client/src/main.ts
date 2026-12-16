@@ -4,6 +4,7 @@
 import { CLOSE_CODES, PROTOCOL_VERSION } from "../../shared/protocol";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
+import { potionSlot } from "./game/potions";
 import { barSkills, skillBar } from "./game/skills";
 import { GameSession } from "./game/session";
 import { Connection } from "./net/connection";
@@ -16,6 +17,8 @@ import { CombatBar } from "./ui/combat-bar";
 import { Hud } from "./ui/hud";
 import { InventoryWindow } from "./ui/inventory";
 import { showLogin } from "./ui/login";
+import { HuntWindow } from "./ui/hunts";
+import { ShopWindow } from "./ui/shop";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
 import { PlayerFrame } from "./ui/player-frame";
@@ -135,7 +138,10 @@ async function start(): Promise<void> {
   const invWin = new InventoryWindow(ui, {
     equip: (uid) => session.equip(uid),
     unequip: (slot) => session.unequip(slot),
+    useItem: (uid) => session.useItem(uid),
   });
+  const huntWin = new HuntWindow(ui);
+  const shopWin = new ShopWindow(ui, { buy: (item, quantity) => session.buy(item, quantity) });
   invWin.win.onClose = () => state.newItems.clear();
   const combat = new CombatBar(ui, {
     useSlot: (key) => useSlot(key),
@@ -143,6 +149,7 @@ async function start(): Promise<void> {
     openAutoConfig: () => (autoWin.win.visible ? autoWin.win.hide() : autoWin.open()),
     toggleTarget: (type) => session.toggleAutoTarget(type),
     targetAll: () => session.targetAllMonsters(),
+    drinkPotion: () => session.drinkPotion(),
   });
   const chat = new ChatWindow(
     ui,
@@ -193,9 +200,22 @@ async function start(): Promise<void> {
         if (invWin.win.visible) invWin.win.hide();
         else invWin.open();
         break;
+      case "b":
+        if (shopWin.win.visible) shopWin.win.hide();
+        else shopWin.open();
+        break;
+      case "j":
+        if (huntWin.win.visible) huntWin.win.hide();
+        else huntWin.open();
+        break;
+      case "h":
+        session.drinkPotion();
+        break;
       case "escape":
         if (maps.expanded) maps.hide();
         else if (autoWin.win.visible) autoWin.win.hide();
+        else if (shopWin.win.visible) shopWin.win.hide();
+        else if (huntWin.win.visible) huntWin.win.hide();
         else if (invWin.win.visible) invWin.win.hide();
         else if (charWin.win.visible) charWin.win.hide();
         else session.select(null);
@@ -275,6 +295,7 @@ async function start(): Promise<void> {
         autoPending: state.auto.hasPending,
         config: state.auto.config,
         monsterTypes: state.monsterTypes,
+        potion: potionSlot(state.inventory, state.shop, me.level, me.itemCooldownUntil, serverNow),
         now,
       });
       autoWin.update(state.auto.config, barSkills(state.skills, me.role), me.level, state.monsterTypes);
@@ -292,6 +313,8 @@ async function start(): Promise<void> {
     );
     charWin.update(me, playerName(), state.pointValues);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
+    shopWin.update(state.shop, me, state.inventory);
+    huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
     hud.setLatency(state.latency.smoothedRtt);
     chat.update(state.chat);

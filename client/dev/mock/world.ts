@@ -15,6 +15,7 @@ import {
   type EntityId,
   type EntityState,
   type EquipSlot,
+  type HuntProgress,
   type ItemInstance,
   type RejectReason,
   type Role,
@@ -30,10 +31,14 @@ import {
   makeEquipment,
   makeStack,
   makeZone,
+  mockHunt,
+  ALLOY,
   MONSTER_TYPES,
   monsterStats,
   POTION,
   rollRarity,
+  SHOP,
+  START_CURRENCY,
   SKILLS,
   skillInfo,
   SPAWN,
@@ -105,8 +110,8 @@ export interface Character extends Entity {
   path: Vec2[] | null;
   /** Tick du dernier `move` non nul appliqué. */
   lastManualTick: number;
-  /** Tableau de chasse : monstres tués par type. */
-  kills: Record<string, number>;
+  /** Paliers de chasse : progression par type de monstre. */
+  hunts: Record<string, HuntProgress>;
   /** Pilotée par le factice (compagnon) plutôt que par un client. */
   bot: boolean;
 }
@@ -151,7 +156,7 @@ export class MockWorld {
       deadUntil: null,
       lastHitAt: -Infinity,
       xp: 0,
-      currency: 0,
+      currency: START_CURRENCY,
       huntCurrency: 0,
       assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
       unspentPoints: 0,
@@ -169,7 +174,7 @@ export class MockWorld {
       autoTarget: null,
       path: null,
       lastManualTick: -Infinity,
-      kills: {},
+      hunts: {},
       bot,
     };
     c.maxHp = this.stats(c).maxHp;
@@ -235,9 +240,11 @@ export class MockWorld {
       equipment: structuredClone(c.equipment),
       cooldownsUntil: { ...c.cooldownsUntil },
       globalCooldownUntil: c.globalCooldownUntil > this.wall() ? c.globalCooldownUntil : 0,
+      itemCooldownUntil: c.potionReadyAt > this.time ? this.wallBase + c.potionReadyAt : 0,
       // Le factice n'a pas de renforts.
       buffs: [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
+      hunts: structuredClone(c.hunts),
     };
   }
 
@@ -330,6 +337,29 @@ export class MockWorld {
         // L'ordre d'auto-combat suit le rôle actif.
         c.auto.config.skillOrder = defaultSkillOrder(msg.role);
         this.refreshMaxHp(c);
+        break;
+      }
+      case "use_item": {
+        const potion = c.inventory.find((i) => i.uid === msg.item);
+        if (!potion || potion.kind !== "consumable") return this.reject(c, msg.t, "invalid_item");
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (this.time < c.potionReadyAt) return this.reject(c, msg.t, "cooldown");
+        this.drinkPotion(c, potion);
+        break;
+      }
+      case "buy": {
+        const offer = SHOP.find((o) => o.item === msg.item);
+        if (!offer || !Number.isInteger(msg.quantity) || msg.quantity < 1 || msg.quantity > LIMITS.buyMax) {
+          return this.reject(c, msg.t, "invalid_item");
+        }
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (offer.price * msg.quantity > c.currency) return this.reject(c, msg.t, "not_enough_currency");
+        const stack = c.inventory.find((i) => i.def === offer.item);
+        if (!stack && c.inventory.length >= INVENTORY_SIZE) return this.reject(c, msg.t, "inventory_full");
+        c.currency -= offer.price * msg.quantity;
+        if (stack) stack.quantity += msg.quantity;
+        else c.inventory.push(makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, msg.quantity));
+        this.dirtyInventory.add(c.id);
         break;
       }
       default:
@@ -512,12 +542,15 @@ export class MockWorld {
     const pct = c.auto.config.potionBelowPct;
     if (pct === null || this.time < c.potionReadyAt || (c.hp / c.maxHp) * 100 >= pct) return;
     const potion = c.inventory.find((i) => i.def === POTION.def);
-    if (!potion) return;
+    if (potion) this.drinkPotion(c, potion);
+  }
+
+  private drinkPotion(c: Character, potion: ItemInstance): void {
     potion.quantity--;
     if (potion.quantity <= 0) c.inventory.splice(c.inventory.indexOf(potion), 1);
     this.dirtyInventory.add(c.id);
     c.potionReadyAt = this.time + POTION.cooldownMs;
-    this.healEntity(c, c, Math.round(c.maxHp * POTION.healPct));
+    this.healEntity(c, c, Math.round(c.maxHp * POTION.healPct), POTION.def);
   }
 
   private inCombat(c: Character): boolean {
@@ -590,10 +623,10 @@ export class MockWorld {
     }
   }
 
-  private healEntity(source: Entity, target: Entity, amount: number): void {
+  private healEntity(source: Entity, target: Entity, amount: number, item?: string): void {
     const real = Math.min(amount, target.maxHp - target.hp);
     target.hp += real;
-    this.out("zone", { t: "event", kind: "heal", target: target.id, source: source.id, amount: real });
+    this.out("zone", { t: "event", kind: "heal", target: target.id, source: source.id, amount: real, ...(item ? { item } : {}) });
   }
 
   private damageMonster(c: Character, m: Monster, amount: number, skill: string): void {
@@ -633,20 +666,46 @@ export class MockWorld {
       }
       if (c.level >= MAX_LEVEL) c.xp = 0;
     }
-    // Paliers de chasse (simplifiés) : monnaie tous les 5, monnaie de chasse tous les 15.
-    const kills = (c.kills[m.type.id] = (c.kills[m.type.id] ?? 0) + 1);
-    if (kills % 5 === 0) c.currency += 10 * m.level;
-    if (kills % 15 === 0) c.huntCurrency += 1;
+    this.advanceHunt(c, m);
     // Butin individuel.
     const loot: ItemInstance[] = [];
     if (Math.random() < 0.6) loot.push(makeStack(m.type.material.def, m.type.material.name, "material", m.type.material.rarity, 1 + Math.floor(Math.random() * 2)));
     if (Math.random() < 0.15) loot.push(makeEquipment(EQUIPMENT[Math.floor(Math.random() * EQUIPMENT.length)]!, rollRarity()));
-    if (Math.random() < 0.08) loot.push(makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 1));
     if (Math.random() < 0.03) loot.push(makeStack(m.type.soul.def, m.type.soul.name, "soul", m.type.soul.rarity, 1));
     if (loot.length === 0) return;
     for (const item of loot) this.addItem(c, item);
     this.dirtyInventory.add(c.id);
     if (!c.bot) this.out(c.id, { t: "loot", items: structuredClone(loot), from: m.id });
+  }
+
+  /** Paliers de chasse, mêmes règles que le contrat (cycles de plus en plus longs). */
+  private advanceHunt(c: Character, m: Monster): void {
+    const hunt = mockHunt(m.type);
+    const p = (c.hunts[m.type.id] ??= { kills: 0, cycles: 0 });
+    p.kills++;
+    const len = Math.round(hunt.cycle * hunt.cycleGrowth ** p.cycles);
+    for (const tier of hunt.tiers) {
+      if (Math.round(len * tier.at) !== p.kills) continue;
+      const msg: Extract<ServerMessage, { t: "hunt_reward" }> = { t: "hunt_reward", monsterType: m.type.id, kills: p.kills, items: [] };
+      const r = tier.reward;
+      if (r.kind === "currency") {
+        c.currency += r.amount;
+        msg.currency = r.amount;
+      } else if (r.kind === "huntCurrency") {
+        c.huntCurrency += r.amount;
+        msg.huntCurrency = r.amount;
+      } else {
+        const item = makeStack(r.item, r.name, r.item === ALLOY.def ? "material" : "soul", r.rarity, r.quantity);
+        this.addItem(c, item);
+        this.dirtyInventory.add(c.id);
+        msg.items = [item];
+      }
+      if (!c.bot) this.out(c.id, msg);
+    }
+    if (p.kills >= len) {
+      p.kills = 0;
+      p.cycles++;
+    }
   }
 
   private addItem(c: Character, item: ItemInstance): void {

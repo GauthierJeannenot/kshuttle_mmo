@@ -8,11 +8,14 @@ import { FloatingWindow, Memo } from "./window";
 export interface InventoryActions {
   equip(uid: string): void;
   unequip(slot: EquipSlot): void;
+  useItem(uid: string): void;
 }
 
 function itemTitle(item: ItemInstance, equipped?: ItemInstance): string {
   const lines = [`${item.name} — ${RARITY_LABELS[item.rarity]}`, ITEM_KIND_LABELS[item.kind] + (item.slot ? ` · ${SLOT_LABELS[item.slot]}` : "")];
   if (item.stats) lines.push(formatStats(item.stats));
+  if (item.description) lines.push(item.description);
+  if (item.kind === "consumable") lines.push("Clic : boire");
   if (isEquippable(item)) {
     const delta = formatStats(statDelta(item, equipped));
     lines.push(equipped ? `Par rapport à ${equipped.name} : ${delta || "identique"}` : "Emplacement libre");
@@ -64,12 +67,18 @@ export class InventoryWindow {
     const sorted = sortInventory(items);
     const list = sorted.map((item) => {
       const equippable = isEquippable(item);
+      const usable = item.kind === "consumable";
       const equipped = item.slot ? me.equipment[item.slot] : undefined;
       const delta = equippable ? statDelta(item, equipped) : {};
       const better = Object.values(delta).some((v) => (v ?? 0) > 0) && !Object.values(delta).some((v) => (v ?? 0) < 0);
       const row = el(
         "button",
-        { type: "button", className: `inv-item${equippable ? " equippable" : ""}`, title: itemTitle(item, equipped), disabled: !equippable },
+        {
+          type: "button",
+          className: `inv-item${equippable ? " equippable" : ""}${usable ? " usable" : ""}`,
+          title: itemTitle(item, equipped),
+          disabled: !equippable && !usable,
+        },
         el("span", { className: "item-name" }, item.name),
         item.quantity > 1 ? el("span", { className: "qty" }, `×${item.quantity}`) : "",
         equippable && better ? el("span", { className: "better", title: "Meilleur que l'objet porté" }, "▲") : "",
@@ -79,6 +88,7 @@ export class InventoryWindow {
       row.style.borderLeftColor = RARITY_COLORS[item.rarity];
       (row.firstChild as HTMLElement).style.color = RARITY_COLORS[item.rarity];
       if (equippable) row.addEventListener("click", () => this.actions.equip(item.uid));
+      if (usable) row.addEventListener("click", () => this.actions.useItem(item.uid));
       return row;
     });
 

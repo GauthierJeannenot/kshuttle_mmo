@@ -85,11 +85,33 @@ async function main() {
   console.log(`Auto-combat : ${s.auto.enabled ? "actif" : "inactif"} · niveau ${before.level} → ${me.level}, XP ${before.xp} → ${me.xp}`);
   console.log(`Inventaire : ${s.inventory.length} objets · notifications : ${s.notices.map((n) => n.text).join(" | ") || "aucune"}`);
   clearInterval(loop);
-  ws.close();
   if (me.level === before.level && me.xp === before.xp) {
     console.error("ÉCHEC : aucune XP gagnée par le combat automatique.");
     process.exit(1);
   }
+
+  // Contrat 2.2 : progression de chasse comptée, boutique et potions refusées proprement
+  // (personnage neuf : ni monnaie ni potion).
+  const hunted = Object.values(me.hunts).reduce((n, h) => n + h.kills + h.cycles, 0);
+  console.log(`Paliers de chasse : ${JSON.stringify(me.hunts)} · boutique : ${s.shop.map((o) => `${o.name} ${o.price} ◉`).join(", ")}`);
+  if (hunted === 0 || s.shop.length === 0) {
+    console.error("ÉCHEC : aucune victoire comptée dans les paliers de chasse, ou boutique vide.");
+    process.exit(1);
+  }
+  const rejections: string[] = [];
+  ws.on("message", (raw) => {
+    const msg = parseServerMessage(String(raw));
+    if (msg?.t === "rejected") rejections.push(`${msg.action}:${msg.reason}`);
+  });
+  if (me.currency < s.shop[0]!.price) sender.send({ t: "buy", item: s.shop[0]!.item, quantity: 1 });
+  sender.send({ t: "use_item", item: "objet-inexistant" });
+  await wait(500);
+  console.log(`Refus reçus : ${rejections.join(", ") || "aucun"}`);
+  if (!rejections.includes("use_item:invalid_item") || (me.currency < s.shop[0]!.price && !rejections.includes("buy:not_enough_currency"))) {
+    console.error("ÉCHEC : refus attendus de la boutique ou des potions absents.");
+    process.exit(1);
+  }
+  ws.close();
   console.log("OK");
 }
 main().catch((err) => {

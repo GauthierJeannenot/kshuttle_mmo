@@ -4,6 +4,7 @@
  */
 import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
 import { isTargetSelected } from "../game/autocombat";
+import type { PotionSlot } from "../game/potions";
 import type { SkillSlot } from "../game/skills";
 import { formatCooldown } from "../game/skills";
 import type { MonsterTypeInfo } from "../../../shared/protocol";
@@ -16,6 +17,7 @@ export interface CombatBarActions {
   openAutoConfig(): void;
   toggleTarget(type: MonsterTypeId): void;
   targetAll(): void;
+  drinkPotion(): void;
 }
 
 const TARGET_TEXT: Record<"self" | "enemy" | "ally", string> = { self: "sur soi", enemy: "sur un monstre", ally: "sur un allié" };
@@ -30,6 +32,10 @@ export class CombatBar {
   private readonly chips: HTMLDivElement;
   private readonly slotsRow: HTMLDivElement;
   private readonly autoBtn: HTMLButtonElement;
+  private readonly potion: SlotEls & { count: HTMLSpanElement; name: HTMLSpanElement };
+  private readonly potionMemo = new Memo();
+  private potionCooldownTotal = 0;
+  private lastPotionCooldown = 0;
   private slotEls: SlotEls[] = [];
   private readonly slotsMemo = new Memo();
   private readonly chipsMemo = new Memo();
@@ -48,7 +54,16 @@ export class CombatBar {
       actions.openAutoConfig();
     });
     this.slotsRow = el("div", { className: "skill-slots" });
-    parent.appendChild(el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow)));
+    const shade = el("div", { className: "slot-shade" });
+    const timer = el("span", { className: "slot-timer" });
+    const count = el("span", { className: "slot-count" });
+    const name = el("span", { className: "slot-name" });
+    const root = el("button", { type: "button", className: "skill-slot potion-slot" }, el("span", { className: "slot-key" }, "H"), name, count, shade, timer);
+    root.addEventListener("click", () => actions.drinkPotion());
+    this.potion = { root, shade, timer, count, name };
+    parent.appendChild(
+      el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow, root)),
+    );
   }
 
   /** Signale visuellement un emplacement (refus local : verrouillé, en recharge…). */
@@ -62,8 +77,10 @@ export class CombatBar {
     autoPending: boolean;
     config: AutoCombatConfig;
     monsterTypes: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>;
+    potion: PotionSlot;
     now: number;
   }): void {
+    this.updatePotion(view.potion);
     this.autoBtn.classList.toggle("on", view.autoEnabled);
     this.autoBtn.classList.toggle("pending", view.autoPending);
     if (this.autoMemo.changed(String(view.autoEnabled))) {
@@ -82,6 +99,24 @@ export class CombatBar {
     });
 
     this.updateChips(view.config, view.monsterTypes);
+  }
+
+  private updatePotion(p: PotionSlot): void {
+    const e = this.potion;
+    if (this.potionMemo.changed(JSON.stringify([p.item?.def, p.item?.name, p.count]))) {
+      e.name.textContent = p.item ? p.item.name : "Potion";
+      e.count.textContent = p.item ? `×${p.count}` : "";
+      e.root.classList.toggle("empty", !p.item);
+      e.root.title = p.item
+        ? `${p.item.name} (H) · ${p.count} en réserve\n${p.item.description ?? ""}`
+        : "Aucune potion utilisable (H) · boutique : B";
+    }
+    // Le contrat ne donne pas la durée de la recharge : on la déduit du début observé.
+    if (p.cooldownMs > this.lastPotionCooldown) this.potionCooldownTotal = p.cooldownMs;
+    this.lastPotionCooldown = p.cooldownMs;
+    e.shade.style.height = `${this.potionCooldownTotal > 0 ? Math.min(1, p.cooldownMs / this.potionCooldownTotal) * 100 : 0}%`;
+    e.timer.textContent = formatCooldown(p.cooldownMs);
+    e.root.classList.toggle("cooling", p.cooldownMs > 0);
   }
 
   private buildSlots(slots: SkillSlot[]): void {

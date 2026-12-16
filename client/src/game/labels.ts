@@ -15,6 +15,7 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   not_enough_points: "Pas assez de points",
   inventory_full: "Inventaire plein",
   in_combat: "Impossible en combat",
+  not_enough_currency: "Pas assez de monnaie",
 };
 
 export const STAT_LABELS: Record<StatName, string> = {

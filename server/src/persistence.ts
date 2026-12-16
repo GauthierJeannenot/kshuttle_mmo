@@ -8,9 +8,9 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import type { AutoCombatConfig, EquipSlot, ItemInstance, Rarity, Role, StatName } from "../../shared/protocol.ts";
+import type { AutoCombatConfig, EquipSlot, HuntProgress, ItemInstance, Rarity, Role, StatName } from "../../shared/protocol.ts";
 import { defaultAutoConfig, emptyStats, EQUIP_SLOTS, type CharacterData } from "./character.ts";
-import { ITEMS_BY_ID } from "./content/items.ts";
+import { consumableDescription, ITEMS_BY_ID } from "./content/items.ts";
 import { STAT_NAMES } from "./content/progression.ts";
 import { migrate } from "./migrations.ts";
 
@@ -92,6 +92,7 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
       item.slot = def.slot;
       item.stats = row.stats ?? { ...def.base };
     }
+    if (def.kind === "consumable") item.description = consumableDescription(def);
     if (row.equipped_slot && def.kind === "equipment" && row.equipped_slot === def.slot) {
       equipment[def.slot] = item;
     } else {
@@ -99,6 +100,17 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
     }
   }
   return { inventory, equipment };
+}
+
+/** Progression de chasse relue de la base : entrées mal formées ignorées. */
+export function parseHunts(raw: Record<string, unknown> | null): Record<string, HuntProgress> {
+  const out: Record<string, HuntProgress> = {};
+  for (const [type, v] of Object.entries(raw ?? {})) {
+    const p = v as Partial<HuntProgress> | null;
+    if (!p || !Number.isInteger(p.kills) || !Number.isInteger(p.cycles)) continue;
+    out[type] = { kills: Math.max(0, p.kills!), cycles: Math.max(0, p.cycles!) };
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -121,10 +133,11 @@ interface CharacterRow {
   hunt_currency: string;
   auto_enabled: boolean;
   auto_config: AutoCombatConfig | null;
+  hunts: Record<string, HuntProgress> | null;
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config";
+  "id, name, zone, x, y, hp, level, xp, role, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts";
 
 function rowToData(row: CharacterRow, items: ItemRow[]): CharacterData {
   const allocated = emptyStats();
@@ -141,6 +154,7 @@ function rowToData(row: CharacterRow, items: ItemRow[]): CharacterData {
     currency: Number(row.currency),
     huntCurrency: Number(row.hunt_currency),
     autoCombat: { enabled: row.auto_enabled, config: row.auto_config ?? defaultAutoConfig() },
+    hunts: parseHunts(row.hunts),
     ...rowsToItems(items),
   };
 }
@@ -196,7 +210,7 @@ export class PgCharacterStore implements CharacterStore {
       await client.query(
         `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
            allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
-           auto_enabled = $13, auto_config = $14, updated_at = now()
+           auto_enabled = $13, auto_config = $14, hunts = $15, updated_at = now()
          WHERE id = $1`,
         [
           id,
@@ -213,6 +227,7 @@ export class PgCharacterStore implements CharacterStore {
           data.huntCurrency,
           data.autoCombat.enabled,
           JSON.stringify(data.autoCombat.config),
+          JSON.stringify(data.hunts),
         ],
       );
       await client.query("DELETE FROM items WHERE character_id = $1", [id]);

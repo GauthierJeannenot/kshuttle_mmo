@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { LIMITS, type Role } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import { createItem, newCharacterData } from "../src/character.ts";
+import { huntInfo } from "../src/content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { World, type Monster } from "../src/world.ts";
@@ -446,7 +447,13 @@ describe("contrat 2.1", () => {
       ["moss_wight", "rime_boar"],
     );
     const boar = MONSTER_TYPES_BY_ID.get("rime_boar")!;
-    assert.deepEqual(zone.info.monsterTypes[1], { id: "rime_boar", name: boar.name, minLevel: boar.level, maxLevel: boar.level });
+    assert.deepEqual(zone.info.monsterTypes[1], {
+      id: "rime_boar",
+      name: boar.name,
+      minLevel: boar.level,
+      maxLevel: boar.level,
+      hunt: huntInfo("rime_boar"),
+    });
   });
 
   it("inventaire plein : loot.lost annonce le butin perdu", () => {

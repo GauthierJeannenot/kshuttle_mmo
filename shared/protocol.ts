@@ -1,5 +1,9 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.1 (`PROTOCOL_VERSION` 3).
+ * Contrat de protocole client <-> serveur — version 2.2 (`PROTOCOL_VERSION` 4).
+ *
+ * Nouveautés de la 2.2 : potions (`use_item`, recharge des potions, soin de potion),
+ * boutique (`buy`, `welcome.shop`, refus `not_enough_currency`), description des consommables,
+ * paliers de chasse (`MonsterTypeInfo.hunt`, `SelfState.hunts`, `hunt_reward`).
  *
  * Nouveautés de la 2.1 : changement de rôle (`set_role`), types de monstres de la zone,
  * cible de l'auto-combat, monstres inattaquables qui rentrent (`evading`), recharge globale,
@@ -17,7 +21,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
 export const GLOBAL_COOLDOWN_MS = 500;
@@ -50,6 +54,8 @@ export const LIMITS = {
   moveQueueMax: 10,
   /** Délai pour envoyer `hello` après l'ouverture. */
   helloTimeoutMs: 10_000,
+  /** Quantité maximale d'un même article par achat (`buy`). */
+  buyMax: 99,
 } as const;
 
 /** Codes de fermeture WebSocket (plage applicative). */
@@ -124,6 +130,37 @@ export interface MonsterTypeInfo {
   name: string;
   minLevel: number;
   maxLevel: number;
+  /** Paliers de chasse de ce monstre. */
+  hunt: HuntInfo;
+}
+
+/** Récompense d'un palier de chasse. */
+export type HuntReward =
+  | { kind: "item"; item: ItemDefId; name: string; rarity: Rarity; quantity: number }
+  | { kind: "currency"; amount: number }
+  | { kind: "huntCurrency"; amount: number };
+
+/**
+ * Paliers de chasse d'un type de monstre. Seul le joueur qui a attribué le monstre compte la victoire.
+ * Le cycle numéro `n` (0 = le premier) dure `Math.round(cycle × cycleGrowth ** n)` victoires ;
+ * un palier tombe à `Math.round(longueur du cycle × at)` victoires. Au dernier palier (`at = 1`),
+ * le compteur repart à zéro pour le cycle suivant. Les récompenses sont les mêmes à chaque cycle.
+ */
+export interface HuntInfo {
+  /** Longueur du premier cycle, en victoires. */
+  cycle: number;
+  /** Allongement de chaque nouveau cycle (ex. 1,25 = +25 %). */
+  cycleGrowth: number;
+  /** Paliers dans l'ordre, `at` croissant, de 0 (exclu) à 1. */
+  tiers: Array<{ at: number; reward: HuntReward }>;
+}
+
+/** Progression de chasse sur un type de monstre. */
+export interface HuntProgress {
+  /** Victoires dans le cycle en cours. */
+  kills: number;
+  /** Cycles terminés (= numéro du cycle en cours). */
+  cycles: number;
 }
 
 export interface ZoneInfo {
@@ -171,6 +208,23 @@ export interface ItemInstance {
   slot?: EquipSlot;
   /** Équipement seulement : statistiques de base fixes puis bonus aléatoire, déjà additionnés par stat. */
   stats?: Partial<Record<StatName, number>>;
+  /** Consommables seulement : texte d'aide chiffré (même texte que l'offre de la boutique). */
+  description?: string;
+}
+
+/**
+ * Article de la boutique, envoyé dans `welcome`. La boutique est ouverte partout, vend
+ * des consommables contre de la monnaie courante (`SelfState.currency`) et ne rachète rien.
+ */
+export interface ShopOffer {
+  item: ItemDefId;
+  name: string;
+  /** Texte d'aide chiffré (ex. « Rend 250 PV. Recharge des potions : 10 s »). */
+  description: string;
+  /** Prix unitaire, en monnaie courante. */
+  price: number;
+  /** Niveau requis pour utiliser l'objet (l'achat reste libre). */
+  minLevel: number;
 }
 
 export type StatName = "maxHp" | "attack" | "defense" | "power" | "heal";
@@ -181,7 +235,11 @@ export interface AutoCombatConfig {
   skillOrder: SkillId[];
   /** Monstres autorisés : tous ceux de la zone, ou une sélection de types. */
   targets: "all" | MonsterTypeId[];
-  /** Potion automatique sous ce pourcentage de PV (1 à 99) ; `null` = jamais. */
+  /**
+   * Potion automatique sous ce pourcentage de PV (1 à 99) ; `null` = jamais.
+   * Le serveur boit alors, si la recharge des potions le permet, la potion la plus forte
+   * que le joueur possède et peut utiliser.
+   */
   potionBelowPct: number | null;
 }
 
@@ -211,10 +269,17 @@ export interface SelfState {
   cooldownsUntil: Record<SkillId, number>;
   /** Fin de la recharge globale (`GLOBAL_COOLDOWN_MS`), temps serveur. */
   globalCooldownUntil: number;
+  /**
+   * Fin de la recharge commune des potions, temps serveur (0 = prête).
+   * Boire une potion ne déclenche pas la recharge globale des compétences.
+   */
+  itemCooldownUntil: number;
   /** Renforts actifs, déjà inclus dans `stats`. */
   buffs: ActiveBuff[];
   /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_role`). */
   inCombat: boolean;
+  /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
+  hunts: Record<MonsterTypeId, HuntProgress>;
 }
 
 export interface ActiveBuff {
@@ -260,6 +325,17 @@ export type ClientMessage =
    * Les vrais préréglages (compétences, équipement, attributs) viendront plus tard.
    */
   | { t: "set_role"; role: Role }
+  /**
+   * Utiliser un consommable de l'inventaire (une unité de la pile).
+   * Refus : `invalid_item` (absent ou pas un consommable), `not_unlocked` (niveau requis),
+   * `cooldown` (recharge des potions), `dead`.
+   */
+  | { t: "use_item"; item: ItemUid }
+  /**
+   * Acheter `quantity` unités d'un article de la boutique (entier de 1 à `LIMITS.buyMax`).
+   * Refus : `invalid_item` (pas en boutique), `not_enough_currency`, `inventory_full`, `dead`.
+   */
+  | { t: "buy"; item: ItemDefId; quantity: number }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -277,7 +353,8 @@ export type RejectReason =
   | "invalid_item"
   | "not_enough_points"
   | "inventory_full"
-  | "in_combat";
+  | "in_combat"
+  | "not_enough_currency";
 
 export type ServerMessage =
   | {
@@ -294,6 +371,8 @@ export type ServerMessage =
       pointValues: Record<StatName, number>;
       /** Taille de l'inventaire, en emplacements. */
       inventorySize: number;
+      /** Articles de la boutique. */
+      shop: ShopOffer[];
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
@@ -307,11 +386,26 @@ export type ServerMessage =
   | { t: "inventory"; items: ItemInstance[] }
   /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
   | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
+  /**
+   * Palier de chasse atteint sur `monsterType`, à `kills` victoires du cycle. Récompense déjà
+   * appliquée (inventaire, `self`) : objets reçus (`items`, `lost` si l'inventaire est plein),
+   * monnaie courante (`currency`) ou de chasse (`huntCurrency`).
+   */
+  | {
+      t: "hunt_reward";
+      monsterType: MonsterTypeId;
+      kills: number;
+      items: ItemInstance[];
+      lost?: ItemInstance[];
+      currency?: number;
+      huntCurrency?: number;
+    }
   /** Une intention a été refusée. */
   | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
   | { t: "chat"; channel: ChatChannel; from: string; text: string }
   /** Diffusés à toute la zone, au tick où ils se produisent. */
-  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId }
+  /** `skill` = compétence à l'origine ; `item` = potion à l'origine d'un soin (`source` = celui qui l'a bue). */
+  | { t: "event"; kind: "damage" | "heal"; target: EntityId; source: EntityId; amount: number; skill?: SkillId; item?: ItemDefId }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
   | { t: "event"; kind: "respawn"; target: EntityId }

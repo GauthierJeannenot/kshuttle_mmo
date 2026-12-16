@@ -12,6 +12,7 @@ import type {
   RejectReason,
   SelfState,
   ServerMessage,
+  ShopOffer,
   SkillInfo,
   StatName,
   Vec2,
@@ -111,6 +112,8 @@ export class GameState {
   inventory: ItemInstance[] = [];
   /** Taille de l'inventaire, en emplacements (`welcome`). */
   inventorySize = 0;
+  /** Articles de la boutique (`welcome`). */
+  shop: ShopOffer[] = [];
   /** Valeur d'un point d'attribut par statistique (`welcome`). */
   pointValues: Partial<Record<StatName, number>> = {};
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
@@ -139,6 +142,7 @@ export class GameState {
         this.applySelf(msg.self);
         this.inventory = msg.inventory;
         this.inventorySize = msg.inventorySize;
+        this.shop = msg.shop ?? [];
         this.pointValues = msg.pointValues;
         this.newItems.clear();
         this.auto.clearPending();
@@ -162,6 +166,9 @@ export class GameState {
         break;
       case "loot":
         this.onLoot(msg.items, now, msg.lost);
+        break;
+      case "hunt_reward":
+        this.onHuntReward(msg, now);
         break;
       case "rejected":
         this.onRejected(msg.action, msg.reason, now);
@@ -321,6 +328,20 @@ export class GameState {
     if (lost.length > 0) this.notify("rejected", `Inventaire plein, perdu : ${names(lost)}`, now, lost);
   }
 
+  /** Palier de chasse atteint : notification et ligne dans le chat. */
+  private onHuntReward(msg: Extract<ServerMessage, { t: "hunt_reward" }>, now: number): void {
+    const parts = msg.items.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name));
+    if (msg.currency) parts.push(`+${msg.currency} ◉`);
+    if (msg.huntCurrency) parts.push(`+${msg.huntCurrency} ✦`);
+    const monster = this.monsterTypes.get(msg.monsterType)?.name ?? msg.monsterType;
+    const text = `Palier de chasse (${monster}, ${msg.kills} victoires) : ${parts.join(", ") || "rien"}`;
+    this.notify("loot", text, now, msg.items.length > 0 ? msg.items : undefined);
+    this.pushChat({ channel: "system", from: "Jeu", text });
+    if (msg.lost && msg.lost.length > 0) {
+      this.notify("rejected", `Inventaire plein, perdu : ${msg.lost.map((i) => i.name).join(", ")}`, now, msg.lost);
+    }
+  }
+
   /** Monstre qui rentre à son point d'apparition : inattaquable. */
   isEvading(id: EntityId): boolean {
     return this.latest.get(id)?.evading === true;
@@ -348,6 +369,11 @@ export class GameState {
       }
       case "heal":
         this.addFloaterAt(msg.target, "heal", `+${msg.amount}`, now);
+        // Potion : son nom au-dessus de celui qui l'a bue.
+        if (msg.item) {
+          const name = this.inventory.find((i) => i.def === msg.item)?.name ?? this.shop.find((o) => o.item === msg.item)?.name;
+          if (name) this.addFloaterAt(msg.source, "skill", name, now);
+        }
         break;
       case "skill": {
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).

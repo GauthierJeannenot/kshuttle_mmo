@@ -1,7 +1,8 @@
 /**
- * Définitions d'objets : composants d'artisanat, équipement, âmes.
+ * Définitions d'objets : composants d'artisanat, équipement, âmes, consommables.
  *
- * Les monstres ne lâchent que ces trois sortes d'objets, jamais d'objet à revendre.
+ * Les monstres ne lâchent que les trois premières sortes, jamais d'objet à revendre.
+ * Les consommables (potions) s'achètent à la boutique (voir `shop.ts`).
  * Équipement : statistiques de base fixes, plus un bonus aléatoire selon la rareté
  * (voir `EQUIPMENT_BONUS`). Les âmes n'ont pas encore d'effet (emplacements d'âmes à venir).
  */
@@ -34,7 +35,25 @@ export interface EquipmentDef extends BaseDef {
   tier: number;
 }
 
-export type ItemDef = MaterialDef | SoulDef | EquipmentDef;
+/** Potion de soin : rend `heal` PV d'un coup. Recharge commune à toutes les potions. */
+export interface ConsumableDef extends BaseDef {
+  kind: "consumable";
+  rarity: Rarity;
+  heal: number;
+  /** Niveau requis pour la boire. */
+  minLevel: number;
+}
+
+export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
+
+/** Recharge commune des potions, en ms. */
+export const POTION_COOLDOWN_MS = 10_000;
+
+/** Texte d'aide d'un consommable, affiché dans la boutique et l'inventaire. */
+export function consumableDescription(def: ConsumableDef): string {
+  const level = def.minLevel > 1 ? ` Niveau ${def.minLevel} requis.` : "";
+  return `Rend ${def.heal} PV.${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
+}
 
 /** Bonus aléatoire par rareté : `rolls` tirages d'une stat du `bonusPool`, chacun de `min` à `max` × `tier`. */
 export const EQUIPMENT_BONUS: Partial<Record<Rarity, { rolls: number; min: number; max: number }>> = {
@@ -61,6 +80,9 @@ export const ITEMS: ItemDef[] = [
   { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common" },
   { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common" },
   { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon" },
+  // Métaux d'amélioration, donnés par les paliers de chasse (l'amélioration viendra plus tard).
+  { id: "alloy", name: "Alliage", kind: "material", rarity: "rare" },
+  { id: "armor_reinforcement", name: "Renfort d'armure", kind: "material", rarity: "rare" },
 
   // --- Équipement -------------------------------------------------------
   { id: "ash_blade", name: "Lame de frêne", kind: "equipment", slot: "weapon", base: { attack: 5 }, bonusPool: ["attack", "power"], tier: 1 },
@@ -88,6 +110,11 @@ export const ITEMS: ItemDef[] = [
   { id: "forge_gauntlets", name: "Gantelets de forge", kind: "equipment", slot: "hands", base: { attack: 11, power: 8 }, bonusPool: ["attack", "power", "defense"], tier: 4 },
   { id: "deepstone_boots", name: "Bottes de pierre-profonde", kind: "equipment", slot: "feet", base: { defense: 8, maxHp: 60 }, bonusPool: ["defense", "maxHp", "attack"], tier: 4 },
   { id: "wyrmscale_amulet", name: "Amulette d'écaille de wyrm", kind: "equipment", slot: "accessory", base: { attack: 9, power: 9, maxHp: 30 }, bonusPool: ["attack", "power", "maxHp"], tier: 4 },
+
+  // --- Consommables : hydromels de soin, un par zone -----------------------
+  { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 100, minLevel: 1 },
+  { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 250, minLevel: 10 },
+  { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 500, minLevel: 20 },
 
   // --- Âmes de monstres (rares) ------------------------------------------
   { id: "soul_moss_wight", name: "Âme de vættelin des mousses", kind: "soul", rarity: "rare" },

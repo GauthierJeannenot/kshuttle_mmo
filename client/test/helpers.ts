@@ -1,5 +1,17 @@
-import type { EntityState, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
+import type { EntityState, HuntInfo, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
 import { PROTOCOL_VERSION } from "../../shared/protocol";
+
+/** Paliers de chasse de test : cycle de 20 victoires, +25 % par cycle. */
+export const HUNT: HuntInfo = {
+  cycle: 20,
+  cycleGrowth: 1.25,
+  tiers: [
+    { at: 0.25, reward: { kind: "item", item: "alloy", name: "Alliage", rarity: "rare", quantity: 1 } },
+    { at: 0.5, reward: { kind: "currency", amount: 70 } },
+    { at: 0.75, reward: { kind: "huntCurrency", amount: 4 } },
+    { at: 1, reward: { kind: "item", item: "soul_imp", name: "Âme de lutin", rarity: "rare", quantity: 1 } },
+  ],
+};
 
 /** Zone ouverte entourée de murs, avec des obstacles optionnels. */
 export function openZone(width = 20, height = 20, walls: [number, number][] = []): ZoneInfo {
@@ -12,7 +24,7 @@ export function openZone(width = 20, height = 20, walls: [number, number][] = []
     tiles.push(row);
   }
   for (const [x, y] of walls) tiles[y]![x] = 1;
-  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2 }] };
+  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, hunt: HUNT }] };
 }
 
 export function entity(id: string, x: number, y: number, extra: Partial<EntityState> = {}): EntityState {
@@ -46,8 +58,10 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     equipment: {},
     cooldownsUntil: {},
     globalCooldownUntil: 0,
+    itemCooldownUntil: 0,
     buffs: [],
     inCombat: false,
+    hunts: {},
     ...extra,
   };
 }
@@ -68,6 +82,7 @@ export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>>
     inventory: [],
     pointValues: { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 },
     inventorySize: 100,
+    shop: [],
     ...extra,
   };
 }

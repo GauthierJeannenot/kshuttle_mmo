@@ -63,6 +63,12 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX items_character_idx ON items (character_id);
     `,
   },
+  {
+    version: 3,
+    name: "paliers de chasse",
+    // { "<type de monstre>": { "kills": n, "cycles": n } }
+    sql: `ALTER TABLE characters ADD COLUMN hunts JSONB NOT NULL DEFAULT '{}'::jsonb;`,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

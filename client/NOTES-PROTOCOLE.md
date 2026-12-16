@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier client, contrat 2.1)
+# Notes sur le protocole (chantier client, contrat 2.2)
 
 `shared/protocol.ts` et `shared/simulation.ts` font foi et n'ont pas été modifiés. Ce fichier dit
 comment le client interprète le contrat là où il laisse un choix, puis liste les demandes de
@@ -24,7 +24,10 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 | Rôle | Choisi dans le panneau personnage (C) ; bouton désactivé et refus local tant que `inCombat`. |
 | Affichage 2.1 | Anneau orange sur la cible de l'auto-combat (`autoCombat.target`), monstre `evading` grisé avec la mention « rentre chez lui », renforts actifs sous le cadre du joueur, description dans l'infobulle des compétences, valeur d'un point (`pointValues`) et points répartis (`assigned`) dans le panneau personnage, `Sac (n / inventorySize)`, butin perdu (`loot.lost`) en notification. |
 | Modifications d'auto-combat | Affichées tout de suite (« optimistes »), confirmées par le `self` suivant, annulées sur `rejected` ou au bout de 3 s sans confirmation. |
-| `potionBelowPct` | Réglable (1 à 99 ou désactivé) dans l'onglet « ordre des compétences ». Le vrai serveur l'accepte sans effet tant qu'il n'y a pas de potions. |
+| `potionBelowPct` | Réglable (1 à 99 ou désactivé) dans l'onglet « ordre des compétences ». Le serveur boit la potion quand un monstre attaque le joueur sous ce seuil. |
+| Potions | Bouton à droite de la barre de compétences et touche H : la potion utilisable de plus haut niveau requis (puis la plus chère) d'après `welcome.shop`. Clic sur un consommable dans l'inventaire : `use_item`. Recharge affichée d'après `itemCooldownUntil` ; sa durée totale est déduite du début observé. Aucune potion ou recharge : refus local, rien n'est envoyé. |
+| Boutique | Fenêtre (touche B) : bourse, articles, quantités ×1 et ×10, boutons grisés si la monnaie manque (refus local `not_enough_currency`). |
+| Paliers de chasse | Tableau de chasse (touche J) : types de la zone, cycle en cours, barre avec les quatre paliers, prochaine récompense. Seuils calculés avec les formules de `HuntInfo`. `hunt_reward` : notification et ligne dans le chat. |
 | Inventaire | `inventory` = objets non équipés (comme le serveur) ; l'équipement porté vient de `SelfState.equipment`. Les nouveautés sont calculées par différence d'inventaire (quantité gagnée par `uid`), ce qui marche aussi quand `loot` porte l'uid d'une pile existante. |
 | Monstre attribué | `taggedBy` ni nul ni égal à `you` : couleur terne, nom grisé, mention « à *nom du joueur* » sous la barre de PV. |
 | Entités mortes | Gardées à l'écran avec `hp = 0` (couchées, grises) jusqu'à `respawn`. |

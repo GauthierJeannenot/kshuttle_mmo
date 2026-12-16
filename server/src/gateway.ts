@@ -18,6 +18,7 @@ import {
 import { newCharacterData } from "./character.ts";
 import { config } from "./config.ts";
 import { DEFAULT_ROLE, STAT_PER_POINT } from "./content/progression.ts";
+import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import type { CharacterRecord, CharacterStore } from "./persistence.ts";
 import { TokenBucket } from "./rateLimit.ts";
@@ -402,6 +403,7 @@ export class GameServer {
       inventory: player.data.inventory,
       pointValues: { ...STAT_PER_POINT },
       inventorySize: config.player.inventorySlots,
+      shop: shopOffers(),
     });
     this.logger.info(`${record.name} (${player.id}) entre dans la zone ${world.zone.info.id}`);
   }
@@ -445,6 +447,12 @@ export class GameServer {
         return;
       case "set_role":
         reply("set_role", w.setRole(player.id, msg.role));
+        return;
+      case "use_item":
+        reply("use_item", w.useItem(player.id, msg.item));
+        return;
+      case "buy":
+        reply("buy", w.buy(player.id, msg.item, msg.quantity));
         return;
       case "chat":
         if (!s.chatBucket.take()) {
