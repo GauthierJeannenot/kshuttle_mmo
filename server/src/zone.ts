@@ -2,11 +2,12 @@
  * Zone d'exécution, construite à partir d'un plan textuel (`content/zones.ts`).
  *
  * Convention du contrat : 1 tuile = 1 unité, origine en haut à gauche,
- * `tiles[y][x]`, 0 = sol, 1 = obstacle. Le centre de la tuile (x, y) est (x + 0.5, y + 0.5).
+ * `tiles[y][x]`, 0 = sol, autre valeur = obstacle (`TILE` : 1 rocher, 2 arbre, 3 eau). Le centre de la tuile (x, y) est (x + 0.5, y + 0.5).
  * Les collisions et le déplacement viennent de `shared/simulation.ts`.
  */
 
 import type { MonsterTypeId, MonsterTypeInfo, NpcRole, Vec2, ZoneId, ZoneInfo } from "../../shared/protocol.ts";
+import { TILE } from "../../shared/protocol.ts";
 import { huntInfo } from "./content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 import { DEFAULT_ZONE_ID, ZONES, type ZoneDef } from "./content/zones.ts";
@@ -53,7 +54,9 @@ export interface Zone {
 }
 
 /** Caractères de plan considérés comme obstacles. */
-const OBSTACLES = new Set(["#", "T", "~"]);
+/** Caractère du plan -> valeur de tuile d'obstacle. */
+const OBSTACLE_TILES: Record<string, number> = { "#": TILE.rock, T: TILE.tree, "~": TILE.water };
+const OBSTACLES = new Set(Object.keys(OBSTACLE_TILES));
 
 /** Construit une zone à partir d'un plan textuel (utilisé aussi par les tests). */
 export function zoneFromMap(
@@ -77,7 +80,7 @@ export function zoneFromMap(
     const tileRow: number[] = [];
     for (let x = 0; x < width; x++) {
       const c = row[x]!;
-      tileRow.push(OBSTACLES.has(c) ? 1 : 0);
+      tileRow.push(OBSTACLE_TILES[c] ?? TILE.floor);
       if (c === "P") playerSpawn = { x: x + 0.5, y: y + 0.5 };
       if (/[1-9]/.test(c)) {
         if (!links[c]) throw new Error(`zone ${id} : porte ${c} sans destination`);

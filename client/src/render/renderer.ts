@@ -1,5 +1,6 @@
 /**
- * Rendu three.js en vue isométrique (caméra orthographique), formes simples provisoires.
+ * Rendu three.js en vue isométrique (caméra orthographique) : décor en modèles glTF (KayKit),
+ * entités en formes simples provisoires.
  *
  * Repère : la position monde (x, y) devient (x, 0, y) dans la scène ; une tuile (i, j)
  * couvre [i, i+1] × [j, j+1]. La caméra regarde depuis (+x, +y, +z) : le haut de l'écran
@@ -11,6 +12,9 @@ import * as THREE from "three";
 import type { EntityId, EntityKind, EntityState, Vec2, ZoneInfo } from "../../../shared/protocol";
 import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
 import { debuffText } from "../game/labels";
+import { planDecor, themeFor, tileKind, type DecorPlacement } from "./decor";
+import { DECOR_MANIFEST, MODELS_BASE_URL } from "./decor-manifest";
+import { instantiate, ModelLibrary } from "./models";
 
 export interface RenderView {
   entities: EntityState[];
@@ -34,9 +38,9 @@ export interface RenderView {
 /** Couleurs provisoires. */
 const COLORS = {
   background: 0x1b2030,
-  floorA: 0x5b7a4a,
-  floorB: 0x56744a,
   wall: 0x7d7468,
+  /** Arbre sans modèle chargé. */
+  tree: 0x3f5f35,
   self: 0xf0c44c,
   player: 0x5aa0e6,
   /** Coéquipier. */
@@ -86,6 +90,9 @@ export class Renderer {
   private readonly raycaster = new THREE.Raycaster();
   private readonly cameraTarget = new THREE.Vector3();
   private cameraInitialized = false;
+  /** Incrémenté à chaque changement de zone : un modèle arrivé trop tard est ignoré. */
+  private zoneToken = 0;
+  private readonly models = new ModelLibrary(MODELS_BASE_URL);
   private zoom = 1;
   private width = 1;
   private height = 1;
@@ -167,45 +174,70 @@ export class Renderer {
       this.zoneGroup.remove(child);
       if (child instanceof THREE.InstancedMesh) child.dispose();
     }
-    let floors = 0;
-    let walls = 0;
+    const token = ++this.zoneToken;
+    const theme = themeFor(zone.id);
+
+    // Sol et eau : un pavé plat par tuile, l'eau un peu plus bas.
+    const flat: Array<{ x: number; y: number; color: number; top: number }> = [];
     for (let y = 0; y < zone.height; y++) {
       for (let x = 0; x < zone.width; x++) {
-        if ((zone.tiles[y]?.[x] ?? 1) === 0) floors++;
-        else walls++;
+        const kind = tileKind(zone, x, y);
+        if (kind === "water") flat.push({ x, y, color: theme.water, top: -0.08 });
+        else flat.push({ x, y, color: theme.floor[(x + y) % 2], top: 0 });
       }
     }
-    const floor = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 0.2, 1),
-      new THREE.MeshLambertMaterial({ color: 0xffffff }),
-      Math.max(1, floors),
-    );
-    const wall = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshLambertMaterial({ color: COLORS.wall }),
-      Math.max(1, walls),
-    );
-    floor.count = floors;
-    wall.count = walls;
+    const floor = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.2, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), Math.max(1, flat.length));
+    floor.count = flat.length;
     const m = new THREE.Matrix4();
     const color = new THREE.Color();
-    let fi = 0;
-    let wi = 0;
-    for (let y = 0; y < zone.height; y++) {
-      for (let x = 0; x < zone.width; x++) {
-        if ((zone.tiles[y]?.[x] ?? 1) === 0) {
-          m.makeTranslation(x + 0.5, -0.1, y + 0.5);
-          floor.setMatrixAt(fi, m);
-          floor.setColorAt(fi, color.setHex((x + y) % 2 === 0 ? COLORS.floorA : COLORS.floorB));
-          fi++;
-        } else {
-          m.makeTranslation(x + 0.5, 0.5, y + 0.5);
-          wall.setMatrixAt(wi++, m);
-        }
+    flat.forEach((t, i) => {
+      floor.setMatrixAt(i, m.makeTranslation(t.x + 0.5, t.top - 0.1, t.y + 0.5));
+      floor.setColorAt(i, color.setHex(t.color));
+    });
+    this.zoneGroup.add(floor);
+
+    // Décor : modèles glTF quand ils existent, sinon cubes d'obstacle.
+    const groups = new Map<string, { file: string; size: number; items: DecorPlacement[] }>();
+    const fallback: DecorPlacement[] = [];
+    for (const p of planDecor(zone)) {
+      const entry = DECOR_MANIFEST[p.model];
+      if (entry.files.length === 0) {
+        if (p.blocking) fallback.push(p);
+        continue;
       }
+      const file = entry.files[p.variant % entry.files.length]!;
+      const key = `${p.model}|${file}`;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { file, size: entry.size, items: [] }));
+      g.items.push(p);
     }
-    this.zoneGroup.add(floor, wall);
+    this.addObstacleCubes(fallback);
+    for (const g of groups.values()) {
+      void this.models.load(g.file).then((model) => {
+        if (token !== this.zoneToken) return;
+        if (!model) {
+          this.addObstacleCubes(g.items.filter((p) => p.blocking));
+          return;
+        }
+        const instances = g.items.map((p) => ({ x: p.x, z: p.y, rotation: p.rotation, scale: p.scale * g.size }));
+        for (const mesh of instantiate(model, instances, theme.tint)) this.zoneGroup.add(mesh);
+      });
+    }
     this.cameraInitialized = false;
+  }
+
+  /** Repli : un cube par obstacle (vert sombre pour un arbre, gris pour le reste). */
+  private addObstacleCubes(items: DecorPlacement[]): void {
+    if (items.length === 0) return;
+    const cubes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), items.length);
+    const m = new THREE.Matrix4();
+    const color = new THREE.Color();
+    items.forEach((p, i) => {
+      cubes.setMatrixAt(i, m.makeTranslation(Math.floor(p.x) + 0.5, 0.5, Math.floor(p.y) + 0.5));
+      const tree = p.model === "tree" || p.model === "pine" || p.model === "deadTree";
+      cubes.setColorAt(i, color.setHex(tree ? COLORS.tree : COLORS.wall));
+    });
+    this.zoneGroup.add(cubes);
   }
 
   render(view: RenderView): void {
