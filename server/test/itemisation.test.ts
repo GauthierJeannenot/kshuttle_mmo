@@ -11,6 +11,8 @@ import { RECIPES, RECIPES_BY_ID } from "../src/content/recipes.ts";
 import {
   craftBaseChance,
   equipState,
+  canForgeAffixes,
+  rollAffixCount,
   forgeAffixes,
   rebuild,
   recipeAccepts,
@@ -48,19 +50,19 @@ describe("règles pures", () => {
     assert.equal(plus4.equip!.total.def, 4 + Math.round(4 * REFINE.armor.defPerLevel));
   });
 
-  it("affixes : un ajouté à chaque forge jusqu'à 3, puis les 3 re-tirés ; statistiques distinctes", () => {
+  it("affixes : 1 à 3 tirés d'un coup (60/30/10 %), sur des statistiques distinctes ; une seule forge par objet", () => {
+    assert.equal(rollAffixCount(() => 0.59), 1);
+    assert.equal(rollAffixCount(() => 0.6), 2);
+    assert.equal(rollAffixCount(() => 0.89), 2);
+    assert.equal(rollAffixCount(() => 0.9), 3);
     const def = equipmentDef("ash_blade")!;
-    let rng = 0;
-    const r = () => ((rng = (rng * 9301 + 49297) % 233280), rng / 233280);
-    let affixes = forgeAffixes(def, [], 1, 1, r);
-    assert.equal(affixes.length, 1);
-    affixes = forgeAffixes(def, affixes, 1, 1, r);
-    affixes = forgeAffixes(def, affixes, 1, 1, r);
-    assert.equal(affixes.length, AFFIXES.max);
+    let first = true;
+    const r = () => (first ? ((first = false), 0.95) : 0.4);
+    const affixes = forgeAffixes(def, 1, 1, r);
+    assert.equal(affixes.length, 3);
     assert.equal(new Set(affixes.map((a) => a.stat)).size, 3);
-    const rerolled = forgeAffixes(def, affixes, 1, 1, r);
-    assert.equal(rerolled.length, AFFIXES.max);
-    assert.notDeepEqual(rerolled, affixes);
+    assert.ok(canForgeAffixes([]));
+    assert.ok(!canForgeAffixes(affixes));
   });
 
   it("rareté des affixes : 60/25/10/4/1 %, les hautes raretés un peu plus fréquentes avec DEX + CHA", () => {
@@ -117,7 +119,7 @@ describe("règles pures", () => {
 });
 
 describe("par la simulation", () => {
-  it("fabriquer : composants et monnaie consommés, objet reçu avec un affixe offert", () => {
+  it("fabriquer : composants et monnaie consommés, objet reçu sans affixe", () => {
     const { world, p } = setup(() => 0);
     const recipe = RECIPES_BY_ID.get("ash_blade")!;
     assert.equal(world.craft(p.id, "ash_blade", 0), "not_enough_materials");
@@ -129,7 +131,7 @@ describe("par la simulation", () => {
     const out = world.drainOutbox().map((o) => o.msg).find((m) => m.t === "craft_result");
     assert.ok(out && out.t === "craft_result" && out.success);
     const made = p.data.inventory.find((i) => i.def === "ash_blade")!;
-    assert.equal(made.equip!.affixes.length, 1);
+    assert.equal(made.equip!.affixes.length, 0);
   });
 
   it("fabriquer avec des éclats : l'arme porte les éclats et le nom du forgeron", () => {
@@ -177,14 +179,16 @@ describe("par la simulation", () => {
     assert.deepEqual(world.drainAnnouncements(), []);
   });
 
-  it("forger un affixe : coût payé, affixe ajouté", () => {
+  it("forger les affixes : coût payé, 1 à 3 affixes, puis refusé (une seule fois par objet)", () => {
     const { world, p } = setup(() => 0.3);
     const blade = createItem("ash_blade");
     const cost = blade.equip!.affixCost;
-    addItems(p.data, [blade, ...cost.materials.map((m) => createItem(m.item, { quantity: m.quantity }))]);
+    addItems(p.data, [blade, ...cost.materials.map((m) => createItem(m.item, { quantity: m.quantity * 2 }))]);
     assert.equal(world.forgeAffix(p.id, blade.uid), "ok");
-    assert.equal(p.data.inventory.find((i) => i.uid === blade.uid)!.equip!.affixes.length, 1);
-    assert.equal(world.forgeAffix(p.id, blade.uid), "not_enough_materials");
+    assert.equal(p.data.inventory.find((i) => i.uid === blade.uid)!.equip!.affixes.length, 1, "aléa 0,3 : un affixe");
+    const before = p.data.currency;
+    assert.equal(world.forgeAffix(p.id, blade.uid), "invalid_item");
+    assert.equal(p.data.currency, before, "rien n'est payé");
   });
 
   it("enchâsser une âme : seulement dans un emplacement libre de la bonne famille, définitif", () => {

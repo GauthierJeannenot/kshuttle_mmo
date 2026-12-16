@@ -892,9 +892,13 @@ export const SIZE_MODIFIER: Record<WeaponType | "fist", Record<Size, number>> = 
   book: { small: 100, medium: 100, large: 50 },
 };
 
-/** Affixes de forge : 3 au plus par objet ; chances de rareté de base, en %. */
+/**
+ * Affixes de forge : un seul passage par objet (tout équipement), qui tire de 1 à `max` affixes d'un coup
+ * (chances en % de 1, 2 et 3 affixes : `countWeights`), puis l'objet est verrouillé ; chances de rareté de base, en %.
+ */
 export const AFFIXES = {
   max: 3,
+  countWeights: [60, 30, 10],
   rarityWeights: { common: 60, uncommon: 25, rare: 10, epic: 4, legendary: 1 },
 } as const;
 
@@ -939,7 +943,7 @@ export interface EquipInfo {
   souls: Array<{ def: ItemDefId; name: string } | null>;
   /** Bonus total de l'objet, raffinage, affixes et âmes compris ; sur une arme, `atk` = ATK d'arme. */
   total: Partial<Record<StatKey, number>>;
-  /** Coût de « Forger un affixe » sur cet objet. */
+  /** Coût de « Forger les affixes » sur cet objet (possible seulement tant que `affixes` est vide). */
   affixCost: { currency: number; materials: Array<{ item: ItemDefId; name: string; quantity: number }> };
 }
 
@@ -1339,7 +1343,7 @@ export type ClientMessage =
   /**
    * Fabriquer un objet (partout). `stars` (0 à 3 éclats d'étoile) et `element` (une pierre de
    * `FORGE_ELEMENT_STONES` consommée) : armes forgées sans emplacement seulement.
-   * Un échec consomme composants et monnaie. Réussite : un affixe offert.
+   * Un échec consomme composants et monnaie. L'objet fabriqué n'a pas d'affixe (voir `forge_affix`).
    * Refus : `invalid_item` (recette inconnue, éclats ou élément sur une recette qui n'en prend pas), `not_unlocked` (niveau),
    * `not_enough_materials`, `not_enough_currency`, `inventory_full`, `dead`.
    */
@@ -1350,8 +1354,8 @@ export type ClientMessage =
    */
   | { t: "refine"; item: ItemUid }
   /**
-   * Forger un affixe sur un objet de l'inventaire ou porté : moins de `AFFIXES.max` affixes, en ajoute un ;
-   * sinon re-tire tous les affixes. Toujours réussi. Refus : `invalid_item`, `not_enough_materials`,
+   * Forger les affixes d'un objet de l'inventaire ou porté : tire de 1 à `AFFIXES.max` affixes d'un coup (`AFFIXES.countWeights`), une seule
+   * fois par objet (un objet qui a déjà des affixes est refusé). Toujours réussi. Refus : `invalid_item`, `not_enough_materials`,
    * `not_enough_currency`, `dead`.
    */
   | { t: "forge_affix"; item: ItemUid }

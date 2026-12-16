@@ -233,11 +233,26 @@ export function rollAffix(def: EquipmentDef, taken: readonly StatKey[], dex: num
   return { stat, value, rarity };
 }
 
-/** « Forger un affixe » : en ajoute un s'il reste de la place, sinon re-tire tous les affixes. */
-export function forgeAffixes(def: EquipmentDef, affixes: readonly Affix[], dex: number, luk: number, rng: Rng): Affix[] {
-  if (affixes.length < AFFIXES.max) return [...affixes.map((a) => ({ ...a })), rollAffix(def, affixes.map((a) => a.stat), dex, luk, rng)];
+/** Un objet ne passe qu'une fois à la forge d'affixes (règle de Gauthier, 16/12) : sans affixe, il le peut encore. */
+export function canForgeAffixes(affixes: readonly Affix[]): boolean {
+  return affixes.length === 0;
+}
+
+/** Nombre d'affixes d'un passage à la forge : 1 à `AFFIXES.max`, selon `AFFIXES.countWeights`. */
+export function rollAffixCount(rng: Rng): number {
+  let x = rng() * 100;
+  for (let i = 0; i < AFFIXES.countWeights.length; i++) {
+    x -= AFFIXES.countWeights[i]!;
+    if (x < 0) return i + 1;
+  }
+  return 1;
+}
+
+/** « Forger les affixes » : tire de 1 à `AFFIXES.max` affixes d'un coup, sur des statistiques distinctes. */
+export function forgeAffixes(def: EquipmentDef, dex: number, luk: number, rng: Rng): Affix[] {
   const out: Affix[] = [];
-  for (let i = 0; i < AFFIXES.max; i++) out.push(rollAffix(def, out.map((a) => a.stat), dex, luk, rng));
+  const count = rollAffixCount(rng);
+  for (let i = 0; i < count; i++) out.push(rollAffix(def, out.map((a) => a.stat), dex, luk, rng));
   return out;
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canForgeAffixes,
   jobCanWear,
   candidatesFor,
   craftChance,
@@ -96,6 +97,12 @@ describe("inventaire", () => {
     expect(craftChance(recipe, 2, true)).toBe(25);
     expect(craftChance(recipe, 3, true)).toBe(10);
     expect(recipesForJob([recipe, { ...recipe, id: "s2", item: axe }], "bulwark").map((r) => r.id)).toEqual(["s1"]);
+  });
+
+  it("une seule forge d'affixes par objet", () => {
+    expect(canForgeAffixes(sword)).toBe(true);
+    expect(canForgeAffixes(gear("f", ["armor"], {}, { affixes: [{ stat: "vit", value: 1, rarity: "common" }] }))).toBe(false);
+    expect(canForgeAffixes(potion)).toBe(false);
   });
 
   it("objets gagnés entre deux inventaires", () => {

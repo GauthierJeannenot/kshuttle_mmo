@@ -92,6 +92,7 @@ import {
 } from "./character.ts";
 import {
   craftBaseChance,
+  canForgeAffixes,
   forgeAffixes,
   rebuild,
   recipeAccepts,
@@ -1032,7 +1033,7 @@ export class World {
     p.inventoryDirty = true;
   }
 
-  /** Fabrication : composants (+ éclats d'étoile) et monnaie consommés ; réussite = objet et un affixe offert. */
+  /** Fabrication : composants (+ éclats d'étoile) et monnaie consommés ; réussite = objet sans affixe. */
   craft(playerId: EntityId, recipeId: string, stars: number, element?: Element): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_item";
@@ -1061,7 +1062,6 @@ export class World {
       if (element) state.element = element;
       state.crafter = p.name;
     }
-    state.affixes = forgeAffixes(def, [], a.dex, a.luk, this.rng);
     const item = rebuild(base, state);
     addItems(p.data, [item]);
     this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: true, chance, item } });
@@ -1099,21 +1099,21 @@ export class World {
     return "ok";
   }
 
-  /** « Forger un affixe » : en ajoute un, ou re-tire les trois. */
+  /** « Forger les affixes » : tire de 1 à 3 affixes, une seule fois par objet. */
   forgeAffix(playerId: EntityId, uid: string): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_item";
     if (p.respawnAt !== null) return "dead";
     const owned = findOwnedItem(p.data, uid);
     const def = owned ? equipmentDef(owned.item.def) : undefined;
-    if (!owned || !def || !owned.item.equip) return "invalid_item";
+    if (!owned || !def || !owned.item.equip || !canForgeAffixes(owned.item.equip.affixes)) return "invalid_item";
     const { currency, materials } = owned.item.equip.affixCost;
     const cost = this.hasCost(p, materials, currency);
     if (cost !== "ok") return cost;
     this.payCost(p, materials, currency);
     const state = equipState(owned.item);
     const a = p.stats.attributes;
-    state.affixes = forgeAffixes(def, state.affixes, a.dex, a.luk, this.rng);
+    state.affixes = forgeAffixes(def, a.dex, a.luk, this.rng);
     const item = rebuild(owned.item, state);
     this.itemChanged(p, item);
     this.outbox.push({ to: p.id, msg: { t: "affix_result", item } });
