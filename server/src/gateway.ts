@@ -276,6 +276,10 @@ export class GameServer {
         p.inventoryDirty = false;
         this.send(s, { t: "inventory", items: p.data.inventory });
       }
+      if (p.storageDirty) {
+        p.storageDirty = false;
+        this.send(s, { t: "storage", items: p.data.storage });
+      }
       if (p.selfDirty) {
         p.selfDirty = false;
         this.send(s, { t: "self", self: s.world!.selfState(p, now) });
@@ -425,6 +429,8 @@ export class GameServer {
       pointValues: { ...STAT_PER_POINT },
       inventorySize: config.player.inventorySlots,
       shop: shopOffers(),
+      storage: player.data.storage,
+      storageSize: config.player.storageSlots,
     });
     this.logger.info(`${record.name} (${player.id}) entre dans la zone ${world.zone.info.id}`);
   }
@@ -474,6 +480,15 @@ export class GameServer {
         return;
       case "buy":
         reply("buy", w.buy(player.id, msg.item, msg.quantity));
+        return;
+      case "storage_deposit":
+        reply("storage_deposit", w.storageTransfer(player.id, "deposit", msg.item, msg.quantity));
+        return;
+      case "storage_withdraw":
+        reply("storage_withdraw", w.storageTransfer(player.id, "withdraw", msg.item, msg.quantity));
+        return;
+      case "quest_claim":
+        reply("quest_claim", w.claimQuest(player.id, msg.quest));
         return;
       case "chat":
         if (!s.chatBucket.take()) {

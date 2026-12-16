@@ -47,6 +47,8 @@ export const config = {
     autoResumeTicks: 4,
     /** Capacité de l'inventaire, en entrées (une pile de composants = une entrée). */
     inventorySlots: 100,
+    /** Capacité du coffre (gardien en ville), en entrées. */
+    storageSlots: 100,
   },
 
   monster: {

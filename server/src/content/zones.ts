@@ -6,12 +6,13 @@
  * - `.` sol, `=` pont (sol) ;
  * - `P` point d'apparition des joueurs ;
  * - une lettre de `spawns` : point d'apparition d'un monstre du type associé ;
- * - un chiffre de `gates` : porte vers une autre zone (plusieurs tuiles possibles).
+ * - un chiffre de `gates` : porte vers une autre zone (plusieurs tuiles possibles) ;
+ * - une majuscule de `npcs` (sauf `P`) : PNJ immobile (sol).
  *
  * Ajouter une zone = ajouter une entrée à `ZONES` (le plan doit être rectangulaire).
  */
 
-import type { MonsterTypeId, ZoneId } from "../../../shared/protocol.ts";
+import type { MonsterTypeId, NpcRole, ZoneId } from "../../../shared/protocol.ts";
 
 export interface ZoneDef {
   id: ZoneId;
@@ -23,6 +24,8 @@ export interface ZoneDef {
   spawns: Record<string, MonsterTypeId>;
   /** Chiffre du plan (1 à 9) -> porte vers une autre zone et porte d'arrivée là-bas. */
   gates?: Record<string, { to: ZoneId; arrival: string }>;
+  /** Majuscule du plan -> PNJ placé là. */
+  npcs?: Record<string, { name: string; role: NpcRole }>;
 }
 
 /**
@@ -169,20 +172,24 @@ const TOWN: ZoneDef = {
   levels: [1, 30],
   spawns: {},
   gates: { "1": { to: "jarnvidr", arrival: "2" }, "2": { to: "hrimheidr", arrival: "3" }, "3": { to: "nidafjoll", arrival: "2" } },
+  npcs: {
+    S: { name: "Hildr, gardienne du coffre", role: "storage" },
+    Q: { name: "Sigrún, la messagère", role: "quests" },
+  },
   map: [
     "###############22###############",
     "#TT.....######......######...TT#",
     "#T......#....#......#....#....T#",
     "#.......#....#......#....#.....#",
     "#.......###.##......##.###.....#",
-    "#..............................#",
+    "#..........S...................#",
     "#..TT........................TT#",
     "#..TT.....................T..TT#",
     "#.............~~~~.............#",
     "#.............~~~~.............#",
     "1.............~~~~.............3",
     "1......................P.......3",
-    "#..............................#",
+    "#....................Q.........#",
     "#..TT..........................#",
     "#..TT....###.##......##.###....#",
     "#........#....#......#....#....#",

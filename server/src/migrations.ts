@@ -69,6 +69,15 @@ export const MIGRATIONS: Migration[] = [
     // { "<type de monstre>": { "kills": n, "cycles": n } }
     sql: `ALTER TABLE characters ADD COLUMN hunts JSONB NOT NULL DEFAULT '{}'::jsonb;`,
   },
+  {
+    version: 4,
+    name: "coffre et quêtes journalières",
+    // quests : { "day": "AAAA-MM-JJ", "list": [{ "id", "monsterType", "kills", "claimed", "level" }] }
+    sql: `
+      ALTER TABLE items ADD COLUMN in_storage BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE characters ADD COLUMN quests JSONB;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

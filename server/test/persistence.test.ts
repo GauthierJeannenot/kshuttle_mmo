@@ -26,6 +26,14 @@ function richCharacter() {
   c.huntCurrency = 56;
   c.hunts = { moss_wight: { kills: 12, cycles: 2 }, rime_boar: { kills: 3, cycles: 0 } };
   equip(c, blade.uid);
+  c.storage = [createItem("rime_tusk", { quantity: 9 }), createItem("moss_hood", { rarity: "uncommon", rng: () => 0.3 })];
+  c.quests = {
+    day: "2026-12-16",
+    list: [
+      { id: "2026-12-16-1", monsterType: "moss_wight", kills: 30, claimed: true, level: 3 },
+      { id: "2026-12-16-2", monsterType: "rime_boar", kills: 12, claimed: false, level: 3 },
+    ],
+  };
   c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25 } };
   return c;
 }
@@ -34,16 +42,18 @@ describe("persistance : conversion des objets", () => {
   it("inventaire et équipement font l'aller-retour", () => {
     const c = richCharacter();
     const rows = itemsToRows(c);
-    assert.equal(rows.length, 5);
+    assert.equal(rows.length, 7);
     assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 1);
+    assert.equal(rows.filter((r) => r.in_storage).length, 2);
     const back = rowsToItems(JSON.parse(JSON.stringify(rows)));
     assert.deepEqual(back.inventory, c.inventory);
     assert.deepEqual(back.equipment, c.equipment);
+    assert.deepEqual(back.storage, c.storage);
   });
 
   it("un objet dont la définition a disparu est ignoré", () => {
-    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0 }]);
-    assert.deepEqual(back, { inventory: [], equipment: {} });
+    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false }]);
+    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [] });
   });
 
   it("migrations numérotées sans trou ni doublon", () => {

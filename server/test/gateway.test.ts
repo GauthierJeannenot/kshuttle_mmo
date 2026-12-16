@@ -299,7 +299,7 @@ describe("intégration : portes entre zones", () => {
       const me = snap.entities.find((e) => e.id === welcome.you)!;
       assert.equal(me.pos.y, 1.5);
       assert.ok(me.pos.x >= 1.5 && me.pos.x < 2.5, `x = ${me.pos.x}`);
-      assert.ok(snap.entities.some((e) => e.kind === "npc" && e.name === "Vers Salle A"), "la porte est visible");
+      assert.ok(snap.entities.some((e) => e.kind === "gate" && e.gateTo === "a" && e.name === "Vers Salle A"), "la porte est visible");
       assert.ok(!snap.entities.some((e) => e.name === "Stayer"), "l'autre zone n'est pas dans l'instantané");
       // Le chat de zone ne traverse pas les zones ; le global, si.
       stayer.send({ t: "chat", channel: "zone", text: "ici A" });
