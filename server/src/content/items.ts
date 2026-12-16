@@ -80,6 +80,9 @@ export const ITEMS: ItemDef[] = [
   { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common" },
   { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common" },
   { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon" },
+  // Métaux d'amélioration, donnés par les paliers de chasse (l'amélioration viendra plus tard).
+  { id: "alloy", name: "Alliage", kind: "material", rarity: "rare" },
+  { id: "armor_reinforcement", name: "Renfort d'armure", kind: "material", rarity: "rare" },
 
   // --- Équipement -------------------------------------------------------
   { id: "ash_blade", name: "Lame de frêne", kind: "equipment", slot: "weapon", base: { attack: 5 }, bonusPool: ["attack", "power"], tier: 1 },

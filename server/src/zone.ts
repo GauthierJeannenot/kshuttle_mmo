@@ -7,6 +7,7 @@
  */
 
 import type { MonsterTypeId, MonsterTypeInfo, Vec2, ZoneId, ZoneInfo } from "../../shared/protocol.ts";
+import { huntInfo } from "./content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 import { DEFAULT_ZONE_ID, ZONES, type ZoneDef } from "./content/zones.ts";
 
@@ -122,7 +123,7 @@ function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
     if (out.has(type)) continue;
     const def = MONSTER_TYPES_BY_ID.get(type)!;
     // Un type n'a qu'un niveau pour l'instant : minLevel = maxLevel.
-    out.set(type, { id: def.id, name: def.name, minLevel: def.level, maxLevel: def.level });
+    out.set(type, { id: def.id, name: def.name, minLevel: def.level, maxLevel: def.level, hunt: huntInfo(def.id) });
   }
   return [...out.values()];
 }

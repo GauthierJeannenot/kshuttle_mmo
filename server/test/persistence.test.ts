@@ -15,7 +15,16 @@ function richCharacter() {
   addXp(c, 500);
   assignPoints(c, "defense", 2);
   const blade = createItem("ash_blade", { rarity: "uncommon", rng: () => 0.5 });
-  addItems(c, [createItem("glowmoss_tuft", { quantity: 4 }), blade, createItem("moss_hood"), createItem("soul_moss_wight")]);
+  addItems(c, [
+    createItem("glowmoss_tuft", { quantity: 4 }),
+    blade,
+    createItem("moss_hood"),
+    createItem("soul_moss_wight"),
+    createItem("mead_sip", { quantity: 7 }),
+  ]);
+  c.currency = 1234;
+  c.huntCurrency = 56;
+  c.hunts = { moss_wight: { kills: 12, cycles: 2 }, rime_boar: { kills: 3, cycles: 0 } };
   equip(c, blade.uid);
   c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25 } };
   return c;
@@ -25,7 +34,7 @@ describe("persistance : conversion des objets", () => {
   it("inventaire et équipement font l'aller-retour", () => {
     const c = richCharacter();
     const rows = itemsToRows(c);
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 5);
     assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 1);
     const back = rowsToItems(JSON.parse(JSON.stringify(rows)));
     assert.deepEqual(back.inventory, c.inventory);

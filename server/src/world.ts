@@ -46,6 +46,7 @@ import {
 } from "./character.ts";
 import { config } from "./config.ts";
 import { ITEMS_BY_ID, POTION_COOLDOWN_MS, type ConsumableDef } from "./content/items.ts";
+import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
 import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
@@ -55,7 +56,7 @@ import { findPath } from "./pathfinding.ts";
 import { distance, gateAt, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
-export type PrivateMessage = Extract<ServerMessage, { t: "loot" }>;
+export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" }>;
 
 /** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
 export interface ZoneTransfer {
@@ -358,6 +359,7 @@ export class World {
       itemCooldownUntil: p.itemCooldownUntil > this.time ? toServerTime(p.itemCooldownUntil) : 0,
       buffs: p.buffs.map((b) => ({ skill: b.skill, stat: b.stat, amount: b.amount, until: toServerTime(b.until) })),
       inCombat,
+      hunts: structuredClone(d.hunts),
     };
   }
 
@@ -855,6 +857,7 @@ export class World {
     }
     if (!owner) return;
     this.grantXp(owner, Math.round(m.type.xp * xpFactor(owner.data.level, m.type.level)));
+    this.advanceHunt(owner, m.type.id);
     const items = this.rollLoot(m.type.id);
     if (items.length > 0) {
       const { received, lost } = addItems(owner.data, items);
@@ -864,6 +867,41 @@ export class World {
         if (lost.length > 0) msg.lost = lost;
         this.outbox.push({ to: owner.id, msg });
       }
+    }
+  }
+
+  /**
+   * Paliers de chasse : une victoire de plus sur ce type ; chaque palier atteint donne sa
+   * récompense (annoncée par `hunt_reward`). Au dernier palier, un cycle plus long commence.
+   */
+  advanceHunt(p: Player, type: MonsterTypeId): void {
+    const def = HUNTS.get(type);
+    if (!def) return;
+    const progress = (p.data.hunts[type] ??= { kills: 0, cycles: 0 });
+    progress.kills++;
+    p.selfDirty = true;
+    const thresholds = tierKills(def, progress.cycles);
+    def.tiers.forEach((tier, i) => {
+      if (thresholds[i] !== progress.kills) return;
+      const msg: PrivateMessage = { t: "hunt_reward", monsterType: type, kills: progress.kills, items: [] };
+      const r = tier.reward;
+      if (r.kind === "currency") {
+        p.data.currency += r.amount;
+        msg.currency = r.amount;
+      } else if (r.kind === "huntCurrency") {
+        p.data.huntCurrency += r.amount;
+        msg.huntCurrency = r.amount;
+      } else {
+        const { received, lost } = addItems(p.data, [createItem(r.item, { quantity: r.quantity, rng: this.rng })]);
+        msg.items = received;
+        if (received.length > 0) p.inventoryDirty = true;
+        if (lost.length > 0) msg.lost = lost;
+      }
+      this.outbox.push({ to: p.id, msg });
+    });
+    if (progress.kills >= thresholds[thresholds.length - 1]!) {
+      progress.kills = 0;
+      progress.cycles++;
     }
   }
 

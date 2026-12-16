@@ -9,8 +9,10 @@ import { randomUUID } from "node:crypto";
 import type {
   AutoCombatConfig,
   EquipSlot,
+  HuntProgress,
   ItemDefId,
   ItemInstance,
+  MonsterTypeId,
   Rarity,
   Role,
   StatName,
@@ -39,6 +41,8 @@ export interface CharacterData {
   /** Objets non équipés. */
   inventory: ItemInstance[];
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
+  /** Paliers de chasse : progression par type de monstre. */
+  hunts: Record<MonsterTypeId, HuntProgress>;
 }
 
 export function emptyStats(): Record<StatName, number> {
@@ -65,6 +69,7 @@ export function newCharacterData(zone: string, pos: Vec2, role: Role): Character
     autoCombat: { enabled: false, config: defaultAutoConfig() },
     inventory: [],
     equipment: {},
+    hunts: {},
   };
   data.hp = computeStats(data).maxHp;
   return data;
