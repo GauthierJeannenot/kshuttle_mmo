@@ -5,7 +5,7 @@ import { CLOSE_CODES, NPC, PROTOCOL_VERSION } from "../../shared/protocol";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
-import { questsToClaim } from "./game/quests";
+import { questsToClaim, questTracker } from "./game/quests";
 import { barSkills, skillBar } from "./game/skills";
 import { GameSession } from "./game/session";
 import { Connection } from "./net/connection";
@@ -21,6 +21,7 @@ import { showLogin } from "./ui/login";
 import { HuntWindow } from "./ui/hunts";
 import { MenuBar } from "./ui/menu-bar";
 import { QuestWindow } from "./ui/quests";
+import { QuestTrackerPanel } from "./ui/quest-tracker";
 import { ShopWindow } from "./ui/shop";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
@@ -160,7 +161,12 @@ async function start(): Promise<void> {
     deposit: (uid, quantity) => session.storageDeposit(uid, quantity),
     withdraw: (uid, quantity) => session.storageWithdraw(uid, quantity),
   });
-  const questWin = new QuestWindow(ui, { claim: (id) => session.claimQuest(id) });
+  const questWin = new QuestWindow(ui, {
+    claim: (id) => session.claimQuest(id),
+    take: () => session.takeQuests(),
+    resume: () => session.setQuestAuto(true),
+  });
+  const questTrackerPanel = new QuestTrackerPanel(ui, () => session.setQuestAuto(true));
   invWin.win.onClose = () => state.newItems.clear();
   const menu = new MenuBar(ui, [
     { label: "Personnage", key: "C", win: charWin.win, open: () => charWin.open() },
@@ -387,6 +393,7 @@ async function start(): Promise<void> {
     storageWin.update(state.inventory, state.storage, state.inventorySize, state.storageSize, state.npcInReach("storage"));
     questWin.update(me, state.monsterTypes, state.npcInReach("quests"), serverNow);
     menu.update({ Quêtes: questsToClaim(me?.quests) });
+    questTrackerPanel.update(questTracker(me, state.monsterTypes));
     huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
     hud.setLatency(state.latency.smoothedRtt);

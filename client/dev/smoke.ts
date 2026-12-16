@@ -81,6 +81,21 @@ async function main() {
 
   // Départ en ville (zone sûre, sans monstres) : on passe la porte vers Járnviðr pour chasser.
   if (s.zone!.monsterTypes.length === 0) {
+    // Contrat 2.6 : prendre les quêtes chez la messagère lance l'automatisation ; se déplacer la coupe.
+    const giver = [...s.latest.values()].find((e) => e.kind === "npc" && e.npcRole === "quests");
+    if (giver) {
+      session.moveTo({ x: giver.pos.x + 1, y: giver.pos.y });
+      const t3 = performance.now();
+      while (!s.npcInReach("quests") && performance.now() - t3 < 15000) await wait(200);
+      session.takeQuests();
+      const t4 = performance.now();
+      while (!s.me!.questAuto && performance.now() - t4 < 3000) await wait(100);
+      console.log(`Quêtes prises : ${s.me!.questsTaken} · automatisation : ${s.me!.questAuto}`);
+      if (!s.me!.questsTaken || !s.me!.questAuto) {
+        console.error("ÉCHEC : la prise des quêtes chez la messagère ne lance pas l'automatisation.");
+        process.exit(1);
+      }
+    }
     const from = s.zone!.id;
     const gate = [...s.latest.values()].find((e) => e.kind === "gate" && e.gateTo === "jarnvidr");
     if (!gate) {
@@ -90,7 +105,11 @@ async function main() {
     session.moveTo(gate.pos);
     const t2 = performance.now();
     while (s.zone!.id === from && performance.now() - t2 < 20000) await wait(200);
-    console.log(`Porte : ${from} → ${s.zone!.id}`);
+    console.log(`Porte : ${from} → ${s.zone!.id} · automatisation des quêtes : ${s.me!.questAuto ? "active" : "coupée"}`);
+    if (giver && s.me!.questAuto) {
+      console.error("ÉCHEC : un déplacement manuel aurait dû couper l'automatisation des quêtes.");
+      process.exit(1);
+    }
     if (s.zone!.id === from) {
       console.error("ÉCHEC : la porte de la ville ne mène nulle part.");
       process.exit(1);

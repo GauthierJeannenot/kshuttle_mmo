@@ -35,6 +35,8 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   storage_deposit: { required: ["t", "item", "quantity"], optional: [] },
   storage_withdraw: { required: ["t", "item", "quantity"], optional: [] },
   quest_claim: { required: ["t", "quest"], optional: [] },
+  quest_take: { required: ["t"], optional: [] },
+  quest_auto: { required: ["t", "enabled"], optional: [] },
   party_invite: { required: ["t", "name"], optional: [] },
   party_answer: { required: ["t", "from", "accept"], optional: [] },
   party_leave: { required: ["t"], optional: [] },
@@ -256,6 +258,13 @@ export function parseClientMessage(raw: string): ParseResult {
       }
       return { ok: true, msg: { t: type, item: data.item, quantity: data.quantity as number } };
     }
+
+    case "quest_take":
+      return { ok: true, msg: { t: "quest_take" } };
+
+    case "quest_auto":
+      if (typeof data.enabled !== "boolean") return fail("enabled : booléen attendu");
+      return { ok: true, msg: { t: "quest_auto", enabled: data.enabled } };
 
     case "quest_claim": {
       if (!isId(data.quest)) return fail("quest invalide");

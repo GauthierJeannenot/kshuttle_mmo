@@ -33,6 +33,8 @@ function richCharacter() {
       { id: "2026-12-16-1", monsterType: "moss_wight", kills: 30, claimed: true, level: 3 },
       { id: "2026-12-16-2", monsterType: "rime_boar", kills: 12, claimed: false, level: 3 },
     ],
+    taken: true,
+    auto: true,
   };
   c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25 } };
   // Second build : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.

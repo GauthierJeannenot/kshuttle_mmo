@@ -17,6 +17,8 @@ import { QUEST_TABLE } from "./content/quest-kills.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 
 export const QUEST_TIME_ZONE = "Europe/Paris";
+/** Zone de la messagère, où l'on prend et rend les quêtes. */
+export const QUEST_GIVER_ZONE = "town";
 export const QUEST_CURRENCY_PER_LEVEL = 15;
 export const QUEST_XP_KILLS = 10;
 export const QUEST_MATERIAL_QUANTITY = 3;
@@ -96,13 +98,24 @@ export function ensureQuests(c: CharacterData, nowMs: number): boolean {
   if (c.quests.day === day) return false;
   c.quests = {
     day,
+    taken: false,
+    auto: false,
     list: questMonsterTypes(c.level).map((monsterType, i) => ({ id: `${day}-${i + 1}`, monsterType, kills: 0, claimed: false, level: c.level })),
   };
   return true;
 }
 
+/** Quête en cours de l'automatisation : la première ni finie ni rendue, du monstre le plus faible au plus fort. */
+export function currentQuest(c: CharacterData): StoredQuest | null {
+  const open = c.quests.list
+    .filter((q) => !q.claimed)
+    .sort((a, b) => MONSTER_TYPES_BY_ID.get(a.monsterType)!.level - MONSTER_TYPES_BY_ID.get(b.monsterType)!.level);
+  return open[0] ?? null;
+}
+
 /** Une victoire sur `type` : avance les quêtes du jour concernées. Renvoie vrai si une a avancé. */
 export function advanceQuests(c: CharacterData, type: MonsterTypeId): boolean {
+  if (!c.quests.taken) return false;
   let changed = false;
   for (const q of c.quests.list) {
     if (q.monsterType !== type || q.claimed || q.kills >= questTarget(q.monsterType, q.level)) continue;
@@ -131,12 +144,15 @@ export function toDailyQuest(q: StoredQuest): DailyQuest {
 /** Quêtes relues de la base : entrées mal formées ou monstres disparus du contenu ignorés. */
 export function parseQuests(raw: unknown): CharacterData["quests"] {
   const r = raw as { day?: unknown; list?: unknown } | null;
-  if (!r || typeof r.day !== "string" || !Array.isArray(r.list)) return { day: "", list: [] };
+  if (!r || typeof r.day !== "string" || !Array.isArray(r.list)) return { day: "", list: [], taken: false, auto: false };
   const list: StoredQuest[] = [];
   for (const v of r.list as Array<Partial<StoredQuest> | null>) {
     if (!v || typeof v.id !== "string" || typeof v.monsterType !== "string" || !MONSTER_TYPES_BY_ID.has(v.monsterType)) continue;
     if (!Number.isInteger(v.kills) || !Number.isInteger(v.level) || typeof v.claimed !== "boolean") continue;
     list.push({ id: v.id, monsterType: v.monsterType, kills: Math.max(0, v.kills!), claimed: v.claimed, level: Math.max(1, v.level!) });
   }
-  return { day: r.day, list };
+  // Avant l'automatisation (contrat 2.4), les quêtes comptaient dès qu'elles étaient données.
+  const taken = typeof (r as { taken?: unknown }).taken === "boolean" ? ((r as { taken: boolean }).taken) : true;
+  const auto = (r as { auto?: unknown }).auto === true;
+  return { day: r.day, list, taken, auto };
 }

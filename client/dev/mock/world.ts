@@ -127,6 +127,13 @@ export interface Character extends Entity {
   storage: ItemInstance[];
   /** Quêtes journalières (le factice ne les remet jamais à zéro). */
   quests: DailyQuest[];
+  /** Quêtes prises chez la messagère (contrat 2.6) : les victoires ne comptent qu'ensuite. */
+  questsTaken: boolean;
+  /**
+   * Automatisation des quêtes. Version simplifiée du factice (une seule zone) : le personnage
+   * chasse le monstre de la quête en cours ; il ne revient pas la rendre seul.
+   */
+  questAuto: boolean;
 }
 
 /** PNJ du factice, près du point d'apparition. */
@@ -198,6 +205,8 @@ export class MockWorld {
       hunts: {},
       bot,
       storage: [],
+      questsTaken: false,
+      questAuto: false,
       quests: MONSTER_TYPES.slice(0, DAILY_QUESTS.perDay).map((t, i) => ({
         id: `q${i + 1}`,
         monsterType: t.id,
@@ -281,6 +290,8 @@ export class MockWorld {
       hunts: structuredClone(c.hunts),
       quests: structuredClone(c.quests),
       questsResetAt: this.wallBase + 24 * 3600_000,
+      questsTaken: c.questsTaken,
+      questAuto: c.questAuto,
     };
   }
 
@@ -314,9 +325,11 @@ export class MockWorld {
         const path = this.findPath(c.pos, msg.pos);
         if (!path) return this.reject(c, msg.t, "unreachable");
         c.path = path;
+        c.questAuto = false;
         break;
       }
       case "use_skill":
+        c.questAuto = false;
         this.manualSkill(c, msg.skill, msg.target);
         break;
       case "focus": {
@@ -325,6 +338,7 @@ export class MockWorld {
         break;
       }
       case "auto_toggle":
+        c.questAuto = false;
         c.auto.enabled = msg.enabled;
         if (!msg.enabled) c.autoTarget = null;
         break;
@@ -332,6 +346,7 @@ export class MockWorld {
         const known = new Set(SKILLS.map((s) => s.id));
         if (!msg.config.skillOrder.every((s) => known.has(s))) return this.reject(c, msg.t, "invalid_target");
         c.auto.config = structuredClone(msg.config);
+        c.questAuto = false;
         if (c.autoTarget && !this.allowedTarget(c, this.entities.get(c.autoTarget) as Monster | undefined)) c.autoTarget = null;
         break;
       }
@@ -430,6 +445,27 @@ export class MockWorld {
         this.out(c.id, { t: "storage", items: structuredClone(c.storage) });
         break;
       }
+      case "quest_take": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (!this.nearNpc(c, "quests")) return this.reject(c, msg.t, "too_far");
+        if (c.quests.every((q) => q.claimed)) return this.reject(c, msg.t, "quest_not_done");
+        c.questsTaken = true;
+        c.questAuto = true;
+        c.path = null;
+        break;
+      }
+      case "quest_auto": {
+        if (!msg.enabled) {
+          c.questAuto = false;
+          break;
+        }
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (!c.questsTaken) return this.reject(c, msg.t, "quests_not_taken");
+        if (c.quests.every((q) => q.claimed)) return this.reject(c, msg.t, "quest_not_done");
+        c.questAuto = true;
+        c.path = null;
+        break;
+      }
       case "quest_claim": {
         if (this.isDead(c)) return this.reject(c, msg.t, "dead");
         if (!this.nearNpc(c, "quests")) return this.reject(c, msg.t, "too_far");
@@ -525,6 +561,7 @@ export class MockWorld {
       this.ackSeq.set(c.id, input.seq);
       if (input.dir.x !== 0 || input.dir.y !== 0) {
         c.path = null;
+        c.questAuto = false;
         c.lastManualTick = this.tick;
         this.moveEntity(c, input.dir, PLAYER_SPEED);
       }
@@ -532,7 +569,7 @@ export class MockWorld {
       this.followPath(c);
     }
     const manual = this.tick - c.lastManualTick <= 1 || (q?.length ?? 0) > 0;
-    if (c.auto.enabled && !manual && !c.path) this.autoCombat(c);
+    if ((c.auto.enabled || c.questAuto) && !manual && !c.path) this.autoCombat(c);
     this.regen(c);
   }
 
@@ -563,9 +600,16 @@ export class MockWorld {
 
   // --- Combat automatique ---------------------------------------------------------
 
+  /** Monstre de la quête en cours (la première pas encore finie). */
+  private questHunt(c: Character): string | null {
+    return c.quests.find((q) => !q.claimed && q.kills < q.target)?.monsterType ?? null;
+  }
+
   private allowedTarget(c: Character, m: Monster | undefined): m is Monster {
     if (!m || m.kind !== "monster" || this.isDead(m) || m.returning) return false;
     if (m.taggedBy && m.taggedBy !== c.id) return false;
+    const hunted = c.questAuto ? this.questHunt(c) : null;
+    if (hunted) return m.type.id === hunted;
     const t = c.auto.config.targets;
     return t === "all" || t.includes(m.type.id);
   }
@@ -761,7 +805,7 @@ export class MockWorld {
       if (c.level >= MAX_LEVEL) c.xp = 0;
     }
     this.advanceHunt(c, m);
-    for (const q of c.quests) if (q.monsterType === m.type.id && !q.claimed && q.kills < q.target) q.kills++;
+    if (c.questsTaken) for (const q of c.quests) if (q.monsterType === m.type.id && !q.claimed && q.kills < q.target) q.kills++;
     // Butin individuel.
     const loot: ItemInstance[] = [];
     if (Math.random() < 0.6) loot.push(makeStack(m.type.material.def, m.type.material.name, "material", m.type.material.rarity, 1 + Math.floor(Math.random() * 2)));

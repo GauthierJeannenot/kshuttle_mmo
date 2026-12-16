@@ -326,6 +326,16 @@ export class GameSession {
     return this.send({ t: "quest_claim", quest });
   }
 
+  /** Prendre les quêtes du jour auprès de la messagère : l'automatisation démarre côté serveur. */
+  takeQuests(): boolean {
+    return this.send({ t: "quest_take" });
+  }
+
+  /** Relancer (ou couper) l'automatisation des quêtes, de n'importe où. */
+  setQuestAuto(enabled: boolean): boolean {
+    return this.send({ t: "quest_auto", enabled });
+  }
+
   /** Refus décidé sans aller-retour : même texte que le refus du serveur. */
   private localReject<R extends string | boolean>(reason: keyof typeof REJECT_TEXT, now: number, result: R): R {
     this.state.notify("rejected", REJECT_TEXT[reason], now);

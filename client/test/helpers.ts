@@ -53,6 +53,8 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     huntCurrency: 0,
     role: "guardian",
     build: "bulwark",
+    questsTaken: false,
+    questAuto: false,
     stats: { maxHp: 100, attack: 10, defense: 3, power: 5, heal: 5 },
     assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
     unspentPoints: 0,

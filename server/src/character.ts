@@ -73,6 +73,10 @@ export interface StoredQuests {
   /** Jour des quêtes, `AAAA-MM-JJ` à l'heure de Paris ; `""` = aucune encore. */
   day: string;
   list: StoredQuest[];
+  /** Quêtes prises auprès de la messagère : les victoires ne comptent qu'ensuite. */
+  taken: boolean;
+  /** Automatisation des quêtes en cours (coupée par toute action active du joueur). */
+  auto: boolean;
 }
 
 /** Préréglage d'un build : sa répartition, son ordre de compétences et son équipement (par uid). */
@@ -116,7 +120,7 @@ export function newCharacterData(zone: string, pos: Vec2, build: Build): Charact
     wardrobe: [],
     hunts: {},
     storage: [],
-    quests: { day: "", list: [] },
+    quests: { day: "", list: [], taken: false, auto: false },
   };
   data.hp = computeStats(data).maxHp;
   return data;

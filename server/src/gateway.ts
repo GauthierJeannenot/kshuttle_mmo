@@ -491,6 +491,12 @@ export class GameServer {
       case "quest_claim":
         reply("quest_claim", w.claimQuest(player.id, msg.quest));
         return;
+      case "quest_take":
+        reply("quest_take", w.takeQuests(player.id));
+        return;
+      case "quest_auto":
+        reply("quest_auto", w.setQuestAuto(player.id, msg.enabled));
+        return;
       case "chat":
         if (!s.chatBucket.take()) {
           this.sendError(s, "rate_limited", "chat : trop de messages", s.chatBucket.retryAfterMs());

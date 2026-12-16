@@ -25,6 +25,7 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   too_far: "Trop loin : approchez-vous du PNJ",
   storage_full: "Coffre plein",
   quest_not_done: "Quête pas encore terminée",
+  quests_not_taken: "Prenez d'abord les quêtes auprès de la messagère, en ville",
 };
 
 export const STAT_LABELS: Record<StatName, string> = {
@@ -133,6 +134,19 @@ export const MONSTER_NAMES: Record<string, string> = {
   fallen_dvergr: "Dvergr déchu",
   cave_troll: "Troll des cavernes",
   abyss_wyrmling: "Wyrmeau des abîmes",
+};
+
+/** Niveaux des monstres connus : ordre des quêtes suivies (du plus faible au plus fort, comme le serveur). */
+export const MONSTER_LEVELS: Record<string, number> = {
+  moss_wight: 2,
+  rime_boar: 5,
+  iron_wolf: 8,
+  myrljos: 12,
+  cairn_haugbui: 15,
+  hrimkind: 18,
+  fallen_dvergr: 22,
+  cave_troll: 25,
+  abyss_wyrmling: 28,
 };
 
 /** Noms courts des zones connues, pour situer un coéquipier qui est ailleurs. */
