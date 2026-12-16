@@ -112,6 +112,17 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 7,
+    name: "métiers : niveaux de métier et compétences apprises",
+    // jobs : { "<job>": { level, xp } } ; skills (classe active) et presets.<job>.skills : { base, evolution }
+    // ({ "<skill>": niveau }). build porte désormais la classe active, role sa classe de départ.
+    // jobs = {} : personnage d'avant le contrat 2.11, converti au chargement (build → évolution du même nom).
+    sql: `
+      ALTER TABLE characters ADD COLUMN jobs JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE characters ADD COLUMN skills JSONB NOT NULL DEFAULT '{}'::jsonb;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { LIMITS, type Build } from "../../shared/protocol.ts";
+import { baseClassOf, isEvolution, LIMITS, MAX_JOB_LEVEL, type Evolution, type Job } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
-import { createItem, newCharacterData, STARTER_WEAPON, unspent } from "../src/character.ts";
+import { createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, unspent } from "../src/character.ts";
+import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import { botAllocate } from "./sim-helpers.ts";
 import { huntInfo } from "../src/content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
@@ -23,20 +24,35 @@ const MAP = [
 const SPAWNS = { w: "moss_wight", b: "rime_boar" };
 const zone = zoneFromMap("t", "Test", MAP, SPAWNS);
 
-function setup(options: { role?: Build; rng?: () => number; monsters?: boolean } = {}) {
+function setup(options: { role?: Job; skills?: Record<string, number>; rng?: () => number; monsters?: boolean; party?: boolean } = {}) {
   // Aléa fixe à 0,1 : les monstres restent immobiles (pause d'errance) et rien n'est lâché
   // sauf les entrées de chance > 0,1.
-  const world = new World(zone, { rng: options.rng ?? (() => 0.1), spawnMonsters: options.monsters ?? true });
-  const p = addPlayer(world, 1, options.role ?? "hunter");
+  const world = new World(zone, {
+    rng: options.rng ?? (() => 0.1),
+    spawnMonsters: options.monsters ?? true,
+    // Groupe : les joueurs 1 et 2 ensemble.
+    ...(options.party ? { partyOf: (id: string) => (["p1", "p2"].includes(id) ? ["p1", "p2"] : null) } : {}),
+  });
+  const p = addPlayer(world, 1, options.role ?? "archer", options.skills);
   const [wight, boar] = world.allMonsters() as [Monster, Monster];
   return { world, p, wight, boar };
 }
 
-/** Joueur de niveau 1 aux attributs répartis façon Ragnarok, avec une arme de départ. */
-function addPlayer(world: World, id: number, role: Build = "hunter") {
-  const data = newCharacterData("t", zone.playerSpawn, role);
+/**
+ * Joueur de niveau 1 aux attributs répartis façon Ragnarok, avec l'arme de départ de sa classe et des compétences
+ * apprises d'office (Flèche de frêne pour l'archer). Une évolution part de sa classe de départ au métier maximal.
+ */
+function addPlayer(world: World, id: number, role: Job = "archer", skills: Record<string, number> = { ash_arrow: 1 }) {
+  const data = newCharacterData("t", zone.playerSpawn, baseClassOf(role));
+  if (isEvolution(role)) {
+    data.jobs[baseClassOf(role)] = { level: MAX_JOB_LEVEL, xp: 0 };
+    evolve(data, role as Evolution);
+  }
+  for (const [skill, level] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, role)!][skill] = level;
+  // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).
+  Object.assign(data.autoCombat.config, normalizeBars(Object.keys(skills), []));
   botAllocate(data);
-  const weapon = createItem(STARTER_WEAPON[role]);
+  const weapon = createItem(STARTER_WEAPON[baseClassOf(role)]);
   data.equipment.weapon = weapon;
   data.hp = Number.MAX_SAFE_INTEGER;
   return world.addPlayer({ characterId: id, name: `J${id}`, data });
@@ -162,10 +178,10 @@ describe("compétences", () => {
     assert.ok(world.selfState(p, 1000).cooldownsUntil.ash_arrow! > 1000);
   });
 
-  it("refus : rôle, niveau, cible, portée, mort", () => {
+  it("refus : classe, compétence non apprise, cible, portée, mort", () => {
     const { world, p, wight, boar } = setup();
-    assert.equal(world.useSkill(p.id, "shield_bash", wight.id), "not_unlocked", "compétence d'un autre rôle");
-    assert.equal(world.useSkill(p.id, "mist_piercer", wight.id), "not_unlocked", "niveau insuffisant");
+    assert.equal(world.useSkill(p.id, "shield_bash", wight.id), "not_unlocked", "compétence d'une autre classe");
+    assert.equal(world.useSkill(p.id, "frost_volley", wight.id), "not_unlocked", "non apprise");
     assert.equal(world.useSkill(p.id, "inconnue", wight.id), "not_unlocked");
     assert.equal(world.useSkill(p.id, "ash_arrow", "m999"), "invalid_target");
     assert.equal(world.useSkill(p.id, "ash_arrow", p.id), "invalid_target", "pas de PvP");
@@ -177,24 +193,19 @@ describe("compétences", () => {
   });
 
   it("soin et renfort du soutien, sur soi ou un allié", () => {
-    const { world, p } = setup({ role: "volva", monsters: false });
-    let xp = 0;
-    for (let l = 1; l < 8; l++) xp += xpToNext(l);
-    world.grantXp(p, xp);
-    const ally = addPlayer(world, 2, "bulwark");
+    const { world, p } = setup({ role: "volva", skills: { eir_breath: 1, battle_chant: 1 }, monsters: false });
+    const ally = addPlayer(world, 2, "bulwark", {});
     ally.hp = 10;
     assert.equal(world.useSkill(p.id, "eir_breath", ally.id), "ok");
     assert.ok(ally.hp > 10);
-    ticks(world, 20);
+    ticks(world, 20 * 2);
     const allyAtk = ally.stats.derived.atk;
-    assert.equal(world.useSkill(p.id, "battle_chant", null), "ok");
-    assert.deepEqual(world.selfState(p, 0).buffs.map((b) => [b.stat, b.amount]), [["atkPct", 10]]);
-    assert.deepEqual(world.selfState(ally, 0).buffs.map((b) => b.stat), ["atkPct"], "chant de zone : l'allié proche aussi");
-    assert.ok(ally.stats.derived.atk >= allyAtk);
-    ticks(world, 20 * 16);
+    assert.equal(world.useSkill(p.id, "battle_chant", ally.id), "ok");
+    assert.deepEqual(world.selfState(ally, 0).buffs.map((b) => [b.stat, b.amount]), [["atk", 5]]);
+    assert.equal(ally.stats.derived.atk, allyAtk + 5);
+    ticks(world, 20 * 61);
     assert.equal(ally.stats.derived.atk, allyAtk, "le renfort expire");
     assert.equal(ally.buffs.length, 0);
-    assert.equal(p.buffs.length, 0);
   });
 });
 
@@ -203,9 +214,9 @@ describe("combat automatique", () => {
     const { world, p, wight, boar } = setup();
     world.setAutoEnabled(p.id, true);
     assert.equal(world.chooseTarget(p)?.id, wight.id);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     assert.equal(world.chooseTarget(p)?.id, boar.id);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     assert.equal(world.chooseTarget(p), null);
   });
 
@@ -227,7 +238,7 @@ describe("combat automatique", () => {
     // Fiche brute de Ragnarok : trop solide pour un niveau 1 en une minute ; on teste l'auto, pas l'équilibrage.
     boar.hp = 30;
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     let killed = false;
     for (let i = 0; i < 20 * 60 && !killed; i++) {
       world.step();
@@ -269,23 +280,22 @@ describe("combat automatique", () => {
   });
 
   it("use_skill manuel passe avant l'ordre de l'auto", () => {
-    const { world, p, wight } = setup({ monsters: true });
-    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3));
+    const { world, p, wight } = setup({ skills: { ash_arrow: 5, frost_volley: 1 } });
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null, restBelowPct: null });
+    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow", "frost_volley"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" } });
     assert.equal(world.useSkill(p.id, "frost_volley", wight.id), "ok");
     world.drainEvents();
-    assert.ok(world.autoSkillOrder(p).every((s) => s.id === "ash_arrow"));
+    assert.deepEqual(world.autoSkillOrder(p).map((s) => s.id), ["ash_arrow", "frost_volley", "attack"], "l'attaque normale ferme l'ordre");
   });
 
   it("le soutien en auto soigne un allié blessé", () => {
-    const { world, p } = setup({ role: "volva", monsters: false });
-    world.grantXp(p, xpToNext(1) + xpToNext(2));
+    const { world, p } = setup({ role: "support", skills: { eir_breath: 1 }, monsters: false, party: true });
     const ally = addPlayer(world, 2);
     ally.hp = 20;
     ally.lastDamagedAt = world.time + 100; // pas de régénération pendant le test
     world.setAutoEnabled(p.id, true);
-    // Bénédiction d'Eir : incantation d'environ 1 s, puis un soin par seconde.
+    world.setAutoConfig(p.id, { ...p.data.autoCombat.config, skillOrder: ["eir_breath"] });
+    // Souffle d'Eir sur l'allié du groupe blessé.
     ticks(world, 60);
     assert.ok(world.drainEvents().some((e) => e.kind === "heal" && e.target === ally.id));
   });
@@ -383,30 +393,33 @@ describe("attribution, XP et butin", () => {
     assert.equal(m.level, MONSTER_TYPES_BY_ID.get("moss_wight")!.level);
     assert.equal(m.taggedBy, p.id);
     const me = snap.find((e) => e.id === p.id)!;
-    assert.equal(me.role, "striker");
-    assert.equal(me.build, "hunter");
+    assert.equal(me.job, "archer");
     assert.equal(me.level, 1);
   });
 });
 
 describe("contrat 2.1", () => {
-  it("set_build : refusé en combat, accepté 5 s après la dernière frappe ; stats et renforts recalculés", () => {
+  it("set_job : refusé en combat, accepté 5 s après la dernière frappe ; stats et renforts recalculés", () => {
     const { world, p, wight } = setup();
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     assert.equal(world.selfState(p, 0).inCombat, true);
-    assert.equal(world.setBuild(p.id, "bulwark"), "in_combat");
+    assert.equal(world.setJob(p.id, "guardian"), "in_combat");
     // Le monstre est loin d'être mort : on l'écarte pour qu'il ne riposte plus.
     world.removePlayer(p.id);
     const q = world.addPlayer({ characterId: 1, name: "J1", data: p.data });
     q.lastAttackAt = world.time;
     ticks(world, 5 * 20 - 2);
-    assert.equal(world.setBuild(q.id, "bulwark"), "in_combat");
+    assert.equal(world.setJob(q.id, "guardian"), "in_combat");
     ticks(world, 3);
-    assert.equal(world.setBuild(q.id, "bulwark"), "ok");
-    assert.equal(q.data.build, "bulwark");
+    assert.equal(world.setJob(q.id, "bulwark"), "not_unlocked", "évolution pas encore débloquée");
+    assert.equal(world.setJob(q.id, "guardian"), "ok");
+    assert.equal(q.data.job, "guardian");
     const self = world.selfState(q, 0);
-    assert.equal(self.role, "guardian");
-    assert.equal(self.build, "bulwark");
+    assert.equal(self.job, "guardian");
+    assert.equal(self.jobLevel, 1);
+    assert.deepEqual(self.skills.base.levels, {}, "nouvelle classe : arbre vierge");
+    assert.equal(world.setJob(q.id, "archer"), "ok");
+    assert.deepEqual(world.selfState(q, 0).skills.base.levels, { ash_arrow: 1 }, "compétences de l'archer retrouvées");
     assert.ok(q.stats.derived.maxHp > 0);
   });
 
@@ -427,13 +440,14 @@ describe("contrat 2.1", () => {
 
   it("self : cible de l'auto-combat, recharge globale, renforts en temps serveur, attributs répartis", () => {
     const { world, p, wight } = setup();
+    p.data.autoCombat.config.skillOrder = []; // attaque normale seule
     world.setAutoEnabled(p.id, true);
     world.step();
     const s = world.selfState(p, 1_000_000);
     assert.equal(s.autoCombat.target, wight.id);
-    // Attaque normale : recharge = délai d'ASPD, sans recharge globale.
+    // Attaque normale : recharge = délai d'ASPD, sans délai après lancer.
     assert.equal(s.globalCooldownUntil, 0);
-    assert.equal(s.cooldownsUntil.ash_arrow, 1_000_000 + s.derived.attackDelayMs);
+    assert.equal(s.cooldownsUntil.attack, 1_000_000 + s.derived.attackDelayMs);
     let xp = 0;
     for (let l = 1; l < 8; l++) xp += xpToNext(l);
     world.grantXp(p, xp);
@@ -441,12 +455,15 @@ describe("contrat 2.1", () => {
     assert.equal(world.raiseAttribute(p.id, "str", 2), "ok");
     world.setAutoEnabled(p.id, false);
     ticks(world, 30);
-    assert.equal(world.useSkill(p.id, "raven_eye", null), "ok");
+    p.data.skills.base.owl_eye = 3;
+    p.data.skills.base.eagle_eye = 1;
+    p.data.skills.base.skadi_focus = 1;
+    p.data.autoCombat.config.supportOrder = ["skadi_focus"];
+    assert.equal(world.useSkill(p.id, "skadi_focus", null), "ok");
     const s2 = world.selfState(p, 2_000_000);
     assert.equal(s2.attributes.str, str + 2);
-    assert.equal(s2.buffs.length, 1);
-    assert.equal(s2.buffs[0]!.stat, "atkPct");
-    assert.equal(s2.buffs[0]!.until, 2_000_000 + 10_000);
+    assert.deepEqual(s2.buffs.map((b) => b.stat), ["agi", "dex"]);
+    assert.equal(s2.buffs[0]!.until, 2_000_000 + 60_000);
   });
 
   it("use_skill enemy sans cible : cible de l'auto, sinon le plus proche à portée, sinon invalid_target", () => {

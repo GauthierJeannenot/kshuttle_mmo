@@ -6,13 +6,14 @@ import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
 import { questsToClaim, questTracker } from "./game/quests";
-import { barSkills, skillBar } from "./game/skills";
+import { activeSkills, skillBar, SUPPORT_KEY, supportSlot } from "./game/skills";
 import { GameSession } from "./game/session";
 import { Connection } from "./net/connection";
 import { Renderer } from "./render/renderer";
 import { forgetSession, loadSession, saveSession } from "./storage";
 import { AutoConfigWindow } from "./ui/auto-config";
 import { CharacterWindow } from "./ui/character";
+import { SkillTreeWindow } from "./ui/skill-tree";
 import { ChatWindow } from "./ui/chat";
 import { CombatBar } from "./ui/combat-bar";
 import { Hud } from "./ui/hud";
@@ -61,7 +62,7 @@ async function start(): Promise<void> {
 
   const connection = new Connection({
     url: serverUrl,
-    hello: () => (token ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token } : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name }),
+    hello: () => (token ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token } : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, job: login.job }),
     onMessage: (msg) => session.onMessage(msg, performance.now()),
     onBadFrame: (raw) => console.warn("Trame serveur illisible ignorée :", raw.slice(0, 200)),
     onStatus: (status, detail) => {
@@ -136,7 +137,12 @@ async function start(): Promise<void> {
   const playerName = () => state.selfEntity?.name ?? login.name;
   const charWin = new CharacterWindow(ui, {
     raise: (attribute, amount) => session.raiseAttribute(attribute, amount),
-    setBuild: (build) => session.setBuild(build),
+    setJob: (job) => session.setJob(job),
+    evolve: (job) => session.evolve(job),
+  });
+  const skillWin = new SkillTreeWindow(ui, {
+    learn: (skill) => session.learnSkill(skill),
+    reset: (tree) => session.resetSkills(tree),
   });
   const frame = new PlayerFrame(ui, () => charWin.open());
   const partyPanel = new PartyPanel(
@@ -176,6 +182,7 @@ async function start(): Promise<void> {
   invWin.win.onClose = () => state.newItems.clear();
   const menu = new MenuBar(ui, [
     { label: "Personnage", key: "C", win: charWin.win, open: () => charWin.open() },
+    { label: "Compétences", key: "P", win: skillWin.win, open: () => skillWin.open() },
     { label: "Inventaire", key: "I", win: invWin.win, open: () => invWin.open() },
     { label: "Boutique", key: "B", win: shopWin.win, open: () => shopWin.open() },
     { label: "Forge", key: "F", win: forgeWin.win, open: () => forgeWin.open() },
@@ -190,6 +197,7 @@ async function start(): Promise<void> {
   }
   const combat = new CombatBar(ui, {
     useSlot: (key) => useSlot(key),
+    useSupport: () => session.useSupport(),
     toggleAuto: () => session.toggleAuto(),
     openAutoConfig: () => (autoWin.win.visible ? autoWin.win.hide() : autoWin.open()),
     toggleTarget: (type) => session.toggleAutoTarget(type),
@@ -220,10 +228,11 @@ async function start(): Promise<void> {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     if (e.repeat && !e.code.startsWith("Digit")) return;
-    const digit = /^Digit([1-6])$/.exec(e.code);
+    const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit) {
       e.preventDefault();
-      useSlot(Number(digit[1]));
+      if (Number(digit[1]) === SUPPORT_KEY) session.useSupport();
+      else useSlot(Number(digit[1]));
       return;
     }
     switch (e.key.toLowerCase()) {
@@ -240,6 +249,10 @@ async function start(): Promise<void> {
       case "c":
         if (charWin.win.visible) charWin.win.hide();
         else charWin.open();
+        break;
+      case "p":
+        if (skillWin.win.visible) skillWin.win.hide();
+        else skillWin.open();
         break;
       case "i":
         if (invWin.win.visible) invWin.win.hide();
@@ -278,6 +291,7 @@ async function start(): Promise<void> {
         else if (huntWin.win.visible) huntWin.win.hide();
         else if (invWin.win.visible) invWin.win.hide();
         else if (charWin.win.visible) charWin.win.hide();
+        else if (skillWin.win.visible) skillWin.win.hide();
         else session.select(null);
         break;
     }
@@ -370,9 +384,10 @@ async function start(): Promise<void> {
     frame.update(me, state.selfEntity, playerName(), state.skills, serverNow);
     partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
-      const slots = skillBar(state.skills, me.build, me.level, me.cooldownsUntil, serverNow, me.globalCooldownUntil);
+      const slots = skillBar(state.skills, me, serverNow);
       combat.update({
         slots,
+        support: supportSlot(state.skills, me, serverNow),
         autoEnabled: state.auto.enabled,
         autoPending: state.auto.hasPending,
         config: state.auto.config,
@@ -380,7 +395,7 @@ async function start(): Promise<void> {
         potion: potionSlot(state.inventory, state.shop, me.level, me.itemCooldownUntil, serverNow),
         now,
       });
-      autoWin.update(state.auto.config, barSkills(state.skills, me.build), me.level, state.monsterTypes);
+      autoWin.update(state.auto.config, activeSkills(state.skills, me), state.monsterTypes);
     }
     maps.update(
       {
@@ -394,6 +409,7 @@ async function start(): Promise<void> {
       now,
     );
     charWin.update(me, playerName());
+    skillWin.update(me, state.skills);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
     forgeWin.update(state.recipes, me, state.inventory);

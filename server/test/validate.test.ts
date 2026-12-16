@@ -13,7 +13,7 @@ const bad = (raw: unknown) => {
   assert.equal(r.ok, false, `accepté à tort : ${JSON.stringify(raw)}`);
 };
 
-const cfg = { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null, restBelowPct: 50 };
+const cfg = { skillOrder: ["ash_arrow"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } };
 
 describe("validation des messages entrants", () => {
   it("hello : nom normalisé, jeton optionnel, bornes du contrat", () => {
@@ -53,18 +53,18 @@ describe("validation des messages entrants", () => {
     ok({ t: "auto_toggle", enabled: true });
     bad({ t: "auto_toggle", enabled: "oui" });
     assert.deepEqual(ok({ t: "auto_config", config: cfg }), { t: "auto_config", config: cfg });
-    ok({ t: "auto_config", config: { ...cfg, targets: ["moss_wight"], potionBelowPct: 40, restBelowPct: null } });
-    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 0, restBelowPct: null } });
-    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 100, restBelowPct: null } });
+    ok({ t: "auto_config", config: { ...cfg, targets: ["moss_wight"], potionBelowPct: 40, restBelowPct: null, hunt: { mode: "zone" } } });
+    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 0, restBelowPct: null, hunt: { mode: "zone" } } });
+    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 100, restBelowPct: null, hunt: { mode: "zone" } } });
     bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 30.5 } });
     bad({ t: "auto_config", config: { ...cfg, targets: "some" } });
     bad({ t: "auto_config", config: { ...cfg, skillOrder: ["a", "a"] } });
     bad({ t: "auto_config", config: { ...cfg, extra: 1 } });
-    bad({ t: "auto_config", config: { skillOrder: [], targets: "all" } });
-    ok({ t: "auto_config", config: { ...cfg, restBelowPct: null } });
+    bad({ t: "auto_config", config: { skillOrder: [], supportOrder: [], targets: "all" } });
+    ok({ t: "auto_config", config: { ...cfg, restBelowPct: null, hunt: { mode: "zone" } } });
     bad({ t: "auto_config", config: { ...cfg, restBelowPct: 0 } });
     bad({ t: "auto_config", config: { ...cfg, restBelowPct: 100 } });
-    bad({ t: "auto_config", config: { skillOrder: [], targets: "all", potionBelowPct: null } });
+    bad({ t: "auto_config", config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null } });
   });
 
   it("equip, unequip, raise_attribute, sit", () => {

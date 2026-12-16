@@ -26,14 +26,14 @@ test("un nouveau joueur voit ses dix emplacements, son arme de départ et les re
   await expect(weapon.locator(".inv-act", { hasText: "+1" })).toBeDisabled();
   await page.keyboard.press("i");
 
-  // Forge depuis la barre de menus : recettes du build, composants manquants, bouton grisé.
+  // Forge depuis la barre de menus : recettes du métier, composants manquants, bouton grisé.
   await page.locator(".menu-bar button", { hasText: "Forge" }).click();
   const forge = page.locator(".win-forge");
   await expect(forge.locator(".forge-row").first()).toBeVisible();
   expect(await forge.locator(".forge-row").count()).toBeGreaterThan(5);
   await expect(forge.locator(".forge-row").first().locator(".craft-btn")).toBeDisabled();
   await expect(forge.locator(".forge-row").first().locator(".forge-mats .missing").first()).toBeVisible();
-  // Tous les builds : plus de recettes.
+  // Toutes les classes : plus de recettes.
   const own = await forge.locator(".forge-row").count();
   await forge.locator(".forge-filter input").check();
   await expect.poll(() => forge.locator(".forge-row").count()).toBeGreaterThan(own);

@@ -1,5 +1,21 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.10 (`PROTOCOL_VERSION` 12).
+ * Contrat de protocole client <-> serveur — version 2.11 (`PROTOCOL_VERSION` 13).
+ *
+ * Nouveautés de la 2.11 : classes et arbres de compétences façon Ragnarok 3. Six classes de départ
+ * (`BaseClass`), deux évolutions chacune (`Evolution`, `EVOLUTION_BASE`), `Job` qui remplace `Role` et
+ * `Build` (`set_job` remplace `set_build`, `evolve`, `hello.job`, refus `wrong_job` qui remplace
+ * `wrong_build`). Niveau de métier 1 à `MAX_JOB_LEVEL` gagné par l'XP de métier (`jobXpToNext`,
+ * `SelfState.jobLevel`, `jobXp`, `jobs`, événement `job_level_up`), 1 point de compétence par niveau.
+ * Compétences à niveaux et prérequis (`SkillInfo.tree`, `maxLevel`, `requires`, `levels`, cible `passive`),
+ * apprentissage (`learn_skill`, `reset_skills`, `SelfState.skills`, refus `invalid_skill`, `skill_max`,
+ * `requirements`). Barre de `AUTO_SKILL_SLOTS` compétences, la seule d'où l'on lance une compétence, à la
+ * main comme en auto (refus `not_on_bar`), liste de soutien (`AutoCombatConfig.supportOrder`,
+ * `SUPPORT_SKILL_SLOTS`, `SkillInfo.support`, `use_support`) relancée seule par l'auto-combat quand un renfort
+ * expire, zone de chasse (`AutoCombatConfig.hunt`). Compagnons (`EntityKind` `"companion"`, `owner`, `companionType`), plumes
+ * (`EntityState.spheres`), coups bloqués (événement `blocked`), affaiblissement de vitesse des monstres.
+ * Nouveaux types d'armes (`dagger`, `katar`, `instrument`, `book`, `axe_1h`), `JOB_WEAPONS` remplace
+ * `BUILD_WEAPONS`, `EquipInfo.jobs` remplace `builds`. `GLOBAL_COOLDOWN_MS` laisse la place au délai
+ * après lancer de chaque compétence (`SkillLevelInfo.afterCastMs`).
  *
  * Nouveautés de la 2.10 : nature des obstacles dans la grille de zone (`ZoneInfo.tiles`, `TILE`),
  * pour que le client place arbres, rochers et eau. Rétrocompatible : toute valeur ≠ 0 reste un obstacle.
@@ -67,7 +83,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -104,6 +120,10 @@ export function attributePointsAt(level: number): number {
  * `*Pct` : en pourcentage. `perfectDodge` et `crit` : en dixièmes de pourcent (10 = 1 %).
  * `def` et `mdef` : dures, en % de réduction ; `defSoft` et `mdefSoft` : soustraites.
  * `castPct` : réduction de la durée d'incantation, en %. `healPct` : soins donnés, en %.
+ * Contrat 2.11 : `delayPct` réduction du délai après lancer, en % ; `moveSpeedPct` vitesse des déplacements
+ * automatiques (auto-combat, `move_to`), en % ; `damageReductionPct` dégâts reçus en moins, en % ;
+ * `rangedReductionPct` dégâts reçus des attaques à distance en moins, en % ; `reflectPct` part des dégâts de
+ * mêlée renvoyée à l'attaquant, en % ; `blockPct` chance de bloquer une attaque (bouclier porté), en %.
  */
 export type DerivedStat =
   | "maxHp"
@@ -123,7 +143,13 @@ export type DerivedStat =
   | "aspd"
   | "aspdPct"
   | "castPct"
-  | "healPct";
+  | "healPct"
+  | "delayPct"
+  | "moveSpeedPct"
+  | "damageReductionPct"
+  | "rangedReductionPct"
+  | "reflectPct"
+  | "blockPct";
 
 /** Ce qu'un bonus (objet, renfort) peut augmenter. */
 export type StatKey = Attribute | DerivedStat;
@@ -151,6 +177,13 @@ export interface DerivedStats {
   attackDelayMs: number;
   /** Durée d'incantation en % de la durée de base (0 = instantanée). */
   castPct: number;
+  /** Contrat 2.11 : voir `DerivedStat` (0 par défaut). */
+  delayPct: number;
+  moveSpeedPct: number;
+  damageReductionPct: number;
+  rangedReductionPct: number;
+  reflectPct: number;
+  blockPct: number;
 }
 
 /**
@@ -162,7 +195,10 @@ export const REGEN = { intervalMs: 6000, sittingIntervalMs: 3000 } as const;
 /** Intervalle des effets sur la durée (dégâts et soins), en ms. Le premier effet tombe un intervalle après le lancer. */
 export const EFFECT_TICK_MS = 1000;
 
-/** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
+/**
+ * Délai après lancer par défaut d'une compétence (hors attaque normale), en ms : aucune autre compétence
+ * du lanceur avant sa fin. Chaque niveau de compétence peut en fixer un autre (`SkillLevelInfo.afterCastMs`).
+ */
 export const GLOBAL_COOLDOWN_MS = 500;
 
 /** Fréquence de simulation du serveur (boucle à pas fixe qui rattrape le temps réel). */
@@ -352,37 +388,125 @@ export interface Vec2 {
 }
 
 /** `gate` : porte vers une autre zone (y entrer fait changer de zone). */
-export type EntityKind = "player" | "monster" | "npc" | "gate";
+/** `companion` : créature invoquée par un joueur (`owner`), qui le suit et combat avec lui. */
+export type EntityKind = "player" | "monster" | "npc" | "gate" | "companion";
 
 /** Rôle d'un PNJ : `storage` = gardien du coffre ; `quests` = donneur des quêtes journalières. */
 export type NpcRole = "storage" | "quests";
 
-/** Rôle du personnage, porté par son build actif (`BUILD_ROLE`). */
-export type Role = "guardian" | "striker" | "support";
+/**
+ * Classes de départ (Ragnarok 3), affichées Gardien, Archer, Mage, Soutien, Voleur, Marchand.
+ * Choisie à la création (`hello.job`) ; chacune évolue vers deux classes (`EVOLUTION_BASE`).
+ */
+export type BaseClass = "guardian" | "archer" | "mage" | "support" | "thief" | "merchant";
+export const BASE_CLASSES: readonly BaseClass[] = ["guardian", "archer", "mage", "support", "thief", "merchant"];
 
 /**
- * Build : spécialisation d'un rôle, deux par rôle. `bulwark` = Rempart, `thunder` = Fils du tonnerre,
- * `hunter` = Chasseur d'Ullr, `runecaster` = Runiste, `volva` = Völva, `valkyrie` = Valkyrie.
- * Chaque build est un préréglage complet : ses points d'attributs, son ordre de compétences, son équipement.
- * Tous les builds partagent le niveau, l'XP, l'inventaire, les monnaies, les cibles d'auto-combat
- * et le seuil de potion.
+ * Évolutions : `bulwark` Rempart, `thunder` Fils du tonnerre (gardien) ; `hunter` Chasseur d'Ullr, `skald` Skald
+ * (archer) ; `runecaster` Runiste, `vitki` Vitki (mage) ; `volva` Völva, `valkyrie` Valkyrie (soutien) ;
+ * `shadowblade` Ombrelame, `vargr` Vargr (voleur) ; `smith` Forgeron, `alchemist` Alchimiste (marchand).
  */
-export type Build = "bulwark" | "thunder" | "hunter" | "runecaster" | "volva" | "valkyrie";
+export type Evolution =
+  | "bulwark"
+  | "thunder"
+  | "hunter"
+  | "skald"
+  | "runecaster"
+  | "vitki"
+  | "volva"
+  | "valkyrie"
+  | "shadowblade"
+  | "vargr"
+  | "smith"
+  | "alchemist";
 
-/** Rôle de chaque build. */
-export const BUILD_ROLE: Record<Build, Role> = {
+/** Classe de départ de chaque évolution. */
+export const EVOLUTION_BASE: Record<Evolution, BaseClass> = {
   bulwark: "guardian",
   thunder: "guardian",
-  hunter: "striker",
-  runecaster: "striker",
+  hunter: "archer",
+  skald: "archer",
+  runecaster: "mage",
+  vitki: "mage",
   volva: "support",
   valkyrie: "support",
+  shadowblade: "thief",
+  vargr: "thief",
+  smith: "merchant",
+  alchemist: "merchant",
 };
+export const EVOLUTIONS: readonly Evolution[] = Object.keys(EVOLUTION_BASE) as Evolution[];
 
-/** Affaiblissement d'un monstre : `stat` réduite de `pct` % jusqu'à `until` (temps serveur). */
+/**
+ * Classe jouable : une classe de départ, ou une évolution (qui garde l'arbre de sa classe de départ).
+ * Chaque classe est un préréglage complet : attributs, compétences apprises, ordre d'auto-combat, équipement.
+ * Toutes partagent le niveau de base, l'XP de base, l'inventaire, les monnaies, les cibles d'auto-combat,
+ * la zone de chasse et les seuils de potion et de repos.
+ */
+export type Job = BaseClass | Evolution;
+export const JOBS: readonly Job[] = [...BASE_CLASSES, ...EVOLUTIONS];
+
+/** Classe de départ d'une classe (elle-même pour une classe de départ). */
+export function baseClassOf(job: Job): BaseClass {
+  return (EVOLUTION_BASE as Record<string, BaseClass>)[job] ?? (job as BaseClass);
+}
+
+/** Vrai pour une évolution. */
+export function isEvolution(job: Job): job is Evolution {
+  return job in EVOLUTION_BASE;
+}
+
+/**
+ * Niveau de métier maximal de chaque classe. Chaque niveau gagné donne 1 point de compétence (40 au total
+ * par arbre). Une classe de départ au métier `MAX_JOB_LEVEL` débloque ses deux évolutions (`evolve`).
+ */
+export const MAX_JOB_LEVEL = 41;
+
+/** XP de métier des classes de départ, du métier 1 au 40 (table de 1re classe de Ragnarok). */
+const JOB_EXP_BASE: readonly number[] = [
+  30, 43, 58, 76, 116, 180, 220, 272, 336, 520, 604, 699, 802, 948, 1125, 1668, 1937, 2226, 3040, 3988,
+  5564, 6272, 7021, 9114, 11473, 15290, 16891, 18570, 23229, 28359, 36478, 39716, 43088, 52417, 62495, 78160,
+  84175, 90404, 107611, 125915,
+];
+/** XP de métier des évolutions, du métier 1 au 40 (table de 2e classe de Ragnarok). */
+const JOB_EXP_EVOLUTION: readonly number[] = [
+  144, 184, 284, 348, 603, 887, 1096, 1598, 2540, 3676, 4290, 4946, 6679, 9492, 12770, 14344, 16005, 20642,
+  27434, 35108, 38577, 42206, 52708, 66971, 82688, 89544, 96669, 117821, 144921, 174201, 186677, 199584,
+  238617, 286366, 337147, 358435, 380376, 447685, 526989, 610246,
+];
+
+/** XP de métier pour passer du métier `jobLevel` au suivant (0 au métier maximal). */
+export function jobXpToNext(job: Job, jobLevel: number): number {
+  if (jobLevel < 1 || jobLevel >= MAX_JOB_LEVEL) return 0;
+  return (isEvolution(job) ? JOB_EXP_EVOLUTION : JOB_EXP_BASE)[jobLevel - 1]!;
+}
+
+/**
+ * Emplacements de la barre de compétences (`AutoCombatConfig.skillOrder`) : la seule barre d'où l'on lance une
+ * compétence, à la main comme en automatique (comme Ragnarok 3). Les renforts n'y vont pas : ils vont dans la
+ * liste de soutien.
+ */
+export const AUTO_SKILL_SLOTS = 5;
+
+/** Renforts au plus dans la liste de soutien (`AutoCombatConfig.supportOrder`), lancée par `use_support`. */
+export const SUPPORT_SKILL_SLOTS = 5;
+
+/**
+ * Attaque normale : compétence connue de toutes les classes, sans point (`SkillInfo.basic`), lancée par
+ * l'auto-combat quand aucune compétence de l'ordre n'est prête. Elle n'occupe pas d'emplacement.
+ */
+export const BASIC_ATTACK: SkillId = "attack";
+
+/** Types de compagnon (`EntityState.companionType`) : golem d'argile et plante carnivore de l'Alchimiste. */
+export type CompanionType = "clay_golem" | "carnivorous_sprout";
+
+/**
+ * Affaiblissement d'un monstre : `stat` réduite de `pct` % jusqu'à `until` (temps serveur). `speed` : vitesse de
+ * déplacement et d'attaque (les immunités au ralentissement, 2.9, ne valent que pour les joueurs).
+ */
 export interface MonsterDebuff {
   skill: SkillId;
-  stat: "attack" | "defense";
+  stat: "attack" | "defense" | "speed";
   pct: number;
   until: number;
 }
@@ -406,10 +530,13 @@ export interface EntityState {
    * Le monstre reste libre pour tout le groupe de ce joueur. `null` = libre.
    */
   taggedBy?: EntityId | null;
-  /** Joueurs seulement : rôle du build actif. */
-  role?: Role;
-  /** Joueurs seulement : build actif. */
-  build?: Build;
+  /** Joueurs seulement : classe active. */
+  job?: Job;
+  /** Joueurs seulement : plumes de cygne de la Valkyrie (absent = aucune). */
+  spheres?: number;
+  /** Compagnons seulement : joueur qui l'a invoqué, et type. */
+  owner?: EntityId;
+  companionType?: CompanionType;
   /**
    * Monstres seulement : affaiblissements en cours (absent = aucun). Une compétence relancée sur
    * le même monstre remplace son affaiblissement précédent.
@@ -421,8 +548,9 @@ export interface EntityState {
    */
   evading?: boolean;
   /**
-   * Monstres seulement : camouflé, jusqu'à sa prochaine attaque. Inattaquable (`rejected` `invalid_target`),
+   * Monstres : camouflé, jusqu'à sa prochaine attaque. Inattaquable (`rejected` `invalid_target`),
    * ignoré par l'auto-combat ; le client le dessine presque transparent.
+   * Joueurs (2.11) : caché (Fondu dans l'ombre, Pas d'ombre) ; les monstres l'ignorent.
    */
   hidden?: true;
   /** Joueurs seulement : incantation en cours (`until` = fin, temps serveur). */
@@ -511,14 +639,10 @@ export interface ZoneInfo {
   monsterTypes: MonsterTypeInfo[];
 }
 
-export interface SkillInfo {
-  id: SkillId;
-  name: string;
-  role: Role;
-  /** Build qui l'utilise ; `null` = tronc commun, utilisable par les deux builds du rôle. */
-  build: Build | null;
-  /** Niveau du personnage requis. */
-  unlockLevel: number;
+/** Valeurs d'une compétence à un niveau donné. */
+export interface SkillLevelInfo {
+  /** Texte d'aide de ce niveau, effets chiffrés compris (ex. « Inflige 220 % de l'ATK »). */
+  description: string;
   /** Portée en tuiles, entre centres. */
   range: number;
   cooldownMs: number;
@@ -528,18 +652,8 @@ export interface SkillInfo {
    * La compétence part en recharge à la fin de l'incantation.
    */
   castMs: number;
-  /**
-   * Attaque normale : sa recharge est le délai d'ASPD du lanceur (`DerivedStats.attackDelayMs`)
-   * au lieu de `cooldownMs`, et elle ne déclenche pas la recharge globale. Peut rater (HIT/FLEE) et être critique.
-   */
-  basic?: true;
-  /**
-   * `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur.
-   * Pour `ally`, `target: null` ou son propre identifiant désignent soi-même.
-   * Pour `enemy`, `target: null` désigne la cible actuelle de l'auto-combat, à défaut le monstre
-   * autorisé le plus proche à portée ; s'il n'y en a aucun : `rejected` `invalid_target`.
-   */
-  target: "self" | "enemy" | "ally";
+  /** Délai après lancer : aucune autre compétence du lanceur (hors attaque normale) avant sa fin. */
+  afterCastMs: number;
   /**
    * Compétence de zone : effet sur tout ce qui est à `radius` tuiles au plus du centre (entre centres),
    * centre = soi (`self`) ou la cible (`target`). Dégâts et affaiblissements : tous les monstres vivants
@@ -547,8 +661,43 @@ export interface SkillInfo {
    * pas engagés. Soins et renforts : tous les joueurs vivants. Absent = une seule cible.
    */
   area?: { radius: number; center: "self" | "target" };
-  /** Texte d'aide affiché au joueur, effets chiffrés compris (ex. « Inflige 140 % de l'attaque »). */
-  description: string;
+}
+
+export interface SkillInfo {
+  id: SkillId;
+  name: string;
+  /**
+   * Arbre de la compétence : une classe de départ (arbre partagé par la classe et ses deux évolutions, chacune
+   * avec sa propre répartition) ou une évolution. `null` : hors arbre (attaque normale).
+   */
+  tree: Job | null;
+  /**
+   * `self` : sur soi ; `enemy` : sur un monstre ; `ally` : sur un joueur ; `passive` : toujours active une fois
+   * apprise, ni lancée ni dans `skillOrder` (maîtrises, triple coup…).
+   * Pour `ally`, `target: null` ou son propre identifiant désignent soi-même.
+   * Pour `enemy`, `target: null` désigne la cible actuelle de l'auto-combat, à défaut le monstre
+   * autorisé le plus proche à portée ; s'il n'y en a aucun : `rejected` `invalid_target`.
+   */
+  target: "self" | "enemy" | "ally" | "passive";
+  maxLevel: number;
+  /** Prérequis : niveau atteint dans d'autres compétences (même arbre, ou arbre de la classe de départ). */
+  requires: Array<{ skill: SkillId; level: number }>;
+  /** Élément des dégâts ; absent = celui de l'arme (physique) ou neutre (magique). */
+  element?: Element;
+  /** `physical` : ATK, DEF, peut rater ; `magic` : MATK, MDEF, touche toujours. Absent = sans dégâts directs. */
+  damage?: "physical" | "magic";
+  /** Une entrée par niveau : `levels[0]` = niveau 1. */
+  levels: SkillLevelInfo[];
+  /**
+   * Attaque normale : sa recharge est le délai d'ASPD du lanceur (`DerivedStats.attackDelayMs`)
+   * au lieu de `cooldownMs`, et elle n'est pas bloquée par le délai après lancer. Peut rater et être critique.
+   */
+  basic?: true;
+  /**
+   * Renfort (soutien) : compétence sur soi ou un allié qui pose un effet durable (renfort de stat, élément d'arme,
+   * barrière, dévouement), sans soin. Va dans la liste de soutien (`supportOrder`), jamais dans la barre.
+   */
+  support?: true;
 }
 
 /**
@@ -583,20 +732,43 @@ export const EQUIP_SLOTS: readonly EquipSlot[] = [
 /** Où se porte un objet ; un accessoire va dans l'un ou l'autre emplacement d'accessoire. */
 export type EquipLocation = Exclude<EquipSlot, "accessory_1" | "accessory_2"> | "accessory";
 
-/** Types d'armes de nos builds (tables de taille de Ragnarok, `SIZE_MODIFIER`). */
-export type WeaponType = "sword_1h" | "spear_1h" | "mace" | "axe_2h" | "staff" | "bow";
+/** Types d'armes (tables de taille de Ragnarok, `SIZE_MODIFIER`). */
+export type WeaponType =
+  | "sword_1h"
+  | "spear_1h"
+  | "mace"
+  | "axe_1h"
+  | "axe_2h"
+  | "staff"
+  | "bow"
+  | "dagger"
+  | "katar"
+  | "instrument"
+  | "book";
 
 /** Armes à deux mains : les porter retire le bouclier, et un bouclier ne s'équipe pas avec. */
-export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow"];
+export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow", "katar"];
 
-/** Types d'armes que chaque build peut porter (les objets précisent en plus leurs builds, `EquipInfo.builds`). */
-export const BUILD_WEAPONS: Record<Build, readonly WeaponType[]> = {
+/** Types d'armes que chaque classe peut porter (les objets précisent en plus leurs classes, `EquipInfo.jobs`). */
+export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
+  guardian: ["sword_1h", "spear_1h", "mace", "axe_2h"],
   bulwark: ["sword_1h", "spear_1h"],
-  valkyrie: ["sword_1h", "spear_1h"],
   thunder: ["mace", "axe_2h"],
+  archer: ["bow"],
   hunter: ["bow"],
-  runecaster: ["staff"],
+  skald: ["bow", "instrument"],
+  mage: ["staff", "dagger"],
+  runecaster: ["staff", "dagger"],
+  vitki: ["staff", "book"],
+  support: ["mace", "staff"],
   volva: ["staff", "mace"],
+  valkyrie: ["sword_1h", "spear_1h"],
+  thief: ["dagger", "sword_1h", "bow"],
+  shadowblade: ["katar", "dagger"],
+  vargr: ["dagger", "sword_1h", "bow"],
+  merchant: ["axe_1h", "axe_2h", "mace", "dagger", "sword_1h"],
+  smith: ["axe_1h", "axe_2h", "mace"],
+  alchemist: ["axe_1h", "mace", "dagger"],
 };
 
 /**
@@ -645,6 +817,11 @@ export const SIZE_MODIFIER: Record<WeaponType | "fist", Record<Size, number>> = 
   axe_2h: { small: 50, medium: 75, large: 100 },
   staff: { small: 100, medium: 100, large: 100 },
   bow: { small: 100, medium: 100, large: 75 },
+  axe_1h: { small: 50, medium: 75, large: 100 },
+  dagger: { small: 100, medium: 75, large: 50 },
+  katar: { small: 75, medium: 100, large: 75 },
+  instrument: { small: 75, medium: 100, large: 75 },
+  book: { small: 100, medium: 100, large: 50 },
 };
 
 /** Affixes de forge : 3 au plus par objet ; chances de rareté de base, en %. */
@@ -677,8 +854,8 @@ export interface WeaponInfo {
 export interface EquipInfo {
   /** Emplacements occupés (plusieurs pour un couvre-chef couvrant) ; `["accessory"]` = l'un des deux. */
   locations: EquipLocation[];
-  /** Builds qui peuvent le porter. */
-  builds: Build[];
+  /** Classes qui peuvent le porter. */
+  jobs: Job[];
   minLevel: number;
   /** Palier de l'objet (1 à 4 : zone et difficulté de forge). */
   tier: number;
@@ -757,8 +934,17 @@ export interface ShopOffer {
 
 /** Configuration du combat automatique. Exécuté par le serveur. */
 export interface AutoCombatConfig {
-  /** Compétences dans l'ordre de priorité ; la première disponible est utilisée. */
+  /**
+   * Barre de compétences, dans l'ordre de priorité (la première disponible est utilisée) : au plus
+   * `AUTO_SKILL_SLOTS` compétences actives apprises, sans renfort (`SkillInfo.support`). Propre à chaque classe.
+   */
   skillOrder: SkillId[];
+  /**
+   * Liste de soutien : au plus `SUPPORT_SKILL_SLOTS` renforts (`SkillInfo.support`), lancés à la suite par
+   * `use_support`. En automatique, chaque renfort de la liste est relancé seul dès qu'il manque (sur soi, ou sur
+   * un membre du groupe à portée pour un renfort d'allié), en combat comme hors combat. Propre à chaque classe.
+   */
+  supportOrder: SkillId[];
   /** Monstres autorisés : tous ceux de la zone, ou une sélection de types. */
   targets: "all" | MonsterTypeId[];
   /**
@@ -769,9 +955,28 @@ export interface AutoCombatConfig {
   potionBelowPct: number | null;
   /**
    * Repos (1 à 99) : sans monstre engagé et sous ce pourcentage de PV, l'auto-combat s'assoit
-   * jusqu'à retrouver tous ses PV, puis reprend la chasse ; `null` = jamais. Commun à tous les builds.
+   * jusqu'à retrouver tous ses PV, puis reprend la chasse ; `null` = jamais. Commun à toutes les classes.
    */
   restBelowPct: number | null;
+  /**
+   * Zone de chasse, commune à toutes les classes : `zone` = toute la zone ; `radius` = monstres à `tiles` tuiles
+   * (1 à 30) au plus du point où l'auto-combat a été allumé (`auto_toggle`) ; `in_place` = ne bouge pas et
+   * n'attaque que ce qui est à portée. Les quêtes automatisées chassent toujours sur toute la zone.
+   */
+  hunt: HuntArea;
+}
+
+export type HuntArea = { mode: "zone" } | { mode: "radius"; tiles: number } | { mode: "in_place" };
+
+/** Arbre de compétences : celui de la classe de départ, ou celui de l'évolution. */
+export type SkillTree = "base" | "evolution";
+
+/** Compétences apprises d'un arbre et points restants. */
+export interface TreeState {
+  /** Niveau appris par compétence (absent = 0). */
+  levels: Record<SkillId, number>;
+  /** Points restants : niveau de métier de la classe de l'arbre − 1 − somme des niveaux. */
+  points: number;
 }
 
 /** Quête journalière du joueur. */
@@ -784,7 +989,8 @@ export interface DailyQuest {
   kills: number;
   /** Vrai une fois la récompense rendue. */
   claimed: boolean;
-  reward: { currency: number; xp: number; item: { item: ItemDefId; name: string; rarity: Rarity; quantity: number } };
+  /** `jobXp` (2.11) : XP de métier, pour la classe active au moment du rendu. */
+  reward: { currency: number; xp: number; jobXp: number; item: { item: ItemDefId; name: string; rarity: Rarity; quantity: number } };
 }
 
 /** État propre au joueur, envoyé à lui seul quand il change. */
@@ -795,18 +1001,30 @@ export interface SelfState {
   xpToNext: number;
   currency: number;
   huntCurrency: number;
-  role: Role;
-  /** Build actif. `attributes`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
-  build: Build;
-  /** Attributs du build actif sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
+  /** Taille de l'inventaire, Dos de mule compris (2.11). */
+  inventorySize: number;
+  /** Classe active. `attributes`, `unspentPoints`, `skills`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  job: Job;
+  /** Niveau et XP de métier de la classe active ; `jobXpToNext` = 0 au métier maximal. */
+  jobLevel: number;
+  jobXp: number;
+  jobXpToNext: number;
+  /** Classes débloquées, avec leur niveau de métier (une classe de départ au métier max débloque ses évolutions). */
+  jobs: Partial<Record<Job, number>>;
+  /**
+   * Arbres de la classe active : celui de sa classe de départ, et celui de l'évolution (`null` pour une classe
+   * de départ). Une évolution a sa propre répartition de l'arbre de départ, avec les points du métier max.
+   */
+  skills: { base: TreeState; evolution: TreeState | null };
+  /** Attributs de la classe active sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
   attributes: Record<Attribute, number>;
   /** Bonus d'attributs de l'équipement et des renforts (affichés « 50 + 7 »). */
   attributeBonus: Record<Attribute, number>;
   /** Stats dérivées, équipement et renforts compris. */
   derived: DerivedStats;
   /**
-   * Points d'attributs non dépensés du build actif : `attributePointsAt(level)` moins le coût des attributs.
-   * Chaque build a sa propre répartition.
+   * Points d'attributs non dépensés de la classe active : `attributePointsAt(level)` moins le coût des attributs.
+   * Chaque classe a sa propre répartition.
    */
   unspentPoints: number;
   /** Incantation en cours (`until` = fin, temps serveur), `null` = aucune. */
@@ -819,16 +1037,16 @@ export interface SelfState {
     /** Monstre que l'auto-combat attaque ou rejoint en ce moment ; `null` = aucun. */
     target: EntityId | null;
   };
-  /** Équipement du build actif. */
+  /** Équipement de la classe active. */
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   /**
-   * Objets portés par au moins un autre build mais pas par le build actif, avec ces builds.
+   * Objets portés par au moins une autre classe mais pas par la classe active, avec ces classes.
    * Ils ne sont pas dans l'inventaire et s'équipent directement (`equip`).
    */
-  wornElsewhere: Array<{ item: ItemInstance; builds: Build[] }>;
+  wornElsewhere: Array<{ item: ItemInstance; jobs: Job[] }>;
   /** Fin de recharge par compétence (temps serveur). */
   cooldownsUntil: Record<SkillId, number>;
-  /** Fin de la recharge globale (`GLOBAL_COOLDOWN_MS`), temps serveur. */
+  /** Fin du délai après lancer de la dernière compétence, temps serveur. */
   globalCooldownUntil: number;
   /**
    * Fin de la recharge commune des potions, temps serveur (0 = prête).
@@ -839,7 +1057,7 @@ export interface SelfState {
   buffs: ActiveBuff[];
   /** Soins sur la durée reçus en cours (un `event` `heal` tous les `EFFECT_TICK_MS`). */
   hots: ActiveHot[];
-  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_build`). */
+  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_job`). */
   inCombat: boolean;
   /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
   hunts: Record<MonsterTypeId, HuntProgress>;
@@ -866,9 +1084,14 @@ export interface SelfState {
 
 export interface ActiveBuff {
   skill: SkillId;
-  /** Montant négatif = affaiblissement. */
-  stat: StatKey;
+  /**
+   * Montant négatif = affaiblissement. Absent (2.11) : effet sans stat, décrit par la compétence (élément d'arme
+   * `element`, ATK d'arme maximale, sans malus de taille, riposte, lien de protection, barrière…).
+   */
+  stat?: StatKey;
   amount: number;
+  /** Élément donné à l'arme (2.11). */
+  element?: Element;
   /** Fin du renfort, temps serveur. */
   until: number;
 }
@@ -885,8 +1108,7 @@ export interface PartyMember {
   id: EntityId;
   name: string;
   level: number;
-  role: Role;
-  build: Build;
+  job: Job;
   zone: ZoneId;
   hp: number;
   maxHp: number;
@@ -907,7 +1129,8 @@ export type ChatChannel = "zone" | "global" | "party";
 // ---------------------------------------------------------------------------
 
 export type ClientMessage =
-  | { t: "hello"; protocol: number; name: string; token?: string }
+  /** `job` : classe de départ d'un nouveau personnage (`guardian` par défaut) ; ignorée pour un personnage existant. */
+  | { t: "hello"; protocol: number; name: string; token?: string; job?: BaseClass }
   /**
    * Déplacement manuel. Un `move` = exactement UN tick de déplacement dans `dir`
    * (normalisé par le serveur ; norme > 1,001 refusée). Pendant le déplacement, le client
@@ -921,33 +1144,45 @@ export type ClientMessage =
   | { t: "move"; seq: number; dir: Vec2 }
   /** Aller jusqu'à un point (clic sur la carte) : chemin calculé par le serveur. Annulé par un `move` non nul. */
   | { t: "move_to"; pos: Vec2 }
-  /** Utiliser une compétence. Action manuelle : prend le dessus sur l'automatique pour cette action. */
+  /**
+   * Utiliser une compétence. Action manuelle : prend le dessus sur l'automatique pour cette action.
+   * Seulement l'attaque normale, une compétence de la barre (`skillOrder`) ou un renfort de la liste de soutien
+   * (`supportOrder`) ; sinon `rejected` `not_on_bar`.
+   */
   | { t: "use_skill"; skill: SkillId; target: EntityId | null }
+  /**
+   * Bouton de soutien : lance à la suite les renforts de la liste de soutien, dans l'ordre, chacun dès qu'il est
+   * prêt (sur soi, ou sur un membre du groupe à portée qui ne l'a pas, à défaut soi). Ceux qui ne peuvent pas
+   * partir (recharge longue, condition) sont sautés. Un nouveau `use_support` recommence la liste.
+   */
+  | { t: "use_support" }
   /** Cible prioritaire du combat automatique (monstre survolé ou cliqué) ; `null` = aucune. */
   | { t: "focus"; target: EntityId | null }
   | { t: "auto_toggle"; enabled: boolean }
   /**
-   * Configuration de l'auto-combat : `skillOrder` est enregistré pour le build actif ; `targets`
-   * et `potionBelowPct` sont communs à tous les builds.
+   * Configuration de l'auto-combat : `skillOrder` et `supportOrder` sont enregistrés pour la classe active ; le
+   * reste est commun à toutes les classes. `skillOrder` : au plus `AUTO_SKILL_SLOTS` compétences, `supportOrder`
+   * au plus `SUPPORT_SKILL_SLOTS`, sans doublon (`bad_message` au-delà). Le serveur retire celles qui ne sont pas
+   * apprises, les renforts de la barre et ce qui n'est pas un renfort de la liste de soutien.
    */
   | { t: "auto_config"; config: AutoCombatConfig }
   /**
-   * Équiper, dans le build actif, un objet de l'inventaire ou porté par un autre build
-   * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs builds.
-   * Les objets que le build actif portait aux emplacements visés retournent dans l'inventaire s'ils ne sont
-   * plus portés par aucun build (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
+   * Équiper, dans la classe active, un objet de l'inventaire ou porté par une autre classe
+   * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs classes.
+   * Les objets que la classe active portait aux emplacements visés retournent dans l'inventaire s'ils ne sont
+   * plus portés par aucune classe (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
    * emplacement d'accessoire libre, sinon remplace `accessory_1`. Une arme à deux mains (`TWO_HANDED`) retire le
    * bouclier ; un bouclier ne s'équipe pas avec elle (`invalid_item`).
-   * Refus : `invalid_item`, `wrong_build` (build ou type d'arme), `not_unlocked` (niveau requis).
+   * Refus : `invalid_item`, `wrong_job` (classe ou type d'arme), `not_unlocked` (niveau requis).
    */
   | { t: "equip"; item: ItemUid }
   /**
-   * Retirer l'objet d'un emplacement du build actif. Il retourne dans l'inventaire s'il n'est plus
-   * porté par aucun build. Refus : `invalid_item` (emplacement vide), `inventory_full`.
+   * Retirer l'objet d'un emplacement de la classe active. Il retourne dans l'inventaire s'il n'est plus
+   * porté par aucune classe. Refus : `invalid_item` (emplacement vide), `inventory_full`.
    */
   | { t: "unequip"; slot: EquipSlot }
   /**
-   * Monter un attribut du build actif de `amount` (entier de 1 à 98), au coût `attributeCost` par cran.
+   * Monter un attribut de la classe active de `amount` (entier de 1 à 98), au coût `attributeCost` par cran.
    * Refus : `not_enough_points`, `attribute_max` (dépasserait `ATTRIBUTE_MAX`).
    */
   | { t: "raise_attribute"; attribute: Attribute; amount: number }
@@ -957,10 +1192,27 @@ export type ClientMessage =
    */
   | { t: "sit"; sitting: boolean }
   /**
-   * Changer de build (et donc de rôle) : gratuit, partout, refusé en combat (`in_combat`).
-   * Vide les renforts et soins sur la durée en cours ; les PV sont ramenés au nouveau maximum s'ils le dépassent.
+   * Changer de classe : une classe de départ (une nouvelle repart au métier 1) ou une évolution débloquée.
+   * Gratuit, partout, refusé en combat (`in_combat`) ; évolution non débloquée : `not_unlocked`.
+   * Vide les renforts, soins sur la durée et compagnons ; les PV sont ramenés au nouveau maximum s'ils le dépassent.
    */
-  | { t: "set_build"; build: Build }
+  | { t: "set_job"; job: Job }
+  /**
+   * Évoluer : passe à une évolution de la classe active (classe de départ au métier `MAX_JOB_LEVEL`),
+   * au métier 1, avec sa copie de l'arbre de départ. Ensuite comme `set_job`. Refus : `not_unlocked`, `in_combat`.
+   */
+  | { t: "evolve"; job: Evolution }
+  /**
+   * Monter d'un niveau une compétence d'un arbre de la classe active (arbre déduit de la compétence).
+   * Refus : `invalid_skill` (hors des arbres de la classe, ou attaque normale), `not_enough_points`,
+   * `skill_max` (niveau maximal atteint), `requirements` (prérequis manquant).
+   */
+  | { t: "learn_skill"; skill: SkillId }
+  /**
+   * Remettre à zéro un arbre de la classe active (gratuit) ; ses compétences sortent de `skillOrder`.
+   * Refus : `in_combat`, `invalid_skill` (`evolution` sur une classe de départ).
+   */
+  | { t: "reset_skills"; tree: SkillTree }
   /**
    * Utiliser un consommable de l'inventaire (une unité de la pile).
    * Refus : `invalid_item` (absent ou pas un consommable), `not_unlocked` (niveau requis),
@@ -1070,7 +1322,16 @@ export type RejectReason =
   | "quest_not_done"
   | "quests_not_taken"
   | "not_enough_materials"
-  | "wrong_build";
+  | "wrong_job"
+  | "invalid_skill"
+  | "skill_max"
+  | "requirements"
+  /** Compétence qui exige un type d'arme (ou un bouclier) que la classe active ne porte pas. */
+  | "wrong_weapon"
+  /** Condition de la compétence non remplie (plumes, caché, PV de la cible, potion, renfort requis…). */
+  | "conditions"
+  /** Compétence ni sur la barre, ni dans la liste de soutien. */
+  | "not_on_bar";
 
 export type ServerMessage =
   | {
@@ -1083,7 +1344,7 @@ export type ServerMessage =
       skills: SkillInfo[];
       self: SelfState;
       inventory: ItemInstance[];
-      /** Taille de l'inventaire, en emplacements. */
+      /** Taille de l'inventaire, en emplacements, sans Dos de mule (voir `SelfState.inventorySize`). */
       inventorySize: number;
       /** Articles de la boutique. */
       shop: ShopOffer[];
@@ -1106,12 +1367,12 @@ export type ServerMessage =
   /** Coffre complet, à chaque changement. */
   | { t: "storage"; items: ItemInstance[] }
   /** Quête rendue : récompense déjà appliquée (inventaire, `self`). */
-  | { t: "quest_reward"; quest: string; currency: number; xp: number; items: ItemInstance[] }
+  | { t: "quest_reward"; quest: string; currency: number; xp: number; jobXp: number; items: ItemInstance[] }
   /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
   | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
   /** Fabrication tentée (`craft`) : `chance` = chance réelle tirée, en %. Réussite : `item` déjà dans l'inventaire. */
   | { t: "craft_result"; recipe: string; success: boolean; chance: number; item?: ItemInstance }
-  /** Raffinage tenté : niveau obtenu, ou objet détruit (retiré de tous les builds). */
+  /** Raffinage tenté : niveau obtenu, ou objet détruit (retiré de toutes les classes). */
   | { t: "refine_result"; item: ItemUid; name: string; success: boolean; refine: number; destroyed: boolean }
   /** Affixes forgés : l'objet à jour (aussi dans `inventory` ou `self`). */
   | { t: "affix_result"; item: ItemInstance }
@@ -1138,7 +1399,7 @@ export type ServerMessage =
   /** Invitation envoyée par soi à `name` : refusée, expirée ou devenue caduque. */
   | { t: "party_declined"; name: string }
   /**
-   * État complet de son groupe, à chaque changement (membres, chef, niveau, rôle, zone, PV),
+   * État complet de son groupe, à chaque changement (membres, chef, niveau, classe, zone, PV),
    * au plus 4 fois par seconde. `null` = pas (ou plus) de groupe.
    */
   | { t: "party"; party: PartyState | null }
@@ -1170,6 +1431,10 @@ export type ServerMessage =
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
   | { t: "event"; kind: "respawn"; target: EntityId }
   | { t: "event"; kind: "level_up"; target: EntityId; level: number }
+  /** Niveau de métier atteint par la classe active de `target`. */
+  | { t: "event"; kind: "job_level_up"; target: EntityId; job: Job; level: number }
+  /** Coup bloqué (Rempart de chêne), renvoyé (Bouclier de Svalinn) ou encaissé à la place d'un allié. */
+  | { t: "event"; kind: "blocked"; target: EntityId; source: EntityId; skill: SkillId }
   | { t: "pong"; clientTime: number; serverTime: number }
   | {
       t: "error";

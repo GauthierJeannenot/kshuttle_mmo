@@ -3,8 +3,9 @@
  */
 
 import { WebSocket } from "ws";
-import type { ClientMessage, ServerMessage } from "../../shared/protocol.ts";
-import type { CharacterData } from "../src/character.ts";
+import { baseClassOf, isEvolution, MAX_JOB_LEVEL, type ClientMessage, type Evolution, type Job, type ServerMessage, type Vec2 } from "../../shared/protocol.ts";
+import { computeStats, createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
+import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import { generateToken, hashToken, type CharacterRecord, type CharacterStore } from "../src/persistence.ts";
 
 /** Stockage en mémoire, réservé aux tests (le serveur réel exige PostgreSQL). */
@@ -125,3 +126,21 @@ export const is =
   <K extends ServerMessage["t"]>(t: K) =>
   (m: ServerMessage): m is Extract<ServerMessage, { t: K }> =>
     m.t === t;
+
+/**
+ * Personnage de test d'une classe donnée, avec l'arme de départ de sa classe et des compétences apprises d'office.
+ * Une évolution part de sa classe de départ au métier maximal.
+ */
+export function jobData(zone: string, pos: Vec2, job: Job, skills: Record<string, number> = {}): CharacterData {
+  const data = newCharacterData(zone, pos, baseClassOf(job));
+  if (isEvolution(job)) {
+    data.jobs[baseClassOf(job)] = { level: MAX_JOB_LEVEL, xp: 0 };
+    evolve(data, job as Evolution);
+  }
+  for (const [skill, lv] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, job)!][skill] = lv;
+  // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).
+  Object.assign(data.autoCombat.config, normalizeBars(Object.keys(skills), []));
+  data.equipment.weapon = createItem(STARTER_WEAPON[baseClassOf(job)]);
+  data.hp = computeStats(data).derived.maxHp;
+  return data;
+}

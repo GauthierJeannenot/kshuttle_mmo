@@ -527,7 +527,7 @@ export class GameState {
       case "skill": {
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).
         const skill = this.skill(msg.skill);
-        if (skill && skill.cooldownMs >= 2000) this.addFloaterAt(msg.source, "skill", skill.name, now);
+        if (skill && !skill.basic) this.addFloaterAt(msg.source, "skill", skill.name, now);
         // Compétence de monstre (contrat 2.8) : toujours affichée, elle annonce une frappe spéciale.
         const mobSkill = MONSTER_SKILL_NAMES[msg.skill];
         if (mobSkill) this.addFloaterAt(msg.source, "skill", mobSkill, now);
@@ -557,6 +557,18 @@ export class GameState {
         }
         break;
       }
+      case "job_level_up": {
+        // Contrat 2.11 : un point de compétence par niveau de métier.
+        this.addFloaterAt(msg.target, "level_up", `Métier ${msg.level} !`, now);
+        if (msg.target === this.you) {
+          this.notify("level_up", `Niveau de métier ${msg.level} : +1 point de compétence (P)`, now);
+          this.pushChat({ channel: "system", from: "Jeu", text: `Niveau de métier ${msg.level} : un point de compétence à placer (P).` });
+        }
+        break;
+      }
+      case "blocked":
+        this.addFloaterAt(msg.target, "miss", "Bloqué", now);
+        break;
     }
   }
 

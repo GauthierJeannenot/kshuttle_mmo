@@ -1,10 +1,10 @@
 /**
- * Forge (menu, sans PNJ) : recettes de fabrication du build actif ou de tous les builds, composants
+ * Forge (menu, sans PNJ) : recettes de fabrication de la classe active ou de toutes les classes, composants
  * possédés / requis, chance de réussite, éclats d'étoile et pierre élémentaire pour une arme forgée.
  */
 import { FORGE_ELEMENT_STONES, type Element, type ItemInstance, type Recipe, type SelfState } from "../../../shared/protocol";
-import { countOwned, craftChance, displayName, itemLines, missingMaterials, recipesForBuild } from "../game/inventory";
-import { BUILD_LABELS, RARITY_COLORS } from "../game/labels";
+import { countOwned, craftChance, displayName, itemLines, jobsText, missingMaterials, recipesForJob } from "../game/inventory";
+import { RARITY_COLORS } from "../game/labels";
 import { ELEMENT_NAMES } from "../game/monster-traits";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
@@ -37,15 +37,15 @@ export class ForgeWindow {
   update(recipes: readonly Recipe[], me: SelfState | null, inventory: readonly ItemInstance[]): void {
     if (!this.win.visible || !me) return;
     const owned = inventory.map((i) => [i.def, i.quantity]);
-    if (!this.memo.changed(JSON.stringify([recipes.length, me.currency, me.level, me.build, owned, this.allBuilds, [...this.options]]))) return;
+    if (!this.memo.changed(JSON.stringify([recipes.length, me.currency, me.level, me.job, owned, this.allBuilds, [...this.options]]))) return;
 
-    const toggle = el("label", { className: "forge-filter" }, el("input", { type: "checkbox", checked: this.allBuilds }), " Tous les builds");
+    const toggle = el("label", { className: "forge-filter" }, el("input", { type: "checkbox", checked: this.allBuilds }), " Toutes les classes");
     toggle.querySelector("input")!.addEventListener("change", (e) => {
       this.allBuilds = (e.target as HTMLInputElement).checked;
       this.memo.reset();
     });
 
-    const rows = recipesForBuild(recipes, this.allBuilds ? null : me.build).map((r) => {
+    const rows = recipesForJob(recipes, this.allBuilds ? null : me.job).map((r) => {
       const opt = this.options.get(r.id) ?? { stars: 0, element: "" as const };
       const weapon = !!r.item.equip?.weapon && !r.slotted;
       const missing = missingMaterials(r, inventory);
@@ -92,7 +92,7 @@ export class ForgeWindow {
         { className: "forge-head" },
         name,
         el("small", { className: r.minLevel > me.level ? "missing" : "" }, ` niv. ${r.minLevel}`),
-        this.allBuilds ? el("small", { className: "inv-kind" }, r.item.equip?.builds.map((b) => BUILD_LABELS[b]).join(", ") ?? "") : "",
+        this.allBuilds ? el("small", { className: "inv-kind" }, r.item.equip ? jobsText(r.item.equip.jobs) : "") : "",
       );
       return el("div", { className: `forge-row${ready ? " ready" : ""}` }, head, mats, el("div", { className: "forge-opts" }, ...extras, go));
     });

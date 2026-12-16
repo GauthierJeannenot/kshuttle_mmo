@@ -270,6 +270,10 @@ h3.full { color: #ffb3ad; }
 .potion-slot { position: relative; }
 .potion-slot .slot-count { position: absolute; right: 3px; bottom: 2px; font-size: 11px; color: #f0c44c; }
 .potion-slot.empty { opacity: 0.55; }
+/* Bouton de soutien : lance toute la liste de renforts (contrat 2.11). */
+.support-slot { position: relative; border-color: #6fb3d9; }
+.support-slot .slot-count { position: absolute; right: 3px; bottom: 2px; font-size: 11px; color: #9fd3f0; }
+.support-slot.empty { opacity: 0.55; }
 .inv-item.usable { cursor: pointer; }
 .inv-item.usable:hover { background: #343d57; }
 

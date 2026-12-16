@@ -6,13 +6,22 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { addItems, addXp, createItem, raiseAttribute, equip, newCharacterData, switchBuild } from "../src/character.ts";
+import pg from "pg";
+import { jobXpToNext, MAX_JOB_LEVEL } from "../../shared/protocol.ts";
+import { addItems, addJobXp, addXp, createItem, raiseAttribute, equip, evolve, learnSkill, newCharacterData } from "../src/character.ts";
 import { MIGRATIONS } from "../src/migrations.ts";
 import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
 
 function richCharacter() {
-  const c = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "bulwark");
+  const c = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian");
   addXp(c, 500);
+  // Gardien au métier maximal, une compétence apprise, puis évolution en Rempart (métier 3).
+  c.jobs.guardian = { level: MAX_JOB_LEVEL, xp: 0 };
+  learnSkill(c, "shield_bash");
+  evolve(c, "bulwark");
+  addJobXp(c, jobXpToNext("bulwark", 1) + jobXpToNext("bulwark", 2));
+  assert.equal(learnSkill(c, "shield_bash"), "ok");
+  assert.equal(learnSkill(c, "oak_wall"), "ok");
   raiseAttribute(c, "vit", 2);
   // Lame raffinée +5, forgée (éclat, forgeron), avec un affixe et une âme enchâssée.
   const blade = createItem("ash_blade", {
@@ -39,11 +48,16 @@ function richCharacter() {
     taken: true,
     auto: true,
   };
-  c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40 } };
-  // Second build : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
-  switchBuild(c, "thunder");
+  c.autoCombat = {
+    enabled: true,
+    config: { skillOrder: ["shield_bash"], supportOrder: ["oak_wall"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40, hunt: { mode: "radius", tiles: 6 } },
+  };
+  // Seconde évolution : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
+  evolve(c, "thunder");
   raiseAttribute(c, "str", 1);
-  c.autoCombat.config.skillOrder = ["thunder_hammer"];
+  learnSkill(c, "shield_bash");
+  learnSkill(c, "shield_bash");
+  c.autoCombat.config.skillOrder = ["shield_bash"];
   return c;
 }
 
@@ -52,7 +66,7 @@ describe("persistance : conversion des objets", () => {
     const c = richCharacter();
     const rows = itemsToRows(c);
     assert.equal(rows.length, 7);
-    // La lame n'est portée que par le Rempart, build inactif : garde-robe.
+    // La lame n'est portée que par le Rempart, classe inactive : garde-robe.
     assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 0);
     assert.equal(rows.filter((r) => r.worn).length, 1);
     assert.equal(rows.filter((r) => r.in_storage).length, 2);
@@ -90,7 +104,7 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
   it("crée, retrouve par jeton et sauvegarde un personnage complet", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {
-      const initial = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "hunter");
+      const initial = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "archer");
       const { record, token } = await store.create("Testeur", initial);
       assert.deepEqual(await store.findByToken(token), record);
 
@@ -104,6 +118,32 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
       await store.save(record.id, c);
       assert.deepEqual((await store.findByToken(token))!.data.inventory, c.inventory);
       assert.equal(await store.findByToken("jeton-inconnu"), null);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("personnage d'avant les métiers : son build devient l'évolution du même nom", async () => {
+    const store = await PgCharacterStore.connect(url!);
+    try {
+      const { record, token } = await store.create("Ancien", newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "archer"));
+      const pool = new pg.Pool({ connectionString: url! });
+      await pool.query(
+        `UPDATE characters SET jobs = '{}'::jsonb, skills = '{}'::jsonb, build = 'hunter',
+           presets = '{"hunter": {"attributes": {"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1}, "skillOrder": ["ullr_shot"], "equipment": {}},
+                       "volva": {"attributes": {"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1}, "skillOrder": [], "equipment": {}}}'::jsonb,
+           auto_config = jsonb_set(auto_config, '{skillOrder}', '["ullr_shot"]'::jsonb)
+         WHERE id = $1`,
+        [record.id],
+      );
+      await pool.end();
+      const found = (await store.findByToken(token))!.data;
+      assert.equal(found.job, "hunter");
+      assert.deepEqual(found.jobs, { archer: { level: MAX_JOB_LEVEL, xp: 0 }, hunter: { level: 1, xp: 0 } });
+      assert.deepEqual(found.skills, { base: {}, evolution: {} });
+      assert.deepEqual(found.autoCombat.config.skillOrder, []);
+      assert.deepEqual(Object.keys(found.presets), ["hunter"], "build non repris (Völva) oublié");
+      assert.deepEqual(found.autoCombat.config.hunt, { mode: "zone" });
     } finally {
       await store.close();
     }

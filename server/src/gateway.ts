@@ -5,7 +5,6 @@
 
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import {
-  BUILD_ROLE,
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
@@ -20,7 +19,7 @@ import {
 } from "../../shared/protocol.ts";
 import { starterCharacterData } from "./character.ts";
 import { config } from "./config.ts";
-import { DEFAULT_BUILD } from "./content/progression.ts";
+import { DEFAULT_JOB } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
@@ -393,7 +392,7 @@ export class GameServer {
     let token = msg.token;
     if (!record) {
       // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
-      const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
+      const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, msg.job ?? DEFAULT_JOB));
       record = created.record;
       token = created.token;
     }
@@ -456,6 +455,9 @@ export class GameServer {
       case "use_skill":
         reply("use_skill", w.useSkill(player.id, msg.skill, msg.target));
         return;
+      case "use_support":
+        reply("use_support", w.useSupport(player.id));
+        return;
       case "focus":
         reply("focus", w.setFocus(player.id, msg.target));
         return;
@@ -477,8 +479,17 @@ export class GameServer {
       case "sit":
         reply("sit", w.sit(player.id, msg.sitting));
         return;
-      case "set_build":
-        reply("set_build", w.setBuild(player.id, msg.build));
+      case "set_job":
+        reply("set_job", w.setJob(player.id, msg.job));
+        return;
+      case "evolve":
+        reply("evolve", w.evolveJob(player.id, msg.job));
+        return;
+      case "learn_skill":
+        reply("learn_skill", w.learn(player.id, msg.skill));
+        return;
+      case "reset_skills":
+        reply("reset_skills", w.resetTree(player.id, msg.tree));
         return;
       case "use_item":
         reply("use_item", w.useItem(player.id, msg.item));
@@ -639,8 +650,7 @@ export class GameServer {
         id: p.id,
         name: p.name,
         level: p.data.level,
-        role: BUILD_ROLE[p.data.build],
-        build: p.data.build,
+        job: p.data.job,
         zone: s.world.zone.info.id,
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
         maxHp: s.world.maxHpOf(p),

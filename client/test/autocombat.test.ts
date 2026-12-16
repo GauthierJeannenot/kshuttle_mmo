@@ -11,7 +11,7 @@ import {
   toggleTargetType,
 } from "../src/game/autocombat";
 
-const config = { skillOrder: ["a", "b", "c"], targets: "all" as const, potionBelowPct: null, restBelowPct: 50 };
+const config = { skillOrder: ["a", "b", "c"], supportOrder: [], targets: "all" as const, potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" as const } };
 
 describe("ordre des compétences", () => {
   it("glisser-déposer : déplace un élément d'un indice à un autre", () => {

@@ -3,7 +3,7 @@
  * « Ordre des compétences » (glisser-déposer ou flèches) et « Monstres ».
  * Chaque modification part aussitôt au serveur (`auto_config`).
  */
-import type { AutoCombatConfig, MonsterTypeId, SkillInfo } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, SUPPORT_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
 import { cloneConfig, moveSkill, reorderSkill, skillOrderView, toggleSkillInOrder, toggleTargetType } from "../game/autocombat";
 import type { MonsterTypeInfo } from "../game/state";
 import { el } from "./dom";
@@ -17,8 +17,8 @@ export class AutoConfigWindow {
   private readonly memo = new Memo();
   private readonly tabBtns: Record<Tab, HTMLButtonElement>;
   private readonly content: HTMLDivElement;
-  private dragFrom: number | null = null;
-  private view: { config: AutoCombatConfig; skills: SkillInfo[]; level: number; types: MonsterTypeInfo[] } | null = null;
+  private dragFrom: { key: "skillOrder" | "supportOrder"; index: number } | null = null;
+  private view: { config: AutoCombatConfig; skills: SkillInfo[]; types: MonsterTypeInfo[] } | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -30,7 +30,7 @@ export class AutoConfigWindow {
       b.addEventListener("click", () => this.select(tab));
       return b;
     };
-    this.tabBtns = { skills: mk("skills", "Ordre des compétences"), monsters: mk("monsters", "Monstres") };
+    this.tabBtns = { skills: mk("skills", "Compétences"), monsters: mk("monsters", "Monstres") };
     this.content = el("div", { className: "tab-content" });
     this.win.body.append(el("div", { className: "tabs" }, this.tabBtns.skills, this.tabBtns.monsters), this.content);
     this.select("skills");
@@ -49,12 +49,13 @@ export class AutoConfigWindow {
     if (this.view) this.render();
   }
 
-  update(config: AutoCombatConfig, roleSkills: SkillInfo[], level: number, types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
+  /** `skills` : compétences actives apprises par la classe active. */
+  update(config: AutoCombatConfig, skills: SkillInfo[], types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
     if (!this.win.visible) return;
     const list = [...types.values()].sort((a, b) => a.minLevel - b.minLevel);
-    const sig = JSON.stringify([this.tab, config, roleSkills.map((s) => s.id), level, list.map((t) => [t.id, t.minLevel, t.maxLevel])]);
+    const sig = JSON.stringify([this.tab, config, skills.map((s) => s.id), list.map((t) => [t.id, t.minLevel, t.maxLevel])]);
     if (!this.memo.changed(sig)) return;
-    this.view = { config, skills: roleSkills, level, types: list };
+    this.view = { config, skills, types: list };
     this.render();
   }
 
@@ -71,52 +72,9 @@ export class AutoConfigWindow {
   }
 
   private renderSkills(): HTMLElement {
-    const { config, skills, level } = this.view!;
-    const byId = new Map(skills.map((s) => [s.id, s]));
-    const rows = skillOrderView(config.skillOrder, skills.map((s) => s.id));
-    const enabledCount = rows.filter((r) => r.enabled).length;
-    const list = el("ol", { className: "order-list" });
-    rows.forEach((row, i) => {
-      const skill = byId.get(row.id)!;
-      const check = el("input", { type: "checkbox", checked: row.enabled, title: row.enabled ? "Retirer de la rotation" : "Ajouter à la rotation" });
-      check.addEventListener("change", () => this.send((c) => (c.skillOrder = toggleSkillInOrder(c.skillOrder, row.id))));
-      const up = el("button", { type: "button", className: "arrow", title: "Monter", disabled: !row.enabled || i === 0 }, "▲");
-      const down = el("button", { type: "button", className: "arrow", title: "Descendre", disabled: !row.enabled || i >= enabledCount - 1 }, "▼");
-      up.addEventListener("click", () => this.send((c) => (c.skillOrder = moveSkill(c.skillOrder, row.id, -1))));
-      down.addEventListener("click", () => this.send((c) => (c.skillOrder = moveSkill(c.skillOrder, row.id, 1))));
-      const li = el(
-        "li",
-        { className: `order-row${row.enabled ? "" : " disabled"}`, draggable: row.enabled },
-        el("span", { className: "grip", title: "Glisser pour réordonner" }, row.enabled ? "⋮⋮" : ""),
-        el("span", { className: "order-rank" }, row.enabled ? `${i + 1}.` : "–"),
-        check,
-        el("span", { className: "order-name" }, skill.name),
-        level < skill.unlockLevel ? el("span", { className: "order-lock" }, `Nv ${skill.unlockLevel}`) : "",
-        up,
-        down,
-      );
-      if (row.enabled) {
-        li.addEventListener("dragstart", (e) => {
-          this.dragFrom = i;
-          e.dataTransfer?.setData("text/plain", row.id);
-          li.classList.add("dragging");
-        });
-        li.addEventListener("dragend", () => li.classList.remove("dragging"));
-        li.addEventListener("dragover", (e) => {
-          e.preventDefault();
-          li.classList.add("drop-target");
-        });
-        li.addEventListener("dragleave", () => li.classList.remove("drop-target"));
-        li.addEventListener("drop", (e) => {
-          e.preventDefault();
-          const from = this.dragFrom;
-          this.dragFrom = null;
-          if (from === null || from === i) return;
-          this.send((c) => (c.skillOrder = reorderSkill(c.skillOrder, from, i)));
-        });
-      }
-      list.append(li);
-    });
+    const { config, skills } = this.view!;
+    const bar = this.orderList("skillOrder", skills.filter((s) => !s.support), AUTO_SKILL_SLOTS);
+    const support = this.orderList("supportOrder", skills.filter((s) => s.support), SUPPORT_SKILL_SLOTS);
 
     const potionOn = el("input", { type: "checkbox", checked: config.potionBelowPct !== null });
     const potionPct = el("input", { type: "number", min: "1", max: "99", value: String(config.potionBelowPct ?? 35), disabled: config.potionBelowPct === null });
@@ -131,11 +89,79 @@ export class AutoConfigWindow {
     return el(
       "div",
       {},
-      el("p", { className: "hint" }, "La première compétence prête de la liste est utilisée. Glissez les lignes ou utilisez les flèches."),
-      list,
+      el("h4", {}, `Barre de compétences (${bar.count}/${AUTO_SKILL_SLOTS}, touches 1 à ${AUTO_SKILL_SLOTS})`),
+      el(
+        "p",
+        { className: "hint" },
+        "Seules les compétences de la barre se lancent, à la main comme en auto. En auto, la première prête de la barre est utilisée, l'attaque normale sinon. Glissez les lignes ou utilisez les flèches.",
+      ),
+      bar.rows > 0 ? bar.list : el("p", { className: "hint" }, "Aucune compétence active apprise : ouvrez les compétences (P)."),
+      el("h4", {}, `Liste de soutien (${support.count}/${SUPPORT_SKILL_SLOTS}, touche ${AUTO_SKILL_SLOTS + 1})`),
+      el(
+        "p",
+        { className: "hint" },
+        "Le bouton de soutien lance ces renforts à la suite. En auto, chaque renfort est relancé dès qu'il expire, en combat comme hors combat.",
+      ),
+      support.rows > 0 ? support.list : el("p", { className: "hint" }, "Aucun renfort appris."),
       el("label", { className: "potion" }, potionOn, " Potion automatique sous ", potionPct, " % de PV"),
       el("label", { className: "potion", title: "Hors combat, le personnage s'assoit (régénération doublée) jusqu'à retrouver tous ses PV." }, restOn, " S'asseoir hors combat sous ", restPct, " % de PV"),
     );
+  }
+
+  /** Liste ordonnable (barre ou liste de soutien) : cochées d'abord, dans l'ordre, puis les autres. */
+  private orderList(key: "skillOrder" | "supportOrder", skills: SkillInfo[], slots: number): { list: HTMLElement; rows: number; count: number } {
+    const config = this.view!.config;
+    const byId = new Map(skills.map((s) => [s.id, s]));
+    const rows = skillOrderView(config[key], skills.map((s) => s.id));
+    const enabledCount = rows.filter((r) => r.enabled).length;
+    const list = el("ol", { className: "order-list" });
+    rows.forEach((row, i) => {
+      const skill = byId.get(row.id)!;
+      const full = !row.enabled && enabledCount >= slots;
+      const check = el("input", {
+        type: "checkbox",
+        checked: row.enabled,
+        disabled: full,
+        title: row.enabled ? "Retirer" : full ? `Pleine (${slots} au plus)` : "Ajouter",
+      });
+      check.addEventListener("change", () => this.send((c) => (c[key] = toggleSkillInOrder(c[key], row.id, slots))));
+      const up = el("button", { type: "button", className: "arrow", title: "Monter", disabled: !row.enabled || i === 0 }, "▲");
+      const down = el("button", { type: "button", className: "arrow", title: "Descendre", disabled: !row.enabled || i >= enabledCount - 1 }, "▼");
+      up.addEventListener("click", () => this.send((c) => (c[key] = moveSkill(c[key], row.id, -1))));
+      down.addEventListener("click", () => this.send((c) => (c[key] = moveSkill(c[key], row.id, 1))));
+      const li = el(
+        "li",
+        { className: `order-row${row.enabled ? "" : " disabled"}`, draggable: row.enabled },
+        el("span", { className: "grip", title: "Glisser pour réordonner" }, row.enabled ? "⋮⋮" : ""),
+        el("span", { className: "order-rank" }, row.enabled ? `${i + 1}.` : "–"),
+        check,
+        el("span", { className: "order-name" }, skill.name),
+        up,
+        down,
+      );
+      if (row.enabled) {
+        li.addEventListener("dragstart", (e) => {
+          this.dragFrom = { key, index: i };
+          e.dataTransfer?.setData("text/plain", row.id);
+          li.classList.add("dragging");
+        });
+        li.addEventListener("dragend", () => li.classList.remove("dragging"));
+        li.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          li.classList.add("drop-target");
+        });
+        li.addEventListener("dragleave", () => li.classList.remove("drop-target"));
+        li.addEventListener("drop", (e) => {
+          e.preventDefault();
+          const from = this.dragFrom;
+          this.dragFrom = null;
+          if (!from || from.key !== key || from.index === i) return;
+          this.send((c) => (c[key] = reorderSkill(c[key], from.index, i)));
+        });
+      }
+      list.append(li);
+    });
+    return { list, rows: rows.length, count: enabledCount };
   }
 
   private renderMonsters(): HTMLElement {
@@ -156,9 +182,22 @@ export class AutoConfigWindow {
         return el("label", { className: "monster-row" }, box, ` ${t.name} `, el("small", {}, t.levels));
       },
     );
+    const hunt = config.hunt ?? { mode: "zone" };
+    const mkHunt = (mode: HuntArea["mode"]) => {
+      const r = el("input", { type: "radio", name: "auto-hunt", checked: hunt.mode === mode });
+      r.addEventListener("change", () => this.send((c) => (c.hunt = mode === "radius" ? { mode, tiles: Number(tiles.value) || 10 } : { mode })));
+      return r;
+    };
+    const tiles = el("input", { type: "number", min: "1", max: "30", value: String(hunt.mode === "radius" ? hunt.tiles : 10), disabled: hunt.mode !== "radius" });
+    tiles.addEventListener("change", () => this.send((c) => (c.hunt = { mode: "radius", tiles: Math.min(30, Math.max(1, Math.round(Number(tiles.value) || 10))) })));
     return el(
       "div",
       {},
+      el("p", { className: "chips-label" }, "Zone de chasse"),
+      el("label", { className: "radio", title: "Chasse partout dans la zone." }, mkHunt("zone"), " Toute la zone"),
+      el("label", { className: "radio", title: "Chasse autour de l'endroit où l'auto-combat a été lancé." }, mkHunt("radius"), " Autour du point de départ, rayon ", tiles, " tuiles"),
+      el("label", { className: "radio", title: "Ne se déplace pas : attaque seulement ce qui est à portée." }, mkHunt("in_place"), " Sur place"),
+      el("p", { className: "chips-label" }, "Monstres"),
       el("label", { className: "radio" }, all, " Tous les monstres de la zone"),
       el("label", { className: "radio" }, some, " Seulement les types cochés :"),
       el("div", { className: "monster-list" }, ...(rows.length > 0 ? rows : [el("p", { className: "hint" }, "Aucun monstre dans cette zone.")])),

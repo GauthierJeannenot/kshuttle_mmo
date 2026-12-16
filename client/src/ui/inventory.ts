@@ -5,7 +5,7 @@
  */
 import type { EquipSlot, ItemInstance, SelfState } from "../../../shared/protocol";
 import {
-  buildCanWear,
+  jobCanWear,
   countOwned,
   displacedBy,
   displayName,
@@ -18,7 +18,7 @@ import {
   sortInventory,
   statDelta,
 } from "../game/inventory";
-import { BUILD_LABELS, ITEM_KIND_LABELS, LOCATION_LABELS, RARITY_COLORS, SLOT_LABELS } from "../game/labels";
+import { ITEM_KIND_LABELS, JOB_LABELS, LOCATION_LABELS, RARITY_COLORS, SLOT_LABELS } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
@@ -142,7 +142,7 @@ export class InventoryWindow {
   update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>, size = 0): void {
     if (!this.win.visible || !me) return;
     const armedKey = this.armed && performance.now() < this.armed.until ? this.armed.key : "";
-    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.build, me.currency, me.level, [...newItems], armedKey]))) return;
+    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.job, me.currency, me.level, [...newItems], armedKey]))) return;
 
     const slots = equipmentSlots(me.equipment).map(({ slot, item }) => {
       const cell = el(
@@ -163,13 +163,13 @@ export class InventoryWindow {
 
     const row = (item: ItemInstance, extra: string, onClick: (() => void) | null, salvage: boolean) => {
       const equippable = isEquippable(item);
-      const wearable = equippable && buildCanWear(item, me.build) && item.equip.minLevel <= me.level;
+      const wearable = equippable && jobCanWear(item, me.job) && item.equip.minLevel <= me.level;
       const displaced = equippable ? displacedBy(item, me.equipment) : [];
       const delta = equippable ? statDelta(item, displaced) : {};
       const better = wearable && Object.values(delta).some((v) => (v ?? 0) > 0) && !Object.values(delta).some((v) => (v ?? 0) < 0);
       const lines = itemLines(item);
       if (equippable) {
-        if (!wearable) lines.push(buildCanWear(item, me.build) ? `Niveau ${item.equip.minLevel} requis` : `${BUILD_LABELS[me.build]} ne peut pas le porter`);
+        if (!wearable) lines.push(jobCanWear(item, me.job) ? `Niveau ${item.equip.minLevel} requis` : `${JOB_LABELS[me.job]} ne peut pas le porter`);
         else {
           lines.push(displaced.length > 0 ? `Par rapport à ${displaced.map((d) => displayName(d)).join(", ")} : ${formatStats(delta) || "identique"}` : "Emplacement libre");
           lines.push("Clic : équiper");
@@ -204,17 +204,17 @@ export class InventoryWindow {
       ),
     );
 
-    // Objets portés par d'autres builds : hors du sac, équipables directement.
-    const worn = (me.wornElsewhere ?? []).map(({ item, builds }) =>
-      row(item, builds.map((b) => BUILD_LABELS[b]).join(", "), () => this.actions.equip(item.uid), false),
+    // Objets portés par d'autres classes : hors du sac, équipables directement.
+    const worn = (me.wornElsewhere ?? []).map(({ item, jobs }) =>
+      row(item, jobs.map((j) => JOB_LABELS[j]).join(", "), () => this.actions.equip(item.uid), false),
     );
 
     this.win.body.replaceChildren(
-      el("h3", {}, `Équipement · ${BUILD_LABELS[me.build]} · ${me.currency} ◉`),
+      el("h3", {}, `Équipement · ${JOB_LABELS[me.job]} · ${me.currency} ◉`),
       el("div", { className: "equip-grid" }, ...slots),
       el("h3", { className: size > 0 && items.length >= size ? "full" : "" }, size > 0 ? `Sac (${items.length} / ${size})` : `Sac (${items.length})`),
       el("div", { className: "inv-list" }, ...(list.length > 0 ? list : [el("p", { className: "hint" }, "Vide.")])),
-      worn.length > 0 ? el("h3", {}, "Portés par d'autres builds") : "",
+      worn.length > 0 ? el("h3", {}, "Portés par d'autres classes") : "",
       worn.length > 0 ? el("div", { className: "inv-list" }, ...worn) : "",
     );
   }

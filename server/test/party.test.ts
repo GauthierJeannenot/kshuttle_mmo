@@ -21,7 +21,7 @@ import { GameServer, silentLogger } from "../src/gateway.ts";
 import { PartyManager } from "../src/party.ts";
 import { World, type Monster } from "../src/world.ts";
 import { zoneFromMap } from "../src/zone.ts";
-import { is, MemoryCharacterStore, TestClient } from "./helpers.ts";
+import { is, MemoryCharacterStore, TestClient, jobData } from "./helpers.ts";
 
 describe("gestion des groupes", () => {
   it("invitation acceptée : groupe créé, l'inviteur est chef", () => {
@@ -115,7 +115,7 @@ describe("partage d'une victoire en groupe", () => {
     const forced: number[] = [];
     const world = new World(zone, { rng: () => forced.shift() ?? rng(), partyOf: (id) => pm.partyOf(id)?.members ?? null });
     const add = (id: number) =>
-      world.addPlayer({ characterId: id, name: `J${id}`, data: newCharacterData("t", zone.playerSpawn, "hunter") });
+      world.addPlayer({ characterId: id, name: `J${id}`, data: jobData("t", zone.playerSpawn, "archer", { ash_arrow: 1 }) });
     const [a, b, c] = [add(1), add(2), add(3)];
     const wight = world.allMonsters()[0] as Monster;
     const group = (...ids: string[]) => {

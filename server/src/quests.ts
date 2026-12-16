@@ -146,6 +146,7 @@ export function questReward(q: StoredQuest): DailyQuest["reward"] {
   return {
     currency: QUEST_CURRENCY_PER_LEVEL * q.level,
     xp: QUEST_XP_KILLS * monster.xp,
+    jobXp: QUEST_XP_KILLS * monster.jobXp,
     item: { item: material.id, name: material.name, rarity: material.rarity, quantity: QUEST_MATERIAL_QUANTITY },
   };
 }
