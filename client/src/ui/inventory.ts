@@ -1,11 +1,12 @@
 /**
  * Inventaire et équipement (touche I) : dix emplacements façon Ragnarok, rareté en couleur. Clic sur un objet :
- * équiper (ou boire) ; boutons de ligne : raffiner, forger un affixe, enchâsser une âme, recycler.
+ * équiper (ou boire) ; boutons de ligne : raffiner, forger les affixes (une fois par objet), enchâsser une âme, recycler.
  * Les actions risquées (raffinage au-delà du palier sûr, recyclage d'un équipement) demandent un second clic.
  */
 import type { EquipSlot, ItemInstance, SelfState } from "../../../shared/protocol";
 import {
   jobCanWear,
+  canForgeAffixes,
   countOwned,
   displacedBy,
   displayName,
@@ -102,16 +103,19 @@ export class InventoryWindow {
           next.safe ? "" : armed ? " danger armed" : " danger",
         );
       }
-      const cost = e.affixCost;
-      const hasMats = cost.materials.every((m) => countOwned(items, m.item) >= m.quantity);
-      const full = e.affixes.length >= 3;
-      btn(
-        full ? "Re-tirer" : "Affixe",
-        `${full ? "Re-tirer les 3 affixes" : "Forger un affixe"} : ${cost.currency} ◉, ${cost.materials.map((m) => `${m.quantity} ${m.name}`).join(", ")}.`,
-        !hasMats || me.currency < cost.currency,
-        () => (full ? this.confirm(`affix:${item.uid}`, () => this.actions.forgeAffix(item.uid)) : this.actions.forgeAffix(item.uid)),
-        full && this.isArmed(`affix:${item.uid}`) ? " armed" : "",
-      );
+      // Une seule forge d'affixes par objet : le bouton disparaît une fois les affixes tirés.
+      if (canForgeAffixes(item)) {
+        const cost = e.affixCost;
+        const hasMats = cost.materials.every((m) => countOwned(items, m.item) >= m.quantity);
+        const key = `affix:${item.uid}`;
+        btn(
+          this.isArmed(key) ? "Affixes ? définitif" : "Affixes",
+          `Forger de 1 à 3 affixes, une seule fois pour cet objet : ${cost.currency} ◉, ${cost.materials.map((m) => `${m.quantity} ${m.name}`).join(", ")}.`,
+          !hasMats || me.currency < cost.currency,
+          () => this.confirm(key, () => this.actions.forgeAffix(item.uid)),
+          this.isArmed(key) ? " armed" : "",
+        );
+      }
       const souls = fittingSouls(items, item);
       for (const soul of souls.slice(0, 3)) {
         const key = `soul:${soul.uid}:${item.uid}`;

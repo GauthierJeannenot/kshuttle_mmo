@@ -160,6 +160,11 @@ export function fittingSouls(items: readonly ItemInstance[], item: ItemInstance)
   return items.filter((s) => s.kind === "soul" && soulFits(s, item));
 }
 
+/** Un objet ne passe qu'une fois à la forge d'affixes : possible tant qu'il n'en a aucun. */
+export function canForgeAffixes(item: ItemInstance): boolean {
+  return !!item.equip && item.equip.affixes.length === 0;
+}
+
 // ---------------------------------------------------------------------------
 // Fabrication
 // ---------------------------------------------------------------------------

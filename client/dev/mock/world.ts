@@ -664,7 +664,6 @@ export class MockWorld {
           this.out(c.id, { t: "craft_result", recipe: recipe.id, success: false, chance });
         } else {
           const state = recipe.item.equip ? equipStateOf(recipe.item) : { refine: 0, affixes: [], souls: [] };
-          state.affixes = [rollAffix(def, [])];
           if (msg.stars > 0) state.stars = msg.stars;
           if (msg.element) state.element = msg.element;
           if (msg.stars > 0 || msg.element) state.crafter = c.name;
@@ -703,18 +702,21 @@ export class MockWorld {
         if (this.isDead(c)) return this.reject(c, msg.t, "dead");
         const found = this.ownedItem(c, msg.item);
         const def = found ? EQUIPMENT.find((e) => e.def === found.def) : undefined;
-        if (!found?.equip || !def) return this.reject(c, msg.t, "invalid_item");
+        // Une seule forge d'affixes par objet.
+        if (!found?.equip || !def || found.equip.affixes.length > 0) return this.reject(c, msg.t, "invalid_item");
         const cost = found.equip.affixCost;
         if (!this.hasItems(c, cost.materials)) return this.reject(c, msg.t, "not_enough_materials");
         if (c.currency < cost.currency) return this.reject(c, msg.t, "not_enough_currency");
         this.takeItems(c, cost.materials);
         c.currency -= cost.currency;
         const state = equipStateOf(found);
-        if (state.affixes.length < AFFIXES.max) state.affixes.push(rollAffix(def, state.affixes.map((a) => a.stat)));
-        else {
-          state.affixes = [];
-          for (let i = 0; i < AFFIXES.max; i++) state.affixes.push(rollAffix(def, state.affixes.map((a) => a.stat)));
+        let x = Math.random() * 100;
+        let count = 1;
+        for (let i = 0; i < AFFIXES.countWeights.length; i++) if ((x -= AFFIXES.countWeights[i]!) < 0) {
+          count = i + 1;
+          break;
         }
+        for (let i = 0; i < count; i++) state.affixes.push(rollAffix(def, state.affixes.map((a) => a.stat)));
         const item = makeEquipment(def, state, found.uid);
         this.replaceOwned(c, item);
         this.out(c.id, { t: "affix_result", item: structuredClone(item) });
