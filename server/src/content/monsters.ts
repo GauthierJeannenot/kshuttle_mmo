@@ -5,6 +5,7 @@
  */
 
 import type { MonsterTypeId } from "../../../shared/protocol.ts";
+import { computeMonsterStats, type Attributes, type MonsterStats } from "../combat/stats.ts";
 
 export interface MonsterType {
   id: MonsterTypeId;
@@ -24,6 +25,16 @@ export interface MonsterType {
   attackCooldown: number;
   /** Délai de réapparition après la mort, en secondes. */
   respawnDelay: number;
+  /**
+   * Stats de combat façon Ragnarok (le lot monstres les renseignera d'après leurs modèles) ;
+   * absentes, elles se déduisent du niveau, de `attack` et de `defense` (voir `monsterStats`).
+   */
+  atkMin?: number;
+  atkMax?: number;
+  /** DEF et MDEF dures, en %. */
+  def?: number;
+  mdef?: number;
+  attributes?: Attributes;
 }
 
 export const MONSTER_TYPES: MonsterType[] = [
@@ -162,3 +173,33 @@ export const MONSTER_TYPES: MonsterType[] = [
 export const MONSTER_TYPES_BY_ID: ReadonlyMap<MonsterTypeId, MonsterType> = new Map(
   MONSTER_TYPES.map((m) => [m.id, m]),
 );
+
+const STATS_CACHE = new Map<MonsterTypeId, MonsterStats>();
+
+/**
+ * Stats de combat d'un type de monstre. Transition jusqu'au lot monstres : ATK ±10 % autour de
+ * `attack`, DEF douce = `defense` (VIT), DEX = niveau, AGI = niveau / 2, INT = niveau / 2, pas de DEF dure.
+ */
+export function monsterStats(type: MonsterType): MonsterStats {
+  const cached = STATS_CACHE.get(type.id);
+  if (cached) return cached;
+  const l = type.level;
+  const attributes: Attributes = type.attributes ?? {
+    str: l,
+    agi: Math.floor(l / 2),
+    vit: type.defense,
+    int: Math.floor(l / 2),
+    dex: l,
+    luk: Math.floor(l / 3),
+  };
+  const stats = computeMonsterStats({
+    level: l,
+    atkMin: type.atkMin ?? Math.round(type.attack * 0.9),
+    atkMax: type.atkMax ?? Math.round(type.attack * 1.1),
+    def: type.def ?? 0,
+    mdef: type.mdef ?? 0,
+    attributes,
+  });
+  STATS_CACHE.set(type.id, stats);
+  return stats;
+}
