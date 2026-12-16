@@ -1,6 +1,6 @@
 # Intégration continue : vérifie chaque PR et chaque poussée sur main.
 # Tâches : serveur (avec PostgreSQL), client, un essai de bout en bout où le test de fumée du
-# client joue contre le vrai serveur, et la pile de production Docker (deploy/) testée de la même façon.
+# client joue contre le vrai serveur, le navigateur, et la pile de production Docker (deploy/).
 name: CI
 
 on:
@@ -110,6 +110,48 @@ jobs:
         if: always()
         working-directory: server
         run: cat server.log
+
+  e2e:
+    name: Navigateur (Playwright, quêtes du jour jusqu'au rendu)
+    runs-on: ubuntu-latest
+    needs: [server, client]
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mmo
+          POSTGRES_PASSWORD: mmo
+          POSTGRES_DB: mmo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mmo -d mmo"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Installer Chromium (version fixée par @playwright/test)
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+      # Playwright démarre lui-même le serveur de jeu (QUEST_KILLS_OVERRIDE) et Vite : voir client/playwright.config.ts.
+      - name: Test de bout en bout dans le navigateur
+        working-directory: client
+        env:
+          DATABASE_URL: ${{ env.DB_URL }}
+        run: npm run e2e
+      - name: Rapport Playwright (traces en cas d'échec)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            client/playwright-report
+            client/test-results
+          retention-days: 7
 
   docker:
     name: Pile de production (Docker, Caddy, WSS)

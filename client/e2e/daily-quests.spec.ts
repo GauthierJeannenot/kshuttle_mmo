@@ -1,0 +1,70 @@
+/**
+ * Bout en bout, dans un vrai navigateur : un nouveau personnage (niveau 1) apparaît en ville,
+ * va voir Sigrún, prend les quêtes du jour, puis l'automatisation les fait toutes jusqu'au rendu.
+ *
+ * Le serveur tourne avec QUEST_KILLS_OVERRIDE (voir playwright.config.ts) : chaque quête demande
+ * quelques victoires au lieu des ~15 min calibrées. Le reste (trajet par les portes, combat, retour,
+ * rendu, récompenses) est le vrai parcours.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { E2E_GAME_URL, E2E_QUEST_KILLS } from "../playwright.config";
+
+const TOWN_NAME = "Askheimr, le Foyer du frêne";
+const GIVER_NAME = "Sigrún, la messagère";
+/** Aux niveaux 1-2, seules deux quêtes sont proposées (les monstres trop forts seuls sont écartés). */
+const LEVEL_1_QUESTS = 2;
+
+/** Clique sur le corps d'un PNJ, juste sous son étiquette (ancrée au-dessus de sa tête). */
+async function clickNpc(page: Page, name: string): Promise<void> {
+  const label = page.locator(".label-npc").filter({ has: page.locator(".label-name", { hasText: name }) });
+  await expect(label).toBeVisible();
+  const box = (await label.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height + 12);
+}
+
+test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les rend toutes", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.type() === "error" || m.type() === "warning") console.log(`[navigateur] ${m.text()}`);
+  });
+
+  // Nom unique : chaque exécution crée un nouveau personnage.
+  const name = `E2e${Date.now().toString(36).slice(-8)}`;
+  await page.goto(`/?server=${encodeURIComponent(E2E_GAME_URL)}`);
+  await page.getByPlaceholder("Nom du personnage").fill(name);
+  await page.getByRole("button", { name: "Entrer dans le monde" }).click();
+
+  // Apparition en ville, niveau 1.
+  await expect(page.locator(".minimap .map-title")).toHaveText(TOWN_NAME, { timeout: 15_000 });
+  await expect(page.locator(".label.is-self .label-name")).toHaveText(`${name} · 1`);
+
+  // Aller voir Sigrún : sa fenêtre s'ouvre à portée, le bouton de prise s'active.
+  const questWin = page.locator(".win-quests");
+  const take = questWin.locator(".quest-take", { hasText: "Prendre les quêtes" });
+  await expect(async () => {
+    if (!(await questWin.isVisible())) await clickNpc(page, GIVER_NAME);
+    await expect(take).toBeEnabled({ timeout: 8_000 });
+  }).toPass({ timeout: 40_000 });
+
+  const rows = questWin.locator(".quest-row");
+  await expect(rows).toHaveCount(LEVEL_1_QUESTS);
+  await expect(rows.first()).toContainText(`Vaincre ${E2E_QUEST_KILLS} ×`);
+  await take.click();
+
+  // L'automatisation démarre : encart « Quête du jour » actif, pas en pause.
+  const tracker = page.locator(".quest-tracker");
+  await expect(tracker).toBeVisible();
+  await expect(tracker).not.toHaveClass(/paused/);
+  await expect(tracker).toContainText("automatique");
+
+  // Le personnage part seul, chasse, revient et rend chaque quête (fenêtre laissée ouverte).
+  await expect(questWin.locator(".quest-row.claimed")).toHaveCount(LEVEL_1_QUESTS, { timeout: 5 * 60_000 });
+  await expect(page.locator(".chat-log")).toContainText("Quête rendue");
+  await expect(page.locator(".chat-log .chat-line", { hasText: "Quête rendue" })).toHaveCount(LEVEL_1_QUESTS);
+
+  // Tout est rendu : retour en ville, plus de quête suivie.
+  await expect(page.locator(".minimap .map-title")).toHaveText(TOWN_NAME);
+  await expect(tracker).toBeHidden();
+  expect(errors).toEqual([]);
+});
