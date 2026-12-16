@@ -26,6 +26,8 @@ export interface ZoneDef {
   gates?: Record<string, { to: ZoneId; arrival: string }>;
   /** Majuscule du plan -> PNJ placé là. */
   npcs?: Record<string, { name: string; role: NpcRole }>;
+  /** Boss de zone façon MVP (contrat 2.13), qui apparaît en un point au hasard de la zone. */
+  boss?: MonsterTypeId;
 }
 
 /**
@@ -38,6 +40,7 @@ const JARNVIDR: ZoneDef = {
   name: "Járnviðr, le Bois de Fer",
   levels: [1, 10],
   spawns: { w: "moss_wight", b: "rime_boar", f: "iron_wolf" },
+  boss: "eldklo",
   gates: { "1": { to: "hrimheidr", arrival: "1" }, "2": { to: "town", arrival: "1" } },
   map: [
     "###22#######################################",
@@ -81,6 +84,7 @@ const HRIMHEIDR: ZoneDef = {
   name: "Hrímheiðr, la Lande de givre",
   levels: [10, 20],
   spawns: { m: "myrljos", h: "cairn_haugbui", k: "hrimkind" },
+  boss: "hati",
   gates: { "1": { to: "jarnvidr", arrival: "1" }, "2": { to: "nidafjoll", arrival: "1" }, "3": { to: "town", arrival: "2" } },
   map: [
     "###33###########################################",
@@ -126,6 +130,7 @@ const NIDAFJOLL: ZoneDef = {
   name: "Niðafjöll, les Monts sombres",
   levels: [20, 30],
   spawns: { d: "fallen_dvergr", t: "cave_troll", y: "abyss_wyrmling" },
+  boss: "brokkr",
   gates: { "1": { to: "hrimheidr", arrival: "2" }, "2": { to: "town", arrival: "3" } },
   map: [
     "###22###########################################",

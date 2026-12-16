@@ -89,7 +89,7 @@ export function nextQuestReset(ms: number): number {
 export function questMonsterTypes(level: number): MonsterTypeId[] {
   const calibrated = QUEST_TABLE[level];
   if (calibrated && calibrated.length > 0) return calibrated.map(([t]) => t);
-  return [...MONSTER_TYPES]
+  return MONSTER_TYPES.filter((t) => !t.mvp && !t.escort)
     .sort((a, b) => Math.abs(a.level - level) - Math.abs(b.level - level) || a.level - b.level)
     .slice(0, DAILY_QUESTS.perDay)
     .sort((a, b) => a.level - b.level)

@@ -54,7 +54,8 @@ describe("zones et contenu", () => {
   });
 
   it("chaque monstre a une table de butin : composants de forge, éclat d'étoile, une âme à 0,01 %, équipement à emplacements très rare", () => {
-    for (const m of MONSTER_TYPES) {
+    // Boss et serviteurs (contrat 2.13) : voir « boss de zone ».
+    for (const m of MONSTER_TYPES.filter((t) => !t.mvp && !t.escort)) {
       const table = LOOT_TABLES[m.id];
       assert.ok(table && table.length > 0, `pas de butin pour ${m.id}`);
       const kinds = new Set<string>();

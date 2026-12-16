@@ -214,9 +214,9 @@ describe("combat automatique", () => {
     const { world, p, wight, boar } = setup();
     world.setAutoEnabled(p.id, true);
     assert.equal(world.chooseTarget(p)?.id, wight.id);
-    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [] });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     assert.equal(world.chooseTarget(p)?.id, boar.id);
-    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [] });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["iron_wolf"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     assert.equal(world.chooseTarget(p), null);
   });
 
@@ -238,7 +238,7 @@ describe("combat automatique", () => {
     // Fiche brute de Ragnarok : trop solide pour un niveau 1 en une minute ; on teste l'auto, pas l'équilibrage.
     boar.hp = 30;
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [] });
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     let killed = false;
     for (let i = 0; i < 20 * 60 && !killed; i++) {
       world.step();
@@ -282,7 +282,7 @@ describe("combat automatique", () => {
   it("use_skill manuel passe avant l'ordre de l'auto", () => {
     const { world, p, wight } = setup({ skills: { ash_arrow: 5, frost_volley: 1 } });
     world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow", "frost_volley"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [] });
+    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow", "frost_volley"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     assert.equal(world.useSkill(p.id, "frost_volley", wight.id), "ok");
     world.drainEvents();
     assert.deepEqual(world.autoSkillOrder(p).map((s) => s.id), ["ash_arrow", "frost_volley", "attack"], "l'attaque normale ferme l'ordre");
@@ -522,6 +522,8 @@ describe("contrat 2.1", () => {
       assist: false,
       immobile: false,
       boss: false,
+      mvp: false,
+      escort: false,
       hunt: huntInfo("rime_boar"),
     });
   });

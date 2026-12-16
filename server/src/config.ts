@@ -56,6 +56,15 @@ export const config = {
     radius: 0.35,
   },
 
+  boss: {
+    /** Un boss apparaît à plus de cette distance (tuiles) de l'arrivée des joueurs et des portes. */
+    spawnClearance: 10,
+    /** Un serviteur qui s'éloigne de son boss au-delà de cette distance (tuiles) revient vers lui. */
+    escortLeash: 3,
+    /** Serviteurs appelés en cercle autour du boss, à cette distance (tuiles). */
+    escortRing: 1.5,
+  },
+
   auto: {
     /** Recalcul du chemin vers une cible mobile, en secondes. */
     repathInterval: 0.5,

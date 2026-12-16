@@ -164,7 +164,7 @@ export function normalizeBars(
 export const DEFAULT_REST_BELOW_PCT = 50;
 
 export function defaultAutoConfig(): AutoCombatConfig {
-  return { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS] };
+  return { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" };
 }
 
 /** Points d'attributs non dépensés de la classe active. */

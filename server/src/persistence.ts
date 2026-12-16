@@ -232,6 +232,7 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
     restBelowPct: raw.restBelowPct === undefined ? def.restBelowPct : raw.restBelowPct,
     hunt: parseHuntArea(raw.hunt),
     cureAilments: parseCureAilments(raw.cureAilments, def.cureAilments),
+    bosses: raw.bosses === "focus" ? "focus" : def.bosses,
   };
 }
 
