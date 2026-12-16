@@ -6,7 +6,15 @@
  * Le monde n'émet que des messages du contrat, via `out` (un destinataire ou toute la zone).
  */
 import {
+  ATTRIBUTE_MAX,
+  ATTRIBUTES,
+  attributeCost,
+  attributePointsAt,
   GLOBAL_COOLDOWN_MS,
+  MAX_LEVEL,
+  REGEN,
+  type Attribute,
+  type DerivedStats,
   LIMITS,
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
@@ -26,7 +34,6 @@ import {
   BUILD_ROLE,
   type SelfState,
   type ServerMessage,
-  type StatName,
   type Vec2,
 } from "../../../shared/protocol";
 import { collides, isBlockedTile, normalize, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../../shared/simulation";
@@ -52,8 +59,6 @@ import {
 } from "./content";
 
 const TICK_MS = 1000 / SERVER_TICK_HZ;
-const MAX_LEVEL = 30;
-const POINTS_PER_LEVEL = 3;
 const MONSTER_RESPAWN_MS = 8000;
 const PLAYER_RESPAWN_MS = 4000;
 const MONSTER_SPEED = 1.2;
@@ -68,7 +73,27 @@ export const INVENTORY_SIZE = 60;
 /** Fenêtre « en combat » après la dernière frappe donnée ou reçue (bloque `set_role`). */
 const COMBAT_WINDOW_MS = 5000;
 
-export const POINT_VALUE: Record<StatName, number> = { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 };
+/** Statistiques internes du factice, tirées des attributs et de l'équipement (formules simplifiées de Ragnarok). */
+interface MockStats {
+  maxHp: number;
+  attack: number;
+  defense: number;
+  power: number;
+  heal: number;
+  hit: number;
+  crit: number;
+}
+
+function baseAttributes(): Record<Attribute, number> {
+  return { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 };
+}
+
+/** Points dépensés pour amener des attributs de 1 à leur valeur. */
+function spentPoints(a: Record<Attribute, number>): number {
+  let total = 0;
+  for (const k of ATTRIBUTES) for (let v = 1; v < a[k]; v++) total += attributeCost(v);
+  return total;
+}
 
 type SkillDef = (typeof SKILLS)[number];
 
@@ -84,6 +109,7 @@ interface Monster extends Entity {
   type: MonsterType;
   attack: number;
   defense: number;
+  flee: number;
   xp: number;
   wanderDir: Vec2;
   wanderUntil: number;
@@ -98,13 +124,16 @@ export interface Character extends Entity {
   /** Build actif. Le factice garde points et ordre par build, mais un seul équipement commun. */
   build: Build;
   /** Points et ordre des builds inactifs. */
-  presets: Partial<Record<Build, { assigned: Record<StatName, number>; unspentPoints: number; skillOrder: string[] }>>;
+  presets: Partial<Record<Build, { attributes: Record<Attribute, number>; skillOrder: string[] }>>;
   xp: number;
   currency: number;
   huntCurrency: number;
-  /** Points répartis par statistique. */
-  assigned: Record<StatName, number>;
-  unspentPoints: number;
+  /** Attributs du build actif (sans bonus). Points restants = `attributePointsAt(level)` − dépensés. */
+  attributes: Record<Attribute, number>;
+  seated: boolean;
+  /** Incantation en cours (temps simulé de fin). */
+  cast: { skill: string; target: EntityId; until: number } | null;
+  nextRegenAt: number;
   auto: { enabled: boolean; config: AutoCombatConfig };
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   inventory: ItemInstance[];
@@ -186,9 +215,11 @@ export class MockWorld {
       xp: 0,
       currency: START_CURRENCY,
       huntCurrency: 0,
-      assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
-      unspentPoints: 0,
-      auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(build), targets: "all", potionBelowPct: 35 } },
+      attributes: baseAttributes(),
+      seated: false,
+      cast: null,
+      nextRegenAt: 0,
+      auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(build), targets: "all", potionBelowPct: 35, restBelowPct: 50 } },
       equipment: {},
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
@@ -244,20 +275,59 @@ export class MockWorld {
     }
   }
 
-  stats(c: Character): Record<StatName, number> {
+  unspent(c: Character): number {
+    return attributePointsAt(c.level) - spentPoints(c.attributes);
+  }
+
+  /** Bonus d'équipement par clé (attributs compris). */
+  private bonus(c: Character, key: string): number {
+    let total = 0;
+    for (const item of Object.values(c.equipment)) total += (item?.stats as Record<string, number> | undefined)?.[key] ?? 0;
+    return total;
+  }
+
+  private totalAttributes(c: Character): Record<Attribute, number> {
+    const out = { ...c.attributes };
+    for (const k of ATTRIBUTES) out[k] += this.bonus(c, k);
+    return out;
+  }
+
+  stats(c: Character): MockStats {
+    const a = this.totalAttributes(c);
     const lvl = c.level;
-    const s: Record<StatName, number> = {
-      maxHp: 90 + 14 * lvl,
-      attack: 8 + 2 * lvl,
-      defense: 2 + lvl,
-      power: 6 + 2 * lvl,
-      heal: 5 + lvl,
+    return {
+      maxHp: Math.floor((35 + lvl * 9) * (1 + a.vit / 100)) + this.bonus(c, "maxHp"),
+      attack: a.str + Math.floor(a.str / 10) ** 2 + Math.floor(a.dex / 5) + Math.floor(a.luk / 5) + this.bonus(c, "atk"),
+      defense: this.bonus(c, "def") + a.vit,
+      power: a.int + Math.floor(a.int / 7) ** 2 + this.bonus(c, "matk"),
+      heal: Math.floor((lvl + a.int) / 8) * 8,
+      hit: lvl + a.dex,
+      crit: 10 + Math.floor((a.luk * 10) / 3),
     };
-    for (const k of Object.keys(s) as StatName[]) {
-      s[k] += c.assigned[k] * POINT_VALUE[k];
-      for (const item of Object.values(c.equipment)) s[k] += item?.stats?.[k] ?? 0;
-    }
-    return s;
+  }
+
+  derived(c: Character): DerivedStats {
+    const a = this.totalAttributes(c);
+    const s = this.stats(c);
+    const amotion = 700 - Math.floor((700 * (4 * a.agi + a.dex)) / 1000);
+    return {
+      maxHp: s.maxHp,
+      atk: s.attack - this.bonus(c, "atk"),
+      weaponAtk: this.bonus(c, "atk"),
+      matkMin: a.int + Math.floor(a.int / 7) ** 2,
+      matkMax: a.int + Math.floor(a.int / 5) ** 2,
+      def: this.bonus(c, "def"),
+      defSoft: a.vit,
+      mdef: 0,
+      mdefSoft: a.int + Math.floor(a.vit / 2),
+      hit: s.hit,
+      flee: c.level + a.agi,
+      perfectDodge: 10 + a.luk,
+      crit: s.crit,
+      aspd: Math.floor((2000 - amotion) / 10),
+      attackDelayMs: amotion * 2,
+      castPct: Math.max(0, Math.round(100 - (a.dex * 100) / 150)),
+    };
   }
 
   xpToNext(level: number): number {
@@ -273,9 +343,12 @@ export class MockWorld {
       huntCurrency: c.huntCurrency,
       role: BUILD_ROLE[c.build],
       build: c.build,
-      stats: this.stats(c),
-      assigned: { ...c.assigned },
-      unspentPoints: c.unspentPoints,
+      attributes: { ...c.attributes },
+      attributeBonus: Object.fromEntries(ATTRIBUTES.map((k) => [k, this.bonus(c, k)])) as Record<Attribute, number>,
+      derived: this.derived(c),
+      unspentPoints: this.unspent(c),
+      casting: c.cast ? { skill: c.cast.skill, target: c.cast.target, until: this.wallBase + c.cast.until } : null,
+      sitting: c.seated,
       autoCombat: { enabled: c.auto.enabled, config: structuredClone(c.auto.config), target: c.auto.enabled ? c.autoTarget : null },
       equipment: structuredClone(c.equipment),
       // Équipement commun à tous les builds dans le factice : rien n'est porté ailleurs.
@@ -372,28 +445,32 @@ export class MockWorld {
         this.dirtyInventory.add(c.id);
         break;
       }
-      case "assign_points": {
-        if (!Number.isInteger(msg.points) || msg.points < 1 || msg.points > c.unspentPoints) {
-          return this.reject(c, msg.t, "not_enough_points");
-        }
-        c.unspentPoints -= msg.points;
-        c.assigned[msg.stat] += msg.points;
+      case "raise_attribute": {
+        const value = c.attributes[msg.attribute];
+        if (value + msg.amount > ATTRIBUTE_MAX) return this.reject(c, msg.t, "attribute_max");
+        let cost = 0;
+        for (let v = value; v < value + msg.amount; v++) cost += attributeCost(v);
+        if (cost > this.unspent(c)) return this.reject(c, msg.t, "not_enough_points");
+        c.attributes[msg.attribute] += msg.amount;
         this.refreshMaxHp(c);
         break;
       }
+      case "sit":
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        c.seated = msg.sitting;
+        if (c.seated) {
+          c.path = null;
+          c.cast = null;
+        }
+        break;
       case "set_build": {
         if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
         if (msg.build === c.build) break;
         // Préréglage : on range celui du build quitté et on reprend celui du nouveau.
-        c.presets[c.build] = { assigned: { ...c.assigned }, unspentPoints: c.unspentPoints, skillOrder: [...c.auto.config.skillOrder] };
-        const next = c.presets[msg.build] ?? {
-          assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
-          unspentPoints: (c.level - 1) * POINTS_PER_LEVEL,
-          skillOrder: defaultSkillOrder(msg.build),
-        };
+        c.presets[c.build] = { attributes: { ...c.attributes }, skillOrder: [...c.auto.config.skillOrder] };
+        const next = c.presets[msg.build] ?? { attributes: baseAttributes(), skillOrder: defaultSkillOrder(msg.build) };
         c.build = msg.build;
-        c.assigned = { ...next.assigned };
-        c.unspentPoints = next.unspentPoints;
+        c.attributes = { ...next.attributes };
         c.auto.config.skillOrder = [...next.skillOrder];
         c.autoTarget = null;
         this.refreshMaxHp(c);
@@ -545,8 +622,11 @@ export class MockWorld {
         if ((e as Monster).returning) s.evading = true;
       }
       if (e.kind === "player") {
-        s.role = BUILD_ROLE[(e as Character).build];
-        s.build = (e as Character).build;
+        const c = e as Character;
+        s.role = BUILD_ROLE[c.build];
+        s.build = c.build;
+        if (c.cast) s.casting = { skill: c.cast.skill, until: this.wallBase + c.cast.until };
+        if (c.seated) s.sitting = true;
       }
       return s;
     }).concat(
@@ -563,13 +643,22 @@ export class MockWorld {
         c.path = null;
         c.questAuto = false;
         c.lastManualTick = this.tick;
+        c.seated = false;
+        c.cast = null;
         this.moveEntity(c, input.dir, PLAYER_SPEED);
       }
     } else if (c.path) {
       this.followPath(c);
     }
+    if (c.cast && this.time >= c.cast.until) {
+      // Fin d'incantation : la compétence part si la cible vit encore.
+      const s = SKILLS.find((k) => k.id === c.cast!.skill);
+      const target = this.entities.get(c.cast.target);
+      c.cast = null;
+      if (s && target && !this.isDead(target)) this.applySkill(c, s, target);
+    }
     const manual = this.tick - c.lastManualTick <= 1 || (q?.length ?? 0) > 0;
-    if ((c.auto.enabled || c.questAuto) && !manual && !c.path) this.autoCombat(c);
+    if ((c.auto.enabled || c.questAuto) && !manual && !c.path && !c.cast) this.autoCombat(c);
     this.regen(c);
   }
 
@@ -636,6 +725,13 @@ export class MockWorld {
   }
 
   private autoCombat(c: Character): void {
+    // Repos (Ragnarok) : hors combat, sous `restBelowPct`, s'asseoir jusqu'à tous les PV.
+    const rest = c.auto.config.restBelowPct;
+    if (!this.inCombat(c) && ((c.seated && c.hp < c.maxHp) || (rest !== null && (c.hp / c.maxHp) * 100 < rest))) {
+      c.seated = true;
+      c.autoTarget = null;
+      return;
+    }
     const target = this.pickAutoTarget(c);
     c.autoTarget = target?.id ?? null;
     this.autoPotion(c);
@@ -736,10 +832,23 @@ export class MockWorld {
   }
 
   private castSkill(c: Character, s: SkillDef, target: Entity): void {
-    // Recharges publiées en temps serveur (horloge murale), comparées au même temps ici.
-    c.cooldownsUntil[s.id] = this.wall() + s.cooldownMs;
-    c.globalCooldownUntil = this.wall() + GLOBAL_COOLDOWN_MS;
+    c.seated = false;
     if (target !== c) c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
+    // Incantation (contrat 2.7) : durée réduite par la DEX, la compétence part à la fin.
+    const castMs = Math.round((s.castMs * this.derived(c).castPct) / 100);
+    if (castMs > 0) {
+      c.cast = { skill: s.id, target: target.id, until: this.time + castMs };
+      this.out("zone", { t: "event", kind: "cast", source: c.id, target: target.id, skill: s.id, until: this.wallBase + c.cast.until });
+      return;
+    }
+    this.applySkill(c, s, target);
+  }
+
+  private applySkill(c: Character, s: SkillDef, target: Entity): void {
+    // Recharges publiées en temps serveur (horloge murale), comparées au même temps ici.
+    // Attaque normale : au rythme de l'ASPD, sans recharge globale.
+    c.cooldownsUntil[s.id] = this.wall() + (s.basic ? this.derived(c).attackDelayMs : s.cooldownMs);
+    if (!s.basic) c.globalCooldownUntil = this.wall() + GLOBAL_COOLDOWN_MS;
     this.out("zone", { t: "event", kind: "skill", source: c.id, target: target.id, skill: s.id });
     const stats = this.stats(c);
     if (s.effect.heal) {
@@ -754,6 +863,18 @@ export class MockWorld {
       : [target];
     for (const v of victims) {
       const m = v as Monster;
+      // Attaque normale : raté (HIT contre FLEE) ou critique (CHA), comme dans Ragnarok.
+      if (s.basic && s.effect.scales !== "power") {
+        const crit = Math.random() * 1000 < stats.crit;
+        if (!crit && Math.random() * 100 >= Math.max(5, Math.min(95, 80 + stats.hit - m.flee))) {
+          this.out("zone", { t: "event", kind: "miss", target: m.id, source: c.id, skill: s.id });
+          continue;
+        }
+        if (crit) {
+          this.damageMonster(c, m, Math.max(1, base), s.id, true);
+          continue;
+        }
+      }
       const amount = Math.max(1, Math.round(base * (s.effect.damage ?? 1) * (0.85 + Math.random() * 0.3) - m.defense));
       this.damageMonster(c, m, amount, s.id);
     }
@@ -765,7 +886,7 @@ export class MockWorld {
     this.out("zone", { t: "event", kind: "heal", target: target.id, source: source.id, amount: real, ...(item ? { item } : {}) });
   }
 
-  private damageMonster(c: Character, m: Monster, amount: number, skill: string): void {
+  private damageMonster(c: Character, m: Monster, amount: number, skill: string, crit = false): void {
     if (this.isDead(m)) return;
     m.taggedBy ??= c.id;
     m.aggro ??= c.id;
@@ -773,7 +894,7 @@ export class MockWorld {
     m.hp = Math.max(0, m.hp - amount);
     m.lastHitAt = this.time;
     c.lastAttackAt = this.time;
-    this.out("zone", { t: "event", kind: "damage", target: m.id, source: c.id, amount, skill });
+    this.out("zone", { t: "event", kind: "damage", target: m.id, source: c.id, amount, skill, ...(crit ? { crit: true as const } : {}) });
     if (m.hp === 0) this.killMonster(m, c);
   }
 
@@ -795,9 +916,6 @@ export class MockWorld {
       while (c.level < MAX_LEVEL && c.xp >= this.xpToNext(c.level)) {
         c.xp -= this.xpToNext(c.level);
         c.level++;
-        c.unspentPoints += POINTS_PER_LEVEL;
-        // Chaque build gagne ses propres points.
-        for (const p of Object.values(c.presets)) if (p) p.unspentPoints += POINTS_PER_LEVEL;
         this.refreshMaxHp(c);
         c.hp = c.maxHp;
         this.out("zone", { t: "event", kind: "level_up", target: c.id, level: c.level });
@@ -864,9 +982,12 @@ export class MockWorld {
     c.hp = Math.max(1, Math.min(c.maxHp, Math.round(c.maxHp * ratio)));
   }
 
+  /** Régénération de Ragnarok : VIT/5 + PV max/200 toutes les 6 s debout, 3 s assis. */
   private regen(c: Character): void {
-    if (this.time - c.lastHitAt < REGEN_DELAY_MS || c.hp >= c.maxHp) return;
-    if (this.tick % SERVER_TICK_HZ === 0) c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * 0.03));
+    if (c.hp >= c.maxHp || this.time < c.nextRegenAt) return;
+    c.nextRegenAt = this.time + (c.seated ? REGEN.sittingIntervalMs : REGEN.intervalMs);
+    const vit = this.totalAttributes(c).vit;
+    c.hp = Math.min(c.maxHp, c.hp + Math.max(1, Math.floor(vit / 5) + Math.floor(c.maxHp / 200)));
   }
 
   // --- Monstres ---------------------------------------------------------------------------
@@ -890,6 +1011,7 @@ export class MockWorld {
       lastHitAt: -Infinity,
       type,
       attack: st.attack,
+      flee: st.flee,
       defense: st.defense,
       xp: st.xp,
       wanderDir: { x: 0, y: 0 },
@@ -923,10 +1045,18 @@ export class MockWorld {
       else if (this.time >= m.nextAttackAt) {
         m.nextAttackAt = this.time + MONSTER_ATTACK_MS;
         m.facing = Math.atan2(prey.pos.y - m.pos.y, prey.pos.x - m.pos.x);
+        // Esquive : FLEE du joueur contre la précision du monstre (niveau), esquive parfaite (CHA).
+        const d = this.derived(prey);
+        const perfect = Math.random() * 1000 < d.perfectDodge;
+        if (perfect || Math.random() * 100 >= Math.max(5, Math.min(95, 80 + m.level * 2 - d.flee))) {
+          this.out("zone", { t: "event", kind: "miss", target: prey.id, source: m.id, ...(perfect ? { perfect: true as const } : {}) });
+          return;
+        }
         const def = this.stats(prey).defense;
         const amount = Math.max(1, Math.round(m.attack * (0.8 + Math.random() * 0.4) - def * 0.5));
         prey.hp = Math.max(0, prey.hp - amount);
         prey.lastHitAt = this.time;
+        prey.seated = false;
         this.out("zone", { t: "event", kind: "damage", target: prey.id, source: m.id, amount });
         if (prey.hp === 0) {
           prey.deadUntil = this.time + PLAYER_RESPAWN_MS;

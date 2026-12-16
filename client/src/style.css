@@ -73,6 +73,8 @@ input { font: inherit; }
 .label.tagged-other .label-name { color: #b9add0; }
 .floater-damage_taken { color: #ff6b6b; }
 .floater-heal { color: #8ff0a4; }
+.floater-crit { color: #ffb347; font-size: 18px; font-weight: 800; }
+.floater-miss { color: #b8c0d8; font-size: 13px; font-style: italic; }
 .floater-level_up { color: #f5d76e; font-size: 18px; }
 .floater-skill { color: #cfe3ff; font-size: 13px; font-weight: 600; }
 
@@ -225,6 +227,9 @@ input { font: inherit; }
 /* Contrat 2.1 : rôle, renforts, monstres qui rentrent, inventaire plein */
 .role-choice { display: flex; gap: 4px; align-items: center; margin: 4px 0 6px; flex-wrap: wrap; }
 .stats td.assigned { color: #8d97b0; font-size: 11px; }
+.pf-buffs .buff.cast { color: #cfe3ff; }
+.pf-buffs .buff.sit { color: #8ff0a4; }
+.stats.derived { margin-top: 6px; border-top: 1px solid #ffffff1a; }
 .pf-buffs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
 .pf-buffs .buff { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #2e4a33; color: #b9f0c4; }
 .label.evading .label-name { color: #9aa3b5; font-style: italic; }

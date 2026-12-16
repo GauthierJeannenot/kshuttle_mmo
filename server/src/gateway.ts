@@ -18,7 +18,7 @@ import {
   type ServerMessage,
   type ZoneId,
 } from "../../shared/protocol.ts";
-import { newCharacterData } from "./character.ts";
+import { starterCharacterData } from "./character.ts";
 import { config } from "./config.ts";
 import { DEFAULT_BUILD } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
@@ -392,7 +392,7 @@ export class GameServer {
     let token = msg.token;
     if (!record) {
       // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
-      const created = await this.store.create(msg.name, newCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
+      const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
       record = created.record;
       token = created.token;
     }

@@ -59,9 +59,13 @@ demandés à la session de pilotage.
 
 | Sujet | Choix du serveur |
 |---|---|
-| XP | Par monstre, selon l'écart de niveau (pleine jusqu'à 2 niveaux sous le joueur, −20 % par niveau au-delà, au moins 10 % ; +10 % par niveau pour un monstre plus fort, au plus +50 %). Niveau max 30. |
-| `level_up` | Diffusé à la zone, une fois par niveau gagné. PV rendus, 3 points d'attributs par niveau. |
-| `assign_points` | 1 point = +8 PV max, ou +1 en attaque, défense, puissance ou soin. `not_enough_points` si insuffisant. |
+| XP | Table d'XP de base de Ragnarok pre-renewal, taux x1 (contrat 2.7), niveau max 99. Facteur d'écart de niveau gardé (pleine jusqu'à 2 niveaux sous le joueur, −20 % par niveau au-delà, au moins 10 % ; +10 % par niveau pour un monstre plus fort, au plus +50 %). |
+| `level_up` | Diffusé à la zone, une fois par niveau gagné. PV rendus. Les points d'attributs se déduisent du niveau (`attributePointsAt`). |
+| `raise_attribute` | Coût croissant de Ragnarok (`attributeCost`), par build. Refus : `not_enough_points`, `attribute_max` (99). |
+| Stats (2.7) | Formules pre-renewal (rAthena, réécrites) dans `src/combat/stats.ts` et `src/combat/damage.ts`. Métier de référence par build (PV, arme, ASPD de base) : Rempart et Valkyrie = croisé, Fils du tonnerre = chevalier, Chasseur = chasseur, Runiste = sorcier, Völva = prêtre. En attendant les types d'armes, l'arme portée compte comme l'arme du métier (arc pour le Chasseur, etc.). |
+| Attaque normale, incantation | La compétence `basic` de chaque build part au rythme de l'ASPD, sans recharge globale, peut rater (`miss`) ou être critique (`damage.crit`). Incantation = `castMs` × `castPct` % ; un déplacement l'annule, les coups non. |
+| Régénération, assis | VIT/5 + PV max/200 toutes les 6 s (3 s assis). `sit` ; le joueur se relève s'il bouge, agit ou est frappé. L'auto-combat s'assoit hors combat sous `restBelowPct` jusqu'à tous ses PV. |
+| Nouveau joueur | Arme de départ portée (lame, ou baguette pour Runiste et Völva), comme le couteau du novice de Ragnarok ; 48 points à répartir. |
 | Inventaire | `inventory` = objets **non équipés** ; les objets portés sont dans `SelfState.equipment`. 100 entrées. Composants et âmes s'empilent par définition (l'uid de la pile reste stable). |
 | `loot` | Envoyé au seul attributaire ; pour une pile, l'objet porte l'uid de la pile et la quantité **reçue**. Suivi d'un `inventory` complet au même tick. Inventaire plein : un objet non empilable est perdu et listé dans `loot.lost` (le `loot` part même si rien n'a été reçu). |
 | `equip` / `unequip` | `equip` d'un objet de l'inventaire ; l'objet déjà porté y retourne. `unequip` refusé si l'emplacement est vide ou l'inventaire plein. Refus : `invalid_item` (emplacement vide, objet invalide) ou `inventory_full`. Pas de niveau requis. Renvoie `self` et `inventory`. |

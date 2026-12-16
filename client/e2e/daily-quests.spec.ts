@@ -39,6 +39,18 @@ test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les 
   await expect(page.locator(".minimap .map-title")).toHaveText(TOWN_NAME, { timeout: 15_000 });
   await expect(page.locator(".label.is-self .label-name")).toHaveText(`${name} · 1`);
 
+  // Contrat 2.7 : répartir ses 48 points dans le panneau personnage (C), comme un joueur de Ragnarok.
+  // Maj + clic : +10 crans au plus, selon les points restants (FOR 1 → 11 → 20).
+  await page.keyboard.press("c");
+  const charWin = page.locator(".win-character");
+  await expect(charWin.locator(".points-left")).toContainText("48 points");
+  const strPlus = charWin.locator("table.stats tr").first().locator("button.plus");
+  await strPlus.click({ modifiers: ["Shift"] });
+  await expect(charWin.locator("table.stats tr").first().locator("td").first()).toHaveText("11");
+  await strPlus.click({ modifiers: ["Shift"] });
+  await expect(charWin.locator("table.stats tr").first().locator("td").first()).toHaveText("20");
+  await page.keyboard.press("c");
+
   // Aller voir Sigrún : sa fenêtre s'ouvre à portée, le bouton de prise s'active.
   const questWin = page.locator(".win-quests");
   const take = questWin.locator(".quest-take", { hasText: "Prendre les quêtes" });

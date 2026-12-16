@@ -43,7 +43,10 @@ function isSelf(v: unknown): boolean {
     isObject(v) &&
     typeof v.level === "number" &&
     typeof v.xp === "number" &&
-    isObject(v.stats) &&
+    // Contrat 2.7 : attributs et stats dérivées.
+    isObject(v.attributes) &&
+    isObject(v.derived) &&
+    typeof v.unspentPoints === "number" &&
     isObject(v.autoCombat) &&
     isObject(v.autoCombat.config) &&
     isObject(v.equipment) &&
@@ -141,8 +144,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       break;
     case "event":
       if (typeof data.kind !== "string") return null;
-      // `skill` n'a pas de `target` obligatoire (peut être null) mais a toujours une source.
-      if (data.kind === "skill" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
+      // `skill` et `cast` n'ont pas de `target` obligatoire (peut être null) mais ont toujours une source.
+      if (data.kind === "skill" || data.kind === "cast" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
       break;
     case "pong":
       if (typeof data.clientTime !== "number") return null;

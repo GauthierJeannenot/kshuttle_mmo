@@ -1,6 +1,6 @@
-/** Cadre du joueur : nom, rôle, niveau, PV, XP, monnaies, points à répartir. */
+/** Cadre du joueur : nom, rôle, niveau, PV, XP, monnaies, points à répartir, renforts, incantation, assis. */
 import type { EntityState, SelfState, SkillInfo } from "../../../shared/protocol";
-import { BUILD_LABELS, STAT_LABELS } from "../game/labels";
+import { BUILD_LABELS, formatStat } from "../game/labels";
 import { el } from "./dom";
 import { Memo } from "./window";
 
@@ -45,10 +45,15 @@ export class PlayerFrame {
     const active = me && serverNow !== null ? me.buffs.filter((b) => b.until > serverNow) : [];
     const hots = me && serverNow !== null ? (me.hots ?? []).filter((h) => h.until > serverNow) : [];
     const skillName = (id: string) => skills.find((s) => s.id === id)?.name ?? id;
+    const casting = me?.casting && serverNow !== null && me.casting.until > serverNow ? me.casting : null;
     this.buffs.replaceChildren(
+      ...(casting
+        ? [el("span", { className: "buff cast", title: "Incantation en cours (se déplacer l'annule)" }, `✶ ${skillName(casting.skill)} · ${((casting.until - serverNow!) / 1000).toFixed(1)} s`)]
+        : []),
+      ...(me?.sitting ? [el("span", { className: "buff sit", title: "Assis : régénération doublée (V pour se relever)" }, "Assis")] : []),
       ...active.map((b) => {
         const left = Math.ceil((b.until - serverNow!) / 1000);
-        return el("span", { className: "buff", title: `${skillName(b.skill)} : +${b.amount} ${STAT_LABELS[b.stat]}` }, `+${b.amount} ${STAT_LABELS[b.stat]} · ${left} s`);
+        return el("span", { className: "buff", title: `${skillName(b.skill)} : ${formatStat(b.stat, b.amount)}` }, `${formatStat(b.stat, b.amount)} · ${left} s`);
       }),
       ...hots.map((h) => {
         const left = Math.ceil((h.until - serverNow!) / 1000);
@@ -60,7 +65,7 @@ export class PlayerFrame {
   update(me: SelfState | null, entity: EntityState | undefined, name: string, skills: readonly SkillInfo[] = [], serverNow: number | null = null): void {
     this.updateBuffs(me, skills, serverNow);
     const hp = entity?.hp ?? 0;
-    const maxHp = entity?.maxHp ?? me?.stats.maxHp ?? 0;
+    const maxHp = entity?.maxHp ?? me?.derived.maxHp ?? 0;
     const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.build, hp, maxHp, name]);
     if (!this.memo.changed(sig)) return;
     this.name.textContent = me ? `${name} · ${BUILD_LABELS[me.build]}` : name;
