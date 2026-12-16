@@ -105,7 +105,7 @@ describe("partage d'une victoire en groupe", () => {
     const pm = new PartyManager();
     const world = new World(zone, { rng, partyOf: (id) => pm.partyOf(id)?.members ?? null });
     const add = (id: number) =>
-      world.addPlayer({ characterId: id, name: `J${id}`, data: newCharacterData("t", zone.playerSpawn, "striker") });
+      world.addPlayer({ characterId: id, name: `J${id}`, data: newCharacterData("t", zone.playerSpawn, "hunter") });
     const [a, b, c] = [add(1), add(2), add(3)];
     const wight = world.allMonsters()[0] as Monster;
     const group = (...ids: string[]) => {

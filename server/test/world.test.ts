@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { LIMITS, type Role } from "../../shared/protocol.ts";
+import { LIMITS, type Build } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import { createItem, newCharacterData } from "../src/character.ts";
 import { huntInfo } from "../src/content/hunts.ts";
@@ -22,16 +22,16 @@ const MAP = [
 const SPAWNS = { w: "moss_wight", b: "rime_boar" };
 const zone = zoneFromMap("t", "Test", MAP, SPAWNS);
 
-function setup(options: { role?: Role; rng?: () => number; monsters?: boolean } = {}) {
+function setup(options: { role?: Build; rng?: () => number; monsters?: boolean } = {}) {
   // Aléa fixe à 0,1 : les monstres restent immobiles (pause d'errance) et rien n'est lâché
   // sauf les entrées de chance > 0,1.
   const world = new World(zone, { rng: options.rng ?? (() => 0.1), spawnMonsters: options.monsters ?? true });
-  const p = addPlayer(world, 1, options.role ?? "striker");
+  const p = addPlayer(world, 1, options.role ?? "hunter");
   const [wight, boar] = world.allMonsters() as [Monster, Monster];
   return { world, p, wight, boar };
 }
 
-function addPlayer(world: World, id: number, role: Role = "striker") {
+function addPlayer(world: World, id: number, role: Build = "hunter") {
   return world.addPlayer({ characterId: id, name: `J${id}`, data: newCharacterData("t", zone.playerSpawn, role) });
 }
 
@@ -170,18 +170,22 @@ describe("compétences", () => {
   });
 
   it("soin et renfort du soutien, sur soi ou un allié", () => {
-    const { world, p } = setup({ role: "support", monsters: false });
-    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4));
-    const ally = addPlayer(world, 2, "guardian");
+    const { world, p } = setup({ role: "volva", monsters: false });
+    let xp = 0;
+    for (let l = 1; l < 8; l++) xp += xpToNext(l);
+    world.grantXp(p, xp);
+    const ally = addPlayer(world, 2, "bulwark");
     ally.hp = 50;
     assert.equal(world.useSkill(p.id, "eir_breath", ally.id), "ok");
     assert.ok(ally.hp > 50);
     ticks(world, 20);
-    const def = world.effectiveStats(p).defense;
-    assert.equal(world.useSkill(p.id, "warding_rune", null), "ok");
-    assert.ok(world.effectiveStats(p).defense > def);
-    ticks(world, 20 * 13);
-    assert.equal(world.effectiveStats(p).defense, def, "le renfort expire");
+    const atk = world.effectiveStats(p).attack;
+    const allyAtk = world.effectiveStats(ally).attack;
+    assert.equal(world.useSkill(p.id, "battle_chant", null), "ok");
+    assert.ok(world.effectiveStats(p).attack > atk);
+    assert.ok(world.effectiveStats(ally).attack > allyAtk, "chant de zone : l'allié proche aussi");
+    ticks(world, 20 * 16);
+    assert.equal(world.effectiveStats(p).attack, atk, "le renfort expire");
   });
 });
 
@@ -255,7 +259,7 @@ describe("combat automatique", () => {
 
   it("use_skill manuel passe avant l'ordre de l'auto", () => {
     const { world, p, wight } = setup({ monsters: true });
-    world.grantXp(p, xpToNext(1) + xpToNext(2));
+    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3));
     world.setAutoEnabled(p.id, true);
     world.setAutoConfig(p.id, { skillOrder: ["ash_arrow"], targets: "all", potionBelowPct: null });
     assert.equal(world.useSkill(p.id, "frost_volley", wight.id), "ok");
@@ -264,13 +268,13 @@ describe("combat automatique", () => {
   });
 
   it("le soutien en auto soigne un allié blessé", () => {
-    const { world, p } = setup({ role: "support", monsters: false });
+    const { world, p } = setup({ role: "volva", monsters: false });
     world.grantXp(p, xpToNext(1) + xpToNext(2));
     const ally = addPlayer(world, 2);
     ally.hp = 20;
     ally.lastDamagedAt = world.time + 100; // pas de régénération pendant le test
     world.setAutoEnabled(p.id, true);
-    world.step();
+    ticks(world, 25);
     assert.ok(world.drainEvents().some((e) => e.kind === "heal" && e.target === ally.id));
   });
 });
@@ -362,26 +366,29 @@ describe("attribution, XP et butin", () => {
     assert.equal(m.taggedBy, p.id);
     const me = snap.find((e) => e.id === p.id)!;
     assert.equal(me.role, "striker");
+    assert.equal(me.build, "hunter");
     assert.equal(me.level, 1);
   });
 });
 
 describe("contrat 2.1", () => {
-  it("set_role : refusé en combat, accepté 5 s après la dernière frappe ; stats et renforts recalculés", () => {
+  it("set_build : refusé en combat, accepté 5 s après la dernière frappe ; stats et renforts recalculés", () => {
     const { world, p, wight } = setup();
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     assert.equal(world.selfState(p, 0).inCombat, true);
-    assert.equal(world.setRole(p.id, "guardian"), "in_combat");
+    assert.equal(world.setBuild(p.id, "bulwark"), "in_combat");
     // Le monstre est loin d'être mort : on l'écarte pour qu'il ne riposte plus.
     world.removePlayer(p.id);
     const q = world.addPlayer({ characterId: 1, name: "J1", data: p.data });
     q.lastAttackAt = world.time;
     ticks(world, 5 * 20 - 2);
-    assert.equal(world.setRole(q.id, "guardian"), "in_combat");
+    assert.equal(world.setBuild(q.id, "bulwark"), "in_combat");
     ticks(world, 3);
-    assert.equal(world.setRole(q.id, "guardian"), "ok");
-    assert.equal(q.data.role, "guardian");
-    assert.equal(world.selfState(q, 0).role, "guardian");
+    assert.equal(world.setBuild(q.id, "bulwark"), "ok");
+    assert.equal(q.data.build, "bulwark");
+    const self = world.selfState(q, 0);
+    assert.equal(self.role, "guardian");
+    assert.equal(self.build, "bulwark");
     assert.ok(q.stats.maxHp > 0);
   });
 
@@ -407,7 +414,9 @@ describe("contrat 2.1", () => {
     const s = world.selfState(p, 1_000_000);
     assert.equal(s.autoCombat.target, wight.id);
     assert.ok(s.globalCooldownUntil > 1_000_000 && s.globalCooldownUntil <= 1_000_500);
-    world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4));
+    let xp = 0;
+    for (let l = 1; l < 8; l++) xp += xpToNext(l);
+    world.grantXp(p, xp);
     assert.equal(world.assignPoints(p.id, "attack", 2), "ok");
     world.setAutoEnabled(p.id, false);
     ticks(world, 30);

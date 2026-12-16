@@ -44,12 +44,15 @@ describe("passerelle WebSocket", () => {
     assert.ok(welcome.token.length >= 32);
     assert.equal(welcome.zone.id, "town");
     assert.equal(welcome.zone.tiles.length, welcome.zone.height);
-    assert.equal(welcome.skills.length, 12);
+    assert.equal(welcome.skills.length, 30);
     for (const role of ["guardian", "striker", "support"]) {
-      assert.equal(welcome.skills.filter((s) => s.role === role).length, 4);
+      // 2 compétences de tronc commun + 4 par build.
+      assert.equal(welcome.skills.filter((s) => s.role === role).length, 10);
+      assert.equal(welcome.skills.filter((s) => s.role === role && s.build === null).length, 2);
     }
     assert.equal(welcome.self.level, 1);
     assert.equal(welcome.self.role, "striker");
+    assert.equal(welcome.self.build, "hunter");
     assert.ok(welcome.self.xpToNext > 0);
     assert.deepEqual(welcome.self.autoCombat, {
       enabled: false,
@@ -139,13 +142,13 @@ describe("passerelle WebSocket", () => {
     assert.equal(r4.reason, "invalid_target");
   });
 
-  it("set_role : change le rôle et renvoie self ; rôle inconnu = bad_message", async () => {
+  it("set_build : change le build et le rôle et renvoie self ; build inconnu = bad_message", async () => {
     const { c } = await join("Sigrun");
-    c.send({ t: "set_role", role: "support" });
-    const self = await c.waitFor((m): m is Extract<ServerMessage, { t: "self" }> => m.t === "self" && m.self.role === "support");
+    c.send({ t: "set_build", build: "valkyrie" });
+    const self = await c.waitFor((m): m is Extract<ServerMessage, { t: "self" }> => m.t === "self" && m.self.build === "valkyrie");
     assert.equal(self.self.role, "support");
     const before = c.received.length;
-    c.sendRaw(JSON.stringify({ t: "set_role", role: "pirate" }));
+    c.sendRaw(JSON.stringify({ t: "set_build", build: "pirate" }));
     assert.equal((await c.waitFor(is("error"), { fromIndex: before })).code, "bad_message");
   });
 

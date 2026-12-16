@@ -6,12 +6,12 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { addItems, addXp, assignPoints, createItem, equip, newCharacterData } from "../src/character.ts";
+import { addItems, addXp, assignPoints, createItem, equip, newCharacterData, switchBuild } from "../src/character.ts";
 import { MIGRATIONS } from "../src/migrations.ts";
 import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
 
 function richCharacter() {
-  const c = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian");
+  const c = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "bulwark");
   addXp(c, 500);
   assignPoints(c, "defense", 2);
   const blade = createItem("ash_blade", { rarity: "uncommon", rng: () => 0.5 });
@@ -35,6 +35,10 @@ function richCharacter() {
     ],
   };
   c.autoCombat = { enabled: true, config: { skillOrder: ["shield_bash"], targets: ["moss_wight"], potionBelowPct: 25 } };
+  // Second build : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
+  switchBuild(c, "thunder");
+  assignPoints(c, "attack", 1);
+  c.autoCombat.config.skillOrder = ["thunder_hammer"];
   return c;
 }
 
@@ -43,17 +47,20 @@ describe("persistance : conversion des objets", () => {
     const c = richCharacter();
     const rows = itemsToRows(c);
     assert.equal(rows.length, 7);
-    assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 1);
+    // La lame n'est portée que par le Rempart, build inactif : garde-robe.
+    assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 0);
+    assert.equal(rows.filter((r) => r.worn).length, 1);
     assert.equal(rows.filter((r) => r.in_storage).length, 2);
     const back = rowsToItems(JSON.parse(JSON.stringify(rows)));
     assert.deepEqual(back.inventory, c.inventory);
     assert.deepEqual(back.equipment, c.equipment);
     assert.deepEqual(back.storage, c.storage);
+    assert.deepEqual(back.wardrobe, c.wardrobe);
   });
 
   it("un objet dont la définition a disparu est ignoré", () => {
-    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false }]);
-    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [] });
+    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false, worn: false }]);
+    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [], wardrobe: [] });
   });
 
   it("migrations numérotées sans trou ni doublon", () => {
@@ -67,7 +74,7 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
   it("crée, retrouve par jeton et sauvegarde un personnage complet", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {
-      const initial = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "striker");
+      const initial = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "hunter");
       const { record, token } = await store.create("Testeur", initial);
       assert.deepEqual(await store.findByToken(token), record);
 

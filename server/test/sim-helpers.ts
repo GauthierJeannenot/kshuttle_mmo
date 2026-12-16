@@ -3,7 +3,7 @@
  * à son niveau, comme le ferait un joueur réel (la sélection de monstres change souvent).
  */
 
-import type { ItemDefId, ItemInstance, MonsterTypeId, Role, StatName, ZoneId } from "../../shared/protocol.ts";
+import type { Build, ItemDefId, ItemInstance, MonsterTypeId, StatName, ZoneId } from "../../shared/protocol.ts";
 import { addXp, createItem, newCharacterData } from "../src/character.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { ZONES } from "../src/content/zones.ts";
@@ -44,8 +44,8 @@ export interface BotOptions {
 }
 
 /** Statistique principale d'un rôle (où vont les points). */
-export function mainStat(role: Role): StatName {
-  return role === "support" ? "power" : "attack";
+export function mainStat(build: Build): StatName {
+  return build === "runecaster" || build === "volva" ? "power" : "attack";
 }
 
 /** Valeur grossière d'un objet pour le bot : somme des statistiques, PV comptés pour 1/6. */
@@ -55,7 +55,7 @@ function itemScore(item: ItemInstance | undefined): number {
 }
 
 /** Simule un joueur seul en auto-combat pendant `minutes` minutes de jeu. */
-export function runBot(role: Role, minutes: number, seedOrOptions: number | BotOptions = 1): BotRun {
+export function runBot(role: Build, minutes: number, seedOrOptions: number | BotOptions = 1): BotRun {
   const opts: BotOptions = typeof seedOrOptions === "number" ? { seed: seedOrOptions } : seedOrOptions;
   let s = opts.seed ?? 1;
   const rng = () => {

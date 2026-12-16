@@ -21,7 +21,7 @@ const NOW = Date.UTC(2026, 11, 16, 17, 0, 0);
 
 function setup(options: { level?: number; now?: () => number } = {}) {
   const world = new World(town, { rng: () => 0.1, now: options.now ?? (() => NOW) });
-  const data = newCharacterData("town", town.playerSpawn, "striker");
+  const data = newCharacterData("town", town.playerSpawn, "hunter");
   data.level = options.level ?? 1;
   const p = world.addPlayer({ characterId: 1, name: "J1", data });
   return { world, p };
@@ -47,7 +47,7 @@ describe("ville Askheimr", () => {
 
 describe("coffre", () => {
   it("dépôt partiel d'une pile, fusion, reprise ; un objet inconnu est refusé", () => {
-    const c = newCharacterData("town", town.playerSpawn, "striker");
+    const c = newCharacterData("town", town.playerSpawn, "hunter");
     const tusks = createItem("rime_tusk", { quantity: 10 });
     c.inventory.push(tusks);
     assert.equal(depositItem(c, tusks.uid, 4), "ok");
@@ -66,7 +66,7 @@ describe("coffre", () => {
   });
 
   it("coffre plein : storage_full ; inventaire plein : inventory_full", () => {
-    const c = newCharacterData("town", town.playerSpawn, "striker");
+    const c = newCharacterData("town", town.playerSpawn, "hunter");
     for (let i = 0; i < config.player.storageSlots; i++) c.storage.push(createItem("moss_hood"));
     const hood = createItem("moss_hood");
     c.inventory.push(hood);
@@ -123,7 +123,7 @@ describe("quêtes journalières", () => {
   });
 
   it("données d'office une fois par jour ; seules les victoires du bon type comptent, jusqu'à la cible", () => {
-    const c = newCharacterData("town", town.playerSpawn, "striker");
+    const c = newCharacterData("town", town.playerSpawn, "hunter");
     c.level = 5;
     assert.ok(ensureQuests(c, NOW));
     assert.equal(c.quests.list.length, DAILY_QUESTS.perDay);

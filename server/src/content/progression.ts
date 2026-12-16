@@ -5,7 +5,7 @@
  * cible quand le niveau monte (vérifié par `test/balance.test.ts`).
  */
 
-import type { Role, StatName } from "../../../shared/protocol.ts";
+import type { Build, Role, StatName } from "../../../shared/protocol.ts";
 
 /** Niveau maximum au lancement (document de pilotage : environ 30). */
 export const MAX_LEVEL = 30;
@@ -42,7 +42,7 @@ export function xpFactor(playerLevel: number, monsterLevel: number): number {
   return Math.max(0.1, 1 - 0.2 * (diff - 2));
 }
 
-interface RoleGrowth {
+interface BuildGrowth {
   /** Statistiques au niveau 1, sans point ni équipement. */
   base: Record<StatName, number>;
   /** Gain par niveau au-delà du premier. */
@@ -50,35 +50,62 @@ interface RoleGrowth {
 }
 
 /**
- * Statistiques des rôles. Le gardien a plus de PV et de défense, l'attaquant plus de
- * dégâts, le soutien soigne et renforce.
+ * Statistiques des builds : proches de celles de leur rôle, décalées vers la statistique du build.
+ * Le gardien a plus de PV et de défense, l'attaquant plus de dégâts, le soutien soigne et renforce.
  * - `attack` : dégâts des compétences physiques ;
  * - `power` : dégâts des compétences de seiðr (magie) ;
- * - `heal` : puissance des soins ;
+ * - `heal` : puissance des soins, et dégâts sacrés de la Valkyrie ;
  * - `defense` : réduit les dégâts reçus (voir `mitigate` dans `world.ts`).
  */
-export const ROLE_GROWTH: Record<Role, RoleGrowth> = {
-  guardian: {
-    base: { maxHp: 150, attack: 11, defense: 8, power: 4, heal: 4 },
-    perLevel: { maxHp: 18, attack: 1.6, defense: 1.5, power: 0.8, heal: 0.8 },
+export const BUILD_GROWTH: Record<Build, BuildGrowth> = {
+  // Rempart : encore plus de défense et de PV, moins d'attaque.
+  bulwark: {
+    base: { maxHp: 160, attack: 10, defense: 9, power: 4, heal: 5 },
+    perLevel: { maxHp: 19, attack: 1.4, defense: 1.7, power: 0.7, heal: 0.9 },
   },
-  striker: {
-    base: { maxHp: 105, attack: 12, defense: 4, power: 8, heal: 3 },
-    perLevel: { maxHp: 12, attack: 1.9, defense: 0.8, power: 1.5, heal: 0.5 },
+  // Fils du tonnerre : un peu moins résistant, plus de puissance pour la foudre.
+  thunder: {
+    base: { maxHp: 150, attack: 11, defense: 7, power: 6, heal: 4 },
+    perLevel: { maxHp: 18, attack: 1.6, defense: 1.4, power: 1.2, heal: 0.7 },
   },
-  support: {
-    base: { maxHp: 115, attack: 8, defense: 5, power: 11, heal: 12 },
-    perLevel: { maxHp: 13, attack: 1.2, defense: 1, power: 2, heal: 2.2 },
+  // Chasseur d'Ullr : attaque physique.
+  hunter: {
+    base: { maxHp: 110, attack: 13, defense: 5, power: 6, heal: 3 },
+    perLevel: { maxHp: 14, attack: 2, defense: 1.1, power: 1.1, heal: 0.5 },
+  },
+  // Runiste : puissance magique.
+  runecaster: {
+    base: { maxHp: 115, attack: 7, defense: 5, power: 13, heal: 3 },
+    perLevel: { maxHp: 15, attack: 1.1, defense: 1.3, power: 2.2, heal: 0.5 },
+  },
+  // Völva : soin.
+  volva: {
+    base: { maxHp: 115, attack: 7, defense: 5, power: 10, heal: 13 },
+    perLevel: { maxHp: 13, attack: 1, defense: 1, power: 1.8, heal: 2.4 },
+  },
+  // Valkyrie : mêlée, plus de PV, d'attaque et de défense, soin qui nourrit ses frappes sacrées.
+  valkyrie: {
+    base: { maxHp: 130, attack: 11, defense: 7, power: 5, heal: 10 },
+    perLevel: { maxHp: 15, attack: 1.6, defense: 1.3, power: 0.8, heal: 1.8 },
   },
 };
 
-/** Statistiques d'un rôle à un niveau, sans points ni équipement, arrondies. */
-export function roleStats(role: Role, level: number): Record<StatName, number> {
-  const g = ROLE_GROWTH[role];
+/** Statistiques d'un build à un niveau, sans points ni équipement, arrondies. */
+export function buildStats(build: Build, level: number): Record<StatName, number> {
+  const g = BUILD_GROWTH[build];
   const out = {} as Record<StatName, number>;
   for (const s of STAT_NAMES) out[s] = Math.round(g.base[s] + g.perLevel[s] * (level - 1));
   return out;
 }
 
-/** Rôle des nouveaux personnages, tant que le contrat ne permet pas d'en changer (voir NOTES-PROTOCOLE.md). */
-export const DEFAULT_ROLE: Role = "striker";
+/** Les deux builds de chaque rôle ; le premier est celui par défaut. */
+export const ROLE_BUILDS: Record<Role, readonly [Build, Build]> = {
+  guardian: ["bulwark", "thunder"],
+  striker: ["hunter", "runecaster"],
+  support: ["volva", "valkyrie"],
+};
+
+export const BUILDS: readonly Build[] = ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"];
+
+/** Build des nouveaux personnages. */
+export const DEFAULT_BUILD: Build = "hunter";

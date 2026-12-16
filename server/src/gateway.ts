@@ -5,6 +5,7 @@
 
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import {
+  BUILD_ROLE,
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
@@ -19,7 +20,7 @@ import {
 } from "../../shared/protocol.ts";
 import { newCharacterData } from "./character.ts";
 import { config } from "./config.ts";
-import { DEFAULT_ROLE, STAT_PER_POINT } from "./content/progression.ts";
+import { DEFAULT_BUILD, STAT_PER_POINT } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
@@ -391,7 +392,7 @@ export class GameServer {
     let token = msg.token;
     if (!record) {
       // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
-      const created = await this.store.create(msg.name, newCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_ROLE));
+      const created = await this.store.create(msg.name, newCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
       record = created.record;
       token = created.token;
     }
@@ -472,8 +473,8 @@ export class GameServer {
       case "assign_points":
         reply("assign_points", w.assignPoints(player.id, msg.stat, msg.points));
         return;
-      case "set_role":
-        reply("set_role", w.setRole(player.id, msg.role));
+      case "set_build":
+        reply("set_build", w.setBuild(player.id, msg.build));
         return;
       case "use_item":
         reply("use_item", w.useItem(player.id, msg.item));
@@ -613,7 +614,8 @@ export class GameServer {
         id: p.id,
         name: p.name,
         level: p.data.level,
-        role: p.data.role,
+        role: BUILD_ROLE[p.data.build],
+        build: p.data.build,
         zone: s.world.zone.info.id,
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
         maxHp: s.world.effectiveStats(p).maxHp,
