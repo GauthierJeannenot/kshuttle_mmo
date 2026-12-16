@@ -20,6 +20,7 @@ import {
   type Rarity,
   type StatKey,
   JOB_WEAPONS,
+  type StatusAilment,
 } from "../../shared/protocol.ts";
 import { ITEMS_BY_ID, equipmentDef, type EquipmentDef, type SoulDef } from "./content/items.ts";
 import { baseMaterials, type RecipeDef } from "./content/recipes.ts";
@@ -307,10 +308,14 @@ export interface WornSoulEffects {
   reduceFromRace: Record<string, number>;
   reduceFromElement: Record<string, number>;
   grantSkills: Array<{ skill: string; level: number }>;
+  /** Réduction de chance de subir chaque état, en % (contrat 2.12). */
+  resist: Partial<Record<StatusAilment, number>>;
+  /** États infligés en attaquant ou à l'attaquant quand on est frappé (contrat 2.12). */
+  inflict: Array<{ ailment: StatusAilment; chancePct: number; on: "attack" | "hit_taken" }>;
 }
 
 export function wornSoulEffects(items: readonly ItemInstance[]): WornSoulEffects {
-  const out: WornSoulEffects = { hpRegenPct: 0, slowImmune: false, damageVsRace: {}, damageVsElement: {}, reduceFromRace: {}, reduceFromElement: {}, grantSkills: [] };
+  const out: WornSoulEffects = { hpRegenPct: 0, slowImmune: false, damageVsRace: {}, damageVsElement: {}, reduceFromRace: {}, reduceFromElement: {}, grantSkills: [], resist: {}, inflict: [] };
   const add = (into: Record<string, number>, from?: Record<string, number>) => {
     for (const [k, v] of Object.entries(from ?? {})) into[k] = (into[k] ?? 0) + v;
   };
@@ -326,6 +331,8 @@ export function wornSoulEffects(items: readonly ItemInstance[]): WornSoulEffects
       add(out.reduceFromRace, e.reduceFromRace);
       add(out.reduceFromElement, e.reduceFromElement);
       if (e.grantSkill) out.grantSkills.push({ ...e.grantSkill });
+      if (e.resist) out.resist[e.resist.ailment] = (out.resist[e.resist.ailment] ?? 0) + e.resist.pct;
+      if (e.inflict) out.inflict.push({ ...e.inflict });
     }
   }
   return out;

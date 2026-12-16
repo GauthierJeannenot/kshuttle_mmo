@@ -24,7 +24,7 @@ import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
 import { AutoCombatModel } from "./autocombat";
 import { WallClock } from "./clock";
 import { displayName, gainedItems } from "./inventory";
-import { formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
+import { AILMENT_TEXT, formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
@@ -568,6 +568,11 @@ export class GameState {
       }
       case "blocked":
         this.addFloaterAt(msg.target, "miss", "Bloqué", now);
+        break;
+      case "ailment":
+        // Effet d'état (contrat 2.12) : son nom au-dessus de l'entité quand il commence.
+        if (msg.on) this.addFloaterAt(msg.target, "miss", `${AILMENT_TEXT[msg.ailment]} !`, now);
+        else if (msg.target === this.you) this.addFloaterAt(msg.target, "heal", `${AILMENT_TEXT[msg.ailment]} : fini`, now);
         break;
     }
   }

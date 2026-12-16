@@ -10,7 +10,7 @@
  * Valeur de référence (`value`) : prix de Ragnarok ÷ 20 (1 ◉ ≈ 20 zénys) ; le recyclage en rend la moitié.
  */
 
-import { JOB_WEAPONS, JOBS, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type WeaponType } from "../../../shared/protocol.ts";
+import { JOB_WEAPONS, JOBS, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type StatusAilment, type WeaponType } from "../../../shared/protocol.ts";
 
 interface BaseDef {
   id: ItemDefId;
@@ -47,9 +47,9 @@ export interface SoulEffect {
   /** Compétence connue tant que l'âme est portée. */
   grantSkill?: { skill: string; level: number };
   /** Chance d'infliger un état en attaquant (`attack`) ou à l'attaquant quand on est frappé (`hit_taken`), en %. */
-  inflict?: { ailment: string; chancePct: number; on: "attack" | "hit_taken" };
+  inflict?: { ailment: StatusAilment; chancePct: number; on: "attack" | "hit_taken" };
   /** Réduction de la chance de subir un état, en %. */
-  resist?: { ailment: string; pct: number };
+  resist?: { ailment: StatusAilment; pct: number };
 }
 
 export interface SoulDef extends BaseDef {
@@ -77,13 +77,17 @@ export interface EquipmentDef extends BaseDef {
   slots: number;
 }
 
-/** Potion de soin : rend `heal` PV d'un coup. Recharge commune à toutes les potions. */
+/**
+ * Potion : rend `heal` PV d'un coup et soigne les états `cures` (contrat 2.12). Recharge commune à toutes les potions.
+ */
 export interface ConsumableDef extends BaseDef {
   kind: "consumable";
   rarity: Rarity;
   heal: number;
   /** Niveau requis pour la boire. */
   minLevel: number;
+  /** États soignés (potions d'état de Ragnarok). */
+  cures?: StatusAilment[];
 }
 
 export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
@@ -94,8 +98,19 @@ export const POTION_COOLDOWN_MS = 10_000;
 /** Texte d'aide d'un consommable, affiché dans la boutique et l'inventaire. */
 export function consumableDescription(def: ConsumableDef): string {
   const level = def.minLevel > 1 ? ` Niveau ${def.minLevel} requis.` : "";
-  return `Rend ${def.heal} PV.${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
+  const parts: string[] = [];
+  if (def.heal > 0) parts.push(`Rend ${def.heal} PV.`);
+  if (def.cures?.length) parts.push(`Soigne : ${def.cures.map((a) => CURE_NAMES[a]).join(", ")}.`);
+  return `${parts.join(" ")}${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
 }
+
+const CURE_NAMES: Partial<Record<StatusAilment, string>> = {
+  poison: "poison",
+  silence: "silence",
+  blind: "cécité",
+  confusion: "confusion",
+  curse: "malédiction",
+};
 
 /** Zone d'un palier : 1 et 2 → Járnviðr, 3 → Hrímheiðr, 4 → Niðafjöll. */
 export function tierZone(tier: number): 1 | 2 | 3 {
@@ -262,6 +277,11 @@ export const ITEMS: ItemDef[] = [
   { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 100, minLevel: 1, value: 10 },
   { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 250, minLevel: 10, value: 40 },
   { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 500, minLevel: 20, value: 90 },
+  // Potions d'état (contrat 2.12), prix de Ragnarok ÷ 20.
+  { id: "angelica_sprig", name: "Brin d'angélique", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["poison"] }, // Green Herb
+  { id: "sage_infusion", name: "Infusion de sauge", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 2, cures: ["poison", "silence", "blind", "confusion"] }, // Green Potion
+  { id: "urd_water", name: "Eau de la source d'Urd", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["curse"] }, // Holy Water
+  { id: "eir_elixir", name: "Élixir d'Eir", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 25, cures: ["poison", "silence", "blind", "confusion", "curse"] }, // Panacea
 
   // --- Âmes (cartes de Ragnarok des monstres modèles) ------------------------
   soul("soul_moss_wight", "Âme de vættelin des mousses", "rare", "armor", { bonus: { luk: 2, perfectDodge: 10 } }, "Armure : CHA +2, esquive parfaite +1 %."), // Poring

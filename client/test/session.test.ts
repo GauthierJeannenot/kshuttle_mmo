@@ -249,13 +249,13 @@ describe("auto-combat", () => {
     expect(sender.last("auto_config")?.config.targets).toBe("all");
     session.toggleAutoTarget("imp");
     session.targetAllMonsters();
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] });
   });
 
   it("configuration : seuil de potion borné à 1–99", () => {
     const { sender, session } = readySession();
-    session.setAutoConfig({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 150, restBelowPct: 50, hunt: { mode: "zone" } });
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 99, restBelowPct: 50, hunt: { mode: "zone" } });
+    session.setAutoConfig({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 150, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 99, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] });
   });
 
   it("refus du serveur : retour à l'état serveur", () => {
@@ -327,7 +327,7 @@ describe("objets, attributs et chat", () => {
     session.useSkill("oak");
     session.toggleAuto();
     session.toggleAutoTarget("imp");
-    session.setAutoConfig({ skillOrder: ["strike"], supportOrder: [], targets: ["imp"], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" } });
+    session.setAutoConfig({ skillOrder: ["strike"], supportOrder: [], targets: ["imp"], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] });
     session.equip("it1");
     session.unequip("head_top");
     session.craft("eq_ash_sword", 1, "fire");

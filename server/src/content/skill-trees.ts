@@ -1045,7 +1045,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     range: SPELL_RANGE,
     cooldownMs: 2000,
     afterCastMs: 1000,
-    effects: () => [{ kind: "cure" }],
+    // Cure de Ragnarok : silence, cécité, confusion.
+    effects: () => [{ kind: "cure", ailments: ["silence", "blind", "confusion"] }],
   },
   {
     // Holy Light
@@ -1523,8 +1524,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     requires: { viper_bite: 3 },
     range: SPELL_RANGE,
     cooldownMs: 2000,
-    effects: () => [{ kind: "cure" }],
-    note: "Soigne le poison.",
+    effects: () => [{ kind: "cure", ailments: ["poison"] }],
   },
   {
     // Sand Attack
@@ -1929,7 +1929,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     afterCastMs: 1000,
     effects: (lv) => [
       { kind: "damage", type: "physical", pct: 100 + 40 * lv, ignoreDef: true, hitPct: 100 },
-      { kind: "ailment", ailment: "bleed", chancePct: 3 * lv, durationMs: 120_000 },
+      { kind: "ailment", ailment: "bleeding", chancePct: 3 * lv, durationMs: 120_000 },
     ],
   },
   {

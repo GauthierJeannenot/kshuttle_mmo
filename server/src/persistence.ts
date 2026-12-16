@@ -9,6 +9,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import {
+  CURABLE_AILMENTS,
   ATTRIBUTE_MAX,
   FORGE_ELEMENT_STONES,
   ATTRIBUTE_MIN,
@@ -20,6 +21,7 @@ import {
   JOBS,
   MAX_JOB_LEVEL,
   type AutoCombatConfig,
+  type StatusAilment,
   type HuntArea,
   type Job,
   type SkillId,
@@ -229,7 +231,14 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
     potionBelowPct: raw.potionBelowPct === undefined ? def.potionBelowPct : raw.potionBelowPct,
     restBelowPct: raw.restBelowPct === undefined ? def.restBelowPct : raw.restBelowPct,
     hunt: parseHuntArea(raw.hunt),
+    cureAilments: parseCureAilments(raw.cureAilments, def.cureAilments),
   };
+}
+
+/** États soignés automatiquement : connus et soignables, sans doublon ; absent = la valeur par défaut. */
+export function parseCureAilments(raw: unknown, def: StatusAilment[]): StatusAilment[] {
+  if (!Array.isArray(raw)) return def;
+  return CURABLE_AILMENTS.filter((a) => raw.includes(a));
 }
 
 /** Barre ou liste de soutien relue : compétences connues du contenu, sans doublon, de quoi remplir les deux au plus. */

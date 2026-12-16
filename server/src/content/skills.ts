@@ -25,13 +25,15 @@ import {
   type SkillTree,
   type StatKey,
   type WeaponType,
+  type StatusAilment,
 } from "../../../shared/protocol.ts";
 import { MELEE_RANGE, SKILL_TREE_SOURCES } from "./skill-trees.ts";
 
 export { BOW_RANGE, MELEE_RANGE } from "./skill-trees.ts";
 
 /** États infligés aux monstres (le contrat 2.12 les complétera : affichage, résistances, soins). */
-export type Ailment = "stun" | "freeze" | "stone" | "sleep" | "root" | "blind" | "silence" | "poison" | "bleed";
+/** Effets d'état (contrat 2.12, `StatusAilment`). */
+export type Ailment = StatusAilment;
 
 /** États qui empêchent un monstre d'agir (et de bouger). `root` empêche seulement de bouger. */
 export const DISABLING_AILMENTS: readonly Ailment[] = ["stun", "freeze", "stone", "sleep"];
@@ -154,8 +156,8 @@ export type SkillEffect =
   | { kind: "devotion"; durationMs: number; range: number }
   /** Retire garde, accélération et renforts d'un monstre. */
   | { kind: "dispel"; chancePct: number }
-  /** Retire les états (contrat 2.12). */
-  | { kind: "cure" }
+  /** Retire ces états de l'allié (contrat 2.12). */
+  | { kind: "cure"; ailments: Ailment[] }
   /** Fonce jusqu'à la cible. */
   | { kind: "charge" }
   /** Lancer de potion : la potion la plus faible de l'inventaire soigne l'allié, `pct` % de son effet. */
@@ -369,7 +371,24 @@ const AILMENT_LABEL: Record<Ailment, string> = {
   blind: "aveugler",
   silence: "rendre muet",
   poison: "empoisonner",
-  bleed: "faire saigner",
+  bleeding: "faire saigner",
+  curse: "maudire",
+  confusion: "désorienter",
+};
+
+/** Nom des états, pour les textes d'aide. */
+export const AILMENT_NAME: Record<Ailment, string> = {
+  poison: "poison",
+  stun: "étourdissement",
+  freeze: "gel",
+  stone: "pétrification",
+  sleep: "sommeil",
+  curse: "malédiction",
+  silence: "silence",
+  blind: "cécité",
+  confusion: "confusion",
+  bleeding: "saignement",
+  root: "entraves",
 };
 
 const COMPANION_LABEL: Record<CompanionType, string> = {
@@ -546,7 +565,7 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
     case "dispel":
       return `${e.chancePct} % de chance de retirer garde, accélération et renforts de la cible.`;
     case "cure":
-      return "Retire certains états de l'allié (effets d'état, contrat 2.12).";
+      return `Soigne l'allié : ${e.ailments.map((a) => AILMENT_NAME[a]).join(", ")}.`;
     case "charge":
       return "Fonce jusqu'à la cible.";
     case "potion":

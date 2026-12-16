@@ -14,6 +14,7 @@ import {
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   AUTO_SKILL_SLOTS,
+  CURABLE_AILMENTS,
   SUPPORT_SKILL_SLOTS,
   BASE_CLASSES,
   ELEMENTS,
@@ -29,6 +30,7 @@ import {
   type Job,
   type Element,
   type EquipSlot,
+  type StatusAilment,
   type Vec2,
 } from "../../shared/protocol.ts";
 import { EQUIP_SLOTS } from "./character.ts";
@@ -142,7 +144,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt"]);
+  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -173,6 +175,10 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   }
   const hunt = parseHunt(v.hunt);
   if ("ok" in hunt) return hunt;
+  const cure = v.cureAilments;
+  if (!Array.isArray(cure) || !cure.every((a) => (CURABLE_AILMENTS as readonly unknown[]).includes(a)) || new Set(cure).size !== cure.length) {
+    return fail("config.cureAilments : liste sans doublon d'états soignables (CURABLE_AILMENTS)");
+  }
   return {
     skillOrder: [...(order as string[])],
     supportOrder: [...(support as string[])],
@@ -180,6 +186,7 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
     potionBelowPct: pct as number | null,
     restBelowPct: rest as number | null,
     hunt,
+    cureAilments: [...(cure as StatusAilment[])],
   };
 }
 

@@ -10,7 +10,7 @@
  * On garde les rapports : 1 tuile = `CELLS_PER_TILE` cases (décision du contrat 2.8).
  */
 
-import type { Element, ElementLevel, MonsterTypeId, Race, Size } from "../../../shared/protocol.ts";
+import type { Element, ElementLevel, MonsterTypeId, Race, Size, StatusAilment } from "../../../shared/protocol.ts";
 import { PLAYER_SPEED } from "../../../shared/simulation.ts";
 import { computeMonsterStats, type Attributes, type MonsterStats } from "../combat/stats.ts";
 
@@ -42,13 +42,13 @@ export interface MonsterSkill {
   /**
    * Effet :
    * - `attack` : frappe physique à `ratioPct` % de l'attaque, `hits` fois, de l'élément `element`
-   *   (absent = élément de l'attaque normale du monstre) ; `ailment` posé par le contrat 2.12 ;
+   *   (absent = élément de l'attaque normale du monstre) ; `ailment` : chance d'infliger l'état (avant résistance, durée de base `AILMENT_BASE_MS`) ;
    * - `cloak` : se camoufle jusqu'à sa prochaine attaque ;
    * - `guard` : bloque `blockPct` % des frappes au contact pendant `durationMs` ;
    * - `haste` : +`agi` AGI (donc FLEE) et +`speedPct` % de vitesse pendant `durationMs`.
    */
   effect:
-    | { kind: "attack"; ratioPct: number; hits: number; element?: Element; ailment?: { id: string; chancePct: number } }
+    | { kind: "attack"; ratioPct: number; hits: number; element?: Element; ailment?: { id: StatusAilment; chancePct: number } }
     | { kind: "cloak" }
     | { kind: "guard"; blockPct: number; durationMs: number }
     | { kind: "haste"; agi: number; speedPct: number; durationMs: number };
@@ -207,7 +207,7 @@ function elementalAttack(element: Element, lv: number, ratePermil: number, castM
  * Frappe qui inflige un état (poison, étourdissement, silence), chance de Ragnarok 50 % + 10 % par niveau
  * avant résistance. L'état lui-même est appliqué par le moteur d'états du contrat 2.12.
  */
-function ailmentAttack(id: string, ailment: string, lv: number, ratePermil: number, castMs: number): MonsterSkill {
+function ailmentAttack(id: string, ailment: StatusAilment, lv: number, ratePermil: number, castMs: number): MonsterSkill {
   return {
     id,
     effect: { kind: "attack", ratioPct: 100 * lv, hits: 1, ailment: { id: ailment, chancePct: 50 + 10 * lv } },
