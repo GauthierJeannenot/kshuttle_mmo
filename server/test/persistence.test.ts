@@ -50,7 +50,7 @@ function richCharacter() {
   };
   c.autoCombat = {
     enabled: true,
-    config: { skillOrder: ["shield_bash"], supportOrder: ["oak_wall"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40, hunt: { mode: "radius", tiles: 6 } },
+    config: { skillOrder: ["shield_bash"], supportOrder: ["oak_wall"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40, hunt: { mode: "radius", tiles: 6 }, cureAilments: [] },
   };
   // Seconde évolution : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
   evolve(c, "thunder");

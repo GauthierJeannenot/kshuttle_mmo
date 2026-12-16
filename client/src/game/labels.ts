@@ -2,9 +2,11 @@
  * Libellés français des valeurs du contrat (raisons de refus, statistiques, emplacements…).
  * Gardés hors de l'interface pour être testables et réutilisés partout.
  */
-import type { Attribute, BaseClass, EquipLocation, EquipSlot, Evolution, ItemInstance, Job, WeaponType, MonsterDebuff, Rarity, RejectReason, StatKey } from "../../../shared/protocol";
+import type { StatusAilment, ActiveAilment, Attribute, BaseClass, EquipLocation, EquipSlot, Evolution, ItemInstance, Job, WeaponType, MonsterDebuff, Rarity, RejectReason, StatKey } from "../../../shared/protocol";
 
 export const REJECT_TEXT: Record<RejectReason, string> = {
+  incapacitated: "Impossible : vous êtes hors d'état d'agir",
+  silenced: "Impossible : vous êtes réduit au silence",
   out_of_range: "Hors de portée",
   cooldown: "En recharge",
   invalid_target: "Cible invalide",
@@ -316,3 +318,38 @@ export const ZONE_SHORT_NAMES: Record<string, string> = {
   hrimheidr: "Hrímheiðr",
   nidafjoll: "Niðafjöll",
 };
+
+/** Noms des effets d'état (contrat 2.12). */
+export const AILMENT_TEXT: Record<StatusAilment, string> = {
+  poison: "Empoisonné",
+  stun: "Étourdi",
+  freeze: "Gelé",
+  stone: "Pétrifié",
+  sleep: "Endormi",
+  curse: "Maudit",
+  silence: "Muet",
+  blind: "Aveuglé",
+  confusion: "Confus",
+  bleeding: "Saigne",
+  root: "Entravé",
+};
+
+/** Noms courts des états pour les réglages (soin automatique). */
+export const AILMENT_NAME: Record<StatusAilment, string> = {
+  poison: "poison",
+  stun: "étourdissement",
+  freeze: "gel",
+  stone: "pétrification",
+  sleep: "sommeil",
+  curse: "malédiction",
+  silence: "silence",
+  blind: "cécité",
+  confusion: "confusion",
+  bleeding: "saignement",
+  root: "entraves",
+};
+
+/** États en cours, tels qu'affichés sous le nom d'une entité. */
+export function ailmentText(ailments: readonly ActiveAilment[] | undefined): string {
+  return (ailments ?? []).map((a) => AILMENT_TEXT[a.ailment]).join(" · ");
+}

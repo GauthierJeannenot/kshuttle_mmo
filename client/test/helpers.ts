@@ -95,7 +95,7 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     unspentPoints: 0,
     casting: null,
     sitting: false,
-    autoCombat: { enabled: false, config: { skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } }, target: null },
+    autoCombat: { enabled: false, config: { skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] }, target: null },
     equipment: {},
     wornElsewhere: [],
     cooldownsUntil: {},

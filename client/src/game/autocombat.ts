@@ -5,11 +5,11 @@
  * - `AutoCombatModel` : état affiché, avec modifications « optimistes » en attente de confirmation
  *   par le serveur (message `self`), pour que l'interface réagisse au clic sans attendre l'aller-retour.
  */
-import { AUTO_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SelfState, type SkillId } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, CURABLE_AILMENTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SelfState, type SkillId } from "../../../shared/protocol";
 import { PENDING_CONFIG_TIMEOUT_MS } from "../config";
 
 /** Le serveur propose 50 % pour s'asseoir (contrat 2.7). */
-export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" } };
+export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS] };
 
 export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
   return {
@@ -19,6 +19,7 @@ export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
     potionBelowPct: c.potionBelowPct,
     restBelowPct: c.restBelowPct,
     hunt: { ...c.hunt },
+    cureAilments: [...(c.cureAilments ?? CURABLE_AILMENTS)],
   };
 }
 
@@ -34,6 +35,9 @@ export function sameConfig(a: AutoCombatConfig, b: AutoCombatConfig): boolean {
   if (a.potionBelowPct !== b.potionBelowPct || a.restBelowPct !== b.restBelowPct) return false;
   if (!sameHunt(a.hunt ?? { mode: "zone" }, b.hunt ?? { mode: "zone" })) return false;
   if (!sameList(a.skillOrder, b.skillOrder) || !sameList(a.supportOrder ?? [], b.supportOrder ?? [])) return false;
+  const ca = new Set(a.cureAilments ?? []);
+  const cb = b.cureAilments ?? [];
+  if (ca.size !== cb.length || !cb.every((x) => ca.has(x))) return false;
   if (a.targets === "all" || b.targets === "all") return a.targets === b.targets;
   // L'ordre des types sélectionnés n'a pas de sens : on compare des ensembles.
   if (a.targets.length !== b.targets.length) return false;

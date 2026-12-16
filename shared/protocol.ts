@@ -1,5 +1,11 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.11 (`PROTOCOL_VERSION` 13).
+ * Contrat de protocole client <-> serveur — version 2.12 (`PROTOCOL_VERSION` 14).
+ *
+ * Nouveautés de la 2.12 : effets d'état de Ragnarok pre-renewal (`StatusAilment`, `STATUS_AILMENTS`,
+ * `AILMENT_BASE_MS`, `CURABLE_AILMENTS`), états actifs des joueurs et des monstres (`EntityState.ailments`,
+ * `ActiveAilment`), événement `ailment` (début et fin), dégâts d'un état (`damage.ailment`), soin automatique
+ * des états par potion (`AutoCombatConfig.cureAilments`), refus `incapacitated` et `silenced`. Les compétences
+ * de monstres et les âmes qui infligent ou protègent d'un état passent par ces identifiants.
  *
  * Nouveautés de la 2.11 : classes et arbres de compétences façon Ragnarok 3. Six classes de départ
  * (`BaseClass`), deux évolutions chacune (`Evolution`, `EVOLUTION_BASE`), `Job` qui remplace `Role` et
@@ -83,7 +89,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -501,6 +507,66 @@ export const BASIC_ATTACK: SkillId = "attack";
 export type CompanionType = "clay_golem" | "carnivorous_sprout";
 
 /**
+ * Effets d'état (contrat 2.12), repris de Ragnarok pre-renewal. Chances et durées réduites par les attributs de la
+ * cible (formules dans le serveur) ; les monstres boss sont insensibles à tous, les morts-vivants (race ou élément)
+ * au gel et à la pétrification. Un état déjà actif ne se recharge pas.
+ * - `poison` : perd 1,5 % des PV max + 2 par seconde (monstre : 0,5 %), jusqu'à 25 % des PV ; pas de régénération ;
+ *   DEF douce −25 % (monstre : DEF dure aussi).
+ * - `stun` : ni déplacement, ni attaque, ni compétence, ni potion ; touché à coup sûr.
+ * - `freeze` : comme `stun` ; DEF dure ÷ 2, MDEF + 25 %, élément Eau 1 ; cesse au premier dégât.
+ * - `stone` : comme `freeze`, élément Terre 1 ; perd 1 % des PV toutes les 5 s jusqu'à 25 %.
+ * - `sleep` : comme `stun` ; chance de critique contre lui doublée ; cesse au premier dégât.
+ * - `curse` : CHA à 0, ATK − 25 %, déplacement à demi-vitesse au plus.
+ * - `silence` : aucune compétence (attaque normale et potions permises).
+ * - `blind` : HIT et FLEE − 25 %.
+ * - `confusion` : chaque seconde, une chance sur deux que les déplacements (manuels comme automatiques) partent
+ *   dans une direction au hasard pendant la seconde suivante ; attaques et compétences permises.
+ * - `bleeding` : perd 200 à 799 PV toutes les 10 s, sans jamais descendre sous 1 PV ; pas de régénération.
+ * - `root` : immobilisé (Piège à entraves), peut attaquer et lancer des compétences.
+ */
+export type StatusAilment =
+  | "poison"
+  | "stun"
+  | "freeze"
+  | "stone"
+  | "sleep"
+  | "curse"
+  | "silence"
+  | "blind"
+  | "confusion"
+  | "bleeding"
+  | "root";
+
+export const STATUS_AILMENTS: readonly StatusAilment[] = [
+  "poison", "stun", "freeze", "stone", "sleep", "curse", "silence", "blind", "confusion", "bleeding", "root",
+];
+
+/** Durée de base de chaque état infligé par un monstre ou une âme (Ragnarok), en ms, avant réduction. */
+export const AILMENT_BASE_MS: Record<StatusAilment, number> = {
+  poison: 60_000,
+  stun: 5000,
+  freeze: 12_000,
+  stone: 20_000,
+  sleep: 30_000,
+  curse: 30_000,
+  silence: 30_000,
+  blind: 30_000,
+  confusion: 30_000,
+  bleeding: 120_000,
+  root: 5000,
+};
+
+/** États qu'une potion peut soigner (les autres passent seuls ou cessent sous les coups). */
+export const CURABLE_AILMENTS: readonly StatusAilment[] = ["poison", "silence", "blind", "confusion", "curse"];
+
+/** État actif sur une entité : fin (temps serveur) et responsable (absent = inconnu ou parti). */
+export interface ActiveAilment {
+  ailment: StatusAilment;
+  until: number;
+  source?: EntityId;
+}
+
+/**
  * Affaiblissement d'un monstre : `stat` réduite de `pct` % jusqu'à `until` (temps serveur). `speed` : vitesse de
  * déplacement et d'attaque (les immunités au ralentissement, 2.9, ne valent que pour les joueurs).
  */
@@ -542,6 +608,8 @@ export interface EntityState {
    * le même monstre remplace son affaiblissement précédent.
    */
   debuffs?: MonsterDebuff[];
+  /** Joueurs et monstres : effets d'état en cours (absent = aucun). */
+  ailments?: ActiveAilment[];
   /**
    * Monstres seulement : vrai pendant qu'il rentre à son point d'apparition.
    * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
@@ -964,6 +1032,12 @@ export interface AutoCombatConfig {
    * n'attaque que ce qui est à portée. Les quêtes automatisées chassent toujours sur toute la zone.
    */
   hunt: HuntArea;
+  /**
+   * Soin automatique des états (contrat 2.12), parmi `CURABLE_AILMENTS` : quand l'auto-combat (ou les quêtes
+   * automatisées) tourne et qu'un de ces états frappe le joueur, le serveur boit, si la recharge des potions le
+   * permet, la potion la moins chère qu'il possède qui le soigne. Commun à toutes les classes ; tous par défaut.
+   */
+  cureAilments: StatusAilment[];
 }
 
 export type HuntArea = { mode: "zone" } | { mode: "radius"; tiles: number } | { mode: "in_place" };
@@ -1331,7 +1405,11 @@ export type RejectReason =
   /** Condition de la compétence non remplie (plumes, caché, PV de la cible, potion, renfort requis…). */
   | "conditions"
   /** Compétence ni sur la barre, ni dans la liste de soutien. */
-  | "not_on_bar";
+  | "not_on_bar"
+  /** Étourdi, gelé, pétrifié ou endormi : ni compétence ni potion (contrat 2.12). */
+  | "incapacitated"
+  /** Réduit au silence : pas de compétence, hors attaque normale (contrat 2.12). */
+  | "silenced";
 
 export type ServerMessage =
   | {
@@ -1422,6 +1500,8 @@ export type ServerMessage =
       item?: ItemDefId;
       /** Dégâts critiques (ignorent FLEE et DEF). */
       crit?: true;
+      /** Dégâts d'un état (poison, pétrification, saignement), contrat 2.12. */
+      ailment?: StatusAilment;
     }
   /** Attaque ratée (HIT contre FLEE) ou esquive parfaite (`perfect`). */
   | { t: "event"; kind: "miss"; target: EntityId; source: EntityId; skill?: SkillId; perfect?: true }
@@ -1435,6 +1515,11 @@ export type ServerMessage =
   | { t: "event"; kind: "job_level_up"; target: EntityId; job: Job; level: number }
   /** Coup bloqué (Rempart de chêne), renvoyé (Bouclier de Svalinn) ou encaissé à la place d'un allié. */
   | { t: "event"; kind: "blocked"; target: EntityId; source: EntityId; skill: SkillId }
+  /**
+   * Un état commence (`on`) ou cesse (`on: false` : expiré, soigné, cassé par un coup) sur `target`.
+   * `source` = responsable, au début seulement. Contrat 2.12.
+   */
+  | { t: "event"; kind: "ailment"; target: EntityId; ailment: StatusAilment; on: boolean; source?: EntityId }
   | { t: "pong"; clientTime: number; serverTime: number }
   | {
       t: "error";

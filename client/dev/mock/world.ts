@@ -18,6 +18,7 @@ import {
   LIMITS,
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
+  CURABLE_AILMENTS,
   type ActiveBuff,
   type AutoCombatConfig,
   type ClientMessage,
@@ -245,7 +246,7 @@ export class MockWorld {
       seated: false,
       cast: null,
       nextRegenAt: 0,
-      auto: { enabled: bot, config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" } } },
+      auto: { enabled: bot, config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS] } },
       equipment: { weapon: makeEquipment(starterWeapon(job), { refine: 0, affixes: [], souls: [null] }) },
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
