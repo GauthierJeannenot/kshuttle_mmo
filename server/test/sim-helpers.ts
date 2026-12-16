@@ -6,23 +6,26 @@
 import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, type Attribute, type Build, type ItemDefId, type ItemInstance, type MonsterTypeId, type ZoneId } from "../../shared/protocol.ts";
 import { addXp, createItem, newCharacterData, unspent, type CharacterData } from "../src/character.ts";
 import { xpToNext } from "../src/content/progression.ts";
+import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
 
-/** Cibles choisies selon le niveau (et donc la zone). */
-export function targetsForLevel(level: number): MonsterTypeId[] {
-  // Monts sombres : Dvergr déchu (23) puis Wyrmeau (23) et Troll (26) ; Lande : Mýrljós (14), Haugbúi (15), Hrímkind (17).
-  if (level >= 26) return ["cave_troll"];
-  if (level >= 23) return ["abyss_wyrmling"];
-  if (level >= 20) return ["fallen_dvergr"];
-  if (level >= 17) return ["hrimkind"];
-  if (level >= 14) return ["cairn_haugbui"];
-  if (level >= 10) return ["myrljos"];
-  if (level >= 7) return ["iron_wolf"];
-  if (level >= 4) return ["rime_boar"];
-  return ["moss_wight"];
+/**
+ * Cibles choisies comme un joueur de Ragnarok : les monstres de la zone dont le niveau ne dépasse pas
+ * le sien ; à l'entrée d'une zone (tous plus forts que lui), le plus faible d'entre eux.
+ */
+export function targetsForLevel(level: number, zone: ZoneId = "jarnvidr"): MonsterTypeId[] {
+  const def = ZONES.find((z) => z.id === zone)!;
+  const types = [...new Set(Object.values(def.spawns))].map((id) => MONSTER_TYPES_BY_ID.get(id)!);
+  const within = types.filter((t) => t.level <= level).map((t) => t.id);
+  if (within.length > 0) return within;
+  return [types.reduce((a, b) => (b.level < a.level ? b : a)).id];
 }
+
+/** Potions emportées par le bot (stock large, achetées en ville par un vrai joueur) et seuil de la potion automatique. */
+const BOT_POTIONS: ItemDefId[] = ["mead_sip", "mead_horn", "heidrun_mead"];
+const BOT_POTION_BELOW_PCT = 40;
 
 export interface BotRun {
   levelTimes: Map<number, number>;
@@ -108,6 +111,7 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
     if (item.slot) data.equipment[item.slot] = item;
   }
   botAllocate(data);
+  for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
   let currentTargets = "";
@@ -116,10 +120,10 @@ export function runBot(role: Build, minutes: number, seedOrOptions: number | Bot
   const run: BotRun = { levelTimes: new Map(), deaths: 0, kills: 0, loot: 0, finalLevel: startLevel };
   const ticks = minutes * 60 * 20;
   for (let i = 0; i < ticks; i++) {
-    const t = targetsForLevel(p.data.level);
+    const t = targetsForLevel(p.data.level, zone.info.id);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
-      world.setAutoConfig(p.id, { skillOrder: [], targets: t, potionBelowPct: null, restBelowPct: 50 });
+      world.setAutoConfig(p.id, { skillOrder: [], targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50 });
     }
     // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
     if (lastLevel !== p.data.level) {
