@@ -1,6 +1,6 @@
 # Intégration continue : vérifie chaque PR et chaque poussée sur main.
-# Trois tâches indépendantes : serveur (avec PostgreSQL), client, et un essai de bout en bout
-# où le test de fumée du client joue contre le vrai serveur.
+# Tâches : serveur (avec PostgreSQL), client, un essai de bout en bout où le test de fumée du
+# client joue contre le vrai serveur, le navigateur, et la pile de production Docker (deploy/).
 name: CI
 
 on:
@@ -152,3 +152,34 @@ jobs:
             client/playwright-report
             client/test-results
           retention-days: 7
+
+  docker:
+    name: Pile de production (Docker, Caddy, WSS)
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f deploy/docker-compose.yml --env-file deploy/.env
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Avec DOMAIN=localhost, Caddy signe lui-même son certificat (pas de Let's Encrypt).
+      - name: Fichier d'environnement de test
+        run: |
+          cp deploy/.env.example deploy/.env
+          sed -i -e 's/^DOMAIN=.*/DOMAIN=localhost/' -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' deploy/.env
+      - name: Construire et démarrer la pile
+        run: $COMPOSE up -d --build --wait --wait-timeout 120
+      - name: Le client est servi en HTTPS
+        run: curl -fsSk https://localhost/ | grep -q '<html'
+      - name: Test de fumée à travers Caddy (wss://localhost/ws)
+        working-directory: client
+        env:
+          # Certificat auto-signé de Caddy : accepté pour ce seul test.
+          NODE_TLS_REJECT_UNAUTHORIZED: "0"
+        run: npx tsx dev/smoke.ts wss://localhost/ws
+      - name: Journaux de la pile
+        if: always()
+        run: $COMPOSE logs --no-color

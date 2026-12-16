@@ -1,0 +1,8 @@
+# Contexte de construction Docker : uniquement ce qu'il faut pour construire.
+**/node_modules
+**/dist
+**/*.log
+**/.env
+.git
+.github
+deploy/.env
