@@ -292,3 +292,23 @@ describe("décodage des trames", () => {
     expect(parseServerMessage(JSON.stringify([1, 2]))).toBeNull();
   });
 });
+
+describe("itémisation (contrat 2.9)", () => {
+  it("forge, raffinage, affixes, recyclage : notifications ; annonces dans le chat", () => {
+    const { s } = ready();
+    const blade = item("w1", { name: "Lame", kind: "equipment" });
+    s.handle(parseServerMessage(JSON.stringify({ t: "craft_result", recipe: "ash_blade", success: true, chance: 71, item: blade }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "craft_result", recipe: "ash_blade", success: false, chance: 12 }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "refine_result", item: "w1", name: "Lame", success: false, refine: 7, destroyed: true }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "salvage_result", currency: 42 }))!, 0);
+    s.handle(parseServerMessage(JSON.stringify({ t: "announce", kind: "refine_success", player: "Sigrid", item: "Lame", refine: 10 }))!, 0);
+    expect(s.notices.map((n) => n.text)).toEqual([
+      "Forgé (71 %) : Lame",
+      "Échec de la forge (12 %) : ash_blade, composants perdus",
+      "Raffinage raté : Lame est détruit",
+      "Recyclage : +42 ◉",
+    ]);
+    expect(s.chat.at(-1)?.text).toBe("Sigrid a raffiné Lame à +10 !");
+    expect(parseServerMessage(JSON.stringify({ t: "salvage_result" }))).toBeNull();
+  });
+});

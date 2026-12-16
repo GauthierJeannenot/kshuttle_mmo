@@ -3,8 +3,8 @@
  * clic sur un objet du coffre : le reprendre. Les piles passent entières, ou une unité avec Maj.
  */
 import type { ItemInstance } from "../../../shared/protocol";
-import { sortInventory } from "../game/inventory";
-import { ITEM_KIND_LABELS, RARITY_COLORS, SLOT_LABELS } from "../game/labels";
+import { displayName, itemLines, sortInventory } from "../game/inventory";
+import { ITEM_KIND_LABELS, LOCATION_LABELS, RARITY_COLORS } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
@@ -43,9 +43,9 @@ export class StorageWindow {
             disabled: !near,
             title: item.quantity > 1 ? `Clic : ${verb} la pile · Maj + clic : ${verb} une unité` : `Clic : ${verb}`,
           },
-          el("span", { className: "item-name" }, item.name),
+          el("span", { className: "item-name", title: itemLines(item).join("\n") }, displayName(item)),
           item.quantity > 1 ? el("span", { className: "qty" }, `×${item.quantity}`) : "",
-          el("small", { className: "inv-kind" }, item.slot ? SLOT_LABELS[item.slot] : ITEM_KIND_LABELS[item.kind]),
+          el("small", { className: "inv-kind" }, item.equip ? item.equip.locations.map((l) => LOCATION_LABELS[l]).join(" + ") : ITEM_KIND_LABELS[item.kind]),
         );
         row.style.borderLeftColor = RARITY_COLORS[item.rarity];
         (row.firstChild as HTMLElement).style.color = RARITY_COLORS[item.rarity];

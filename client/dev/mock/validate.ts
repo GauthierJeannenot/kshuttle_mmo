@@ -20,7 +20,8 @@ const oneOf =
     typeof v === "string" && values.includes(v);
 const ATTRIBUTE = oneOf("str", "agi", "vit", "int", "dex", "luk");
 const isPct = nullOr((x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 99);
-const SLOT = oneOf("weapon", "head", "body", "hands", "feet", "accessory");
+const SLOT = oneOf("head_top", "head_mid", "head_low", "armor", "weapon", "shield", "garment", "shoes", "accessory_1", "accessory_2");
+const ELEMENT = oneOf("neutral", "water", "earth", "fire", "wind", "poison", "holy", "dark", "ghost", "undead");
 // eslint-disable-next-line no-control-regex
 const hasControl = (s: string) => /[\u0000-\u001f\u007f-\u009f]/.test(s);
 
@@ -74,6 +75,11 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   party_answer: { shape: { t: isStr, from: isStr, accept: isBool } },
   party_leave: { shape: { t: isStr } },
   party_kick: { shape: { t: isStr, name: isStr } },
+  craft: { shape: { t: isStr, recipe: isStr, stars: isNum, element: ELEMENT }, optional: ["element"] },
+  refine: { shape: { t: isStr, item: isStr } },
+  forge_affix: { shape: { t: isStr, item: isStr } },
+  insert_soul: { shape: { t: isStr, soul: isStr, item: isStr } },
+  salvage: { shape: { t: isStr, item: isStr, quantity: isNum } },
   ping: { shape: { t: isStr, clientTime: isNum } },
 };
 

@@ -32,6 +32,11 @@ import {
   type RejectReason,
   type Build,
   BUILD_ROLE,
+  AFFIXES,
+  BUILD_WEAPONS,
+  FORGE_ELEMENT_STONES,
+  REFINE,
+  TWO_HANDED,
   type SelfState,
   type ServerMessage,
   type Vec2,
@@ -42,14 +47,18 @@ import {
   usableBy,
   EQUIPMENT,
   makeEquipment,
+  makeRecipes,
   makeStack,
+  equipStateOf,
+  rollAffix,
+  SOULS,
+  starterWeapon,
   makeZone,
   mockHunt,
   ALLOY,
   MONSTER_TYPES,
   monsterStats,
   POTION,
-  rollRarity,
   SHOP,
   START_CURRENCY,
   SKILLS,
@@ -220,10 +229,13 @@ export class MockWorld {
       cast: null,
       nextRegenAt: 0,
       auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(build), targets: "all", potionBelowPct: 35, restBelowPct: 50 } },
-      equipment: {},
+      equipment: { weapon: makeEquipment(starterWeapon(build), { refine: 0, affixes: [], souls: [null] }) },
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
-        makeEquipment(EQUIPMENT.find((e) => e.slot === "weapon")!, "common"),
+        // Composants et alliage pour essayer la forge et le raffinage tout de suite.
+        makeStack("mat_bark", "Écorce noueuse", "material", "common", 12),
+        makeStack(ALLOY.def, ALLOY.name, "material", ALLOY.rarity, 3),
+        makeStack("soul_ash_wolf", "Âme de loup de cendre", "soul", "epic", 1),
       ],
       cooldownsUntil: {},
       globalCooldownUntil: 0,
@@ -282,7 +294,7 @@ export class MockWorld {
   /** Bonus d'équipement par clé (attributs compris). */
   private bonus(c: Character, key: string): number {
     let total = 0;
-    for (const item of Object.values(c.equipment)) total += (item?.stats as Record<string, number> | undefined)?.[key] ?? 0;
+    for (const item of new Set(Object.values(c.equipment))) total += (item?.equip?.total as Record<string, number> | undefined)?.[key] ?? 0;
     return total;
   }
 
@@ -426,11 +438,22 @@ export class MockWorld {
       case "equip": {
         const idx = c.inventory.findIndex((i) => i.uid === msg.item);
         const item = c.inventory[idx];
-        if (!item || item.kind !== "equipment" || !item.slot) return this.reject(c, msg.t, "invalid_item");
+        const e = item?.equip;
+        if (!item || !e) return this.reject(c, msg.t, "invalid_item");
+        if (!e.builds.includes(c.build) || (e.weapon && !BUILD_WEAPONS[c.build].includes(e.weapon.type))) return this.reject(c, msg.t, "wrong_build");
+        if (e.minLevel > c.level) return this.reject(c, msg.t, "not_unlocked");
+        const slots: EquipSlot[] = e.locations.map((l) => (l === "accessory" ? (c.equipment.accessory_1 ? "accessory_2" : "accessory_1") : l));
+        if (e.weapon && TWO_HANDED.includes(e.weapon.type)) slots.push("shield");
+        const heldType = c.equipment.weapon?.equip?.weapon?.type;
+        if (e.locations.includes("shield") && heldType && TWO_HANDED.includes(heldType)) return this.reject(c, msg.t, "invalid_item");
         c.inventory.splice(idx, 1);
-        const previous = c.equipment[item.slot];
-        if (previous) c.inventory.push(previous);
-        c.equipment[item.slot] = item;
+        for (const slot of slots) {
+          const prev = c.equipment[slot];
+          if (!prev) continue;
+          for (const s2 of Object.keys(c.equipment) as EquipSlot[]) if (c.equipment[s2]?.uid === prev.uid) delete c.equipment[s2];
+          c.inventory.push(prev);
+        }
+        for (const slot of slots) if (slot !== "shield" || e.locations.includes("shield")) c.equipment[slot] = item;
         this.refreshMaxHp(c);
         this.dirtyInventory.add(c.id);
         break;
@@ -439,7 +462,7 @@ export class MockWorld {
         const item = c.equipment[msg.slot];
         if (!item) return this.reject(c, msg.t, "invalid_item");
         if (c.inventory.length >= INVENTORY_SIZE) return this.reject(c, msg.t, "inventory_full");
-        delete c.equipment[msg.slot];
+        for (const s2 of Object.keys(c.equipment) as EquipSlot[]) if (c.equipment[s2]?.uid === item.uid) delete c.equipment[s2];
         c.inventory.push(item);
         this.refreshMaxHp(c);
         this.dirtyInventory.add(c.id);
@@ -558,9 +581,150 @@ export class MockWorld {
         this.out(c.id, { t: "quest_reward", quest: q.id, currency: q.reward.currency, xp: q.reward.xp, items: [item] });
         break;
       }
+      case "craft": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        const recipe = makeRecipes(c.level, 1, 1).find((r) => r.id === msg.recipe);
+        const def = EQUIPMENT.find((e) => e.def === recipe?.item.def);
+        if (!recipe || !def) return this.reject(c, msg.t, "invalid_item");
+        if ((msg.stars > 0 || msg.element) && (!def.weapon || recipe.slotted)) return this.reject(c, msg.t, "invalid_item");
+        const materials = [...recipe.materials];
+        if (msg.stars > 0) materials.push({ item: "star_shard", name: "Éclat d'étoile", quantity: msg.stars });
+        if (msg.element) materials.push({ item: FORGE_ELEMENT_STONES[msg.element] ?? "?", name: "Pierre", quantity: 1 });
+        if (!this.hasItems(c, materials)) return this.reject(c, msg.t, "not_enough_materials");
+        if (c.currency < recipe.currency) return this.reject(c, msg.t, "not_enough_currency");
+        if (c.inventory.length >= INVENTORY_SIZE) return this.reject(c, msg.t, "inventory_full");
+        this.takeItems(c, materials);
+        c.currency -= recipe.currency;
+        const chance = Math.min(100, Math.max(1, recipe.baseChance - 15 * msg.stars - (msg.element ? 25 : 0) + 1 + Math.floor(Math.random() * 10)));
+        if (Math.random() * 100 >= chance) {
+          this.out(c.id, { t: "craft_result", recipe: recipe.id, success: false, chance });
+        } else {
+          const state = recipe.item.equip ? equipStateOf(recipe.item) : { refine: 0, affixes: [], souls: [] };
+          state.affixes = [rollAffix(def, [])];
+          if (msg.stars > 0) state.stars = msg.stars;
+          if (msg.element) state.element = msg.element;
+          if (msg.stars > 0 || msg.element) state.crafter = c.name;
+          const item = makeEquipment(def, state);
+          c.inventory.push(item);
+          this.out(c.id, { t: "craft_result", recipe: recipe.id, success: true, chance, item: structuredClone(item) });
+        }
+        this.dirtyInventory.add(c.id);
+        break;
+      }
+      case "refine": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        const found = this.ownedItem(c, msg.item);
+        const def = found ? EQUIPMENT.find((e) => e.def === found.def) : undefined;
+        if (!found?.equip || !def || found.equip.refine >= REFINE.maxLevel) return this.reject(c, msg.t, "invalid_item");
+        const table = def.weapon ? REFINE.weapon[def.weapon.level] : REFINE.armor;
+        if (!this.hasItems(c, [{ item: table.material, quantity: 1 }])) return this.reject(c, msg.t, "not_enough_materials");
+        if (c.currency < table.currency) return this.reject(c, msg.t, "not_enough_currency");
+        this.takeItems(c, [{ item: table.material, quantity: 1 }]);
+        c.currency -= table.currency;
+        const target = found.equip.refine + 1;
+        if (Math.random() * 100 >= (table.rates[found.equip.refine] ?? 0)) {
+          this.removeOwned(c, found.uid);
+          this.out(c.id, { t: "refine_result", item: found.uid, name: found.name, success: false, refine: found.equip.refine, destroyed: true });
+          if (target >= REFINE.announceBreakFrom) this.out("zone", { t: "announce", kind: "refine_break", player: c.name, item: found.name, refine: target });
+        } else {
+          this.replaceOwned(c, makeEquipment(def, { ...equipStateOf(found), refine: target }, found.uid));
+          this.out(c.id, { t: "refine_result", item: found.uid, name: found.name, success: true, refine: target, destroyed: false });
+          if (target === REFINE.maxLevel) this.out("zone", { t: "announce", kind: "refine_success", player: c.name, item: found.name, refine: target });
+        }
+        this.refreshMaxHp(c);
+        this.dirtyInventory.add(c.id);
+        break;
+      }
+      case "forge_affix": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        const found = this.ownedItem(c, msg.item);
+        const def = found ? EQUIPMENT.find((e) => e.def === found.def) : undefined;
+        if (!found?.equip || !def) return this.reject(c, msg.t, "invalid_item");
+        const cost = found.equip.affixCost;
+        if (!this.hasItems(c, cost.materials)) return this.reject(c, msg.t, "not_enough_materials");
+        if (c.currency < cost.currency) return this.reject(c, msg.t, "not_enough_currency");
+        this.takeItems(c, cost.materials);
+        c.currency -= cost.currency;
+        const state = equipStateOf(found);
+        if (state.affixes.length < AFFIXES.max) state.affixes.push(rollAffix(def, state.affixes.map((a) => a.stat)));
+        else {
+          state.affixes = [];
+          for (let i = 0; i < AFFIXES.max; i++) state.affixes.push(rollAffix(def, state.affixes.map((a) => a.stat)));
+        }
+        const item = makeEquipment(def, state, found.uid);
+        this.replaceOwned(c, item);
+        this.out(c.id, { t: "affix_result", item: structuredClone(item) });
+        this.refreshMaxHp(c);
+        this.dirtyInventory.add(c.id);
+        break;
+      }
+      case "insert_soul": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        const soul = c.inventory.find((i) => i.uid === msg.soul);
+        const found = this.ownedItem(c, msg.item);
+        const def = found ? EQUIPMENT.find((e) => e.def === found.def) : undefined;
+        const info = soul ? SOULS[soul.def] : undefined;
+        if (!soul || !info || !found?.equip || !def) return this.reject(c, msg.t, "invalid_item");
+        const state = equipStateOf(found);
+        const free = state.souls.indexOf(null);
+        const fits = info.location.startsWith("head") ? def.locations.some((l) => l.startsWith("head")) : def.locations.includes(info.location);
+        if (free < 0 || !fits) return this.reject(c, msg.t, "invalid_item");
+        state.souls[free] = soul.def;
+        this.takeItems(c, [{ item: soul.def, quantity: 1 }]);
+        this.replaceOwned(c, makeEquipment(def, state, found.uid));
+        this.refreshMaxHp(c);
+        this.dirtyInventory.add(c.id);
+        break;
+      }
+      case "salvage": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        const idx = c.inventory.findIndex((i) => i.uid === msg.item);
+        const item = c.inventory[idx];
+        if (!item || !Number.isInteger(msg.quantity) || msg.quantity < 1 || msg.quantity > item.quantity) return this.reject(c, msg.t, "invalid_item");
+        const currency = Math.floor(item.value / 2) * msg.quantity;
+        item.quantity -= msg.quantity;
+        if (item.quantity <= 0) c.inventory.splice(idx, 1);
+        c.currency += currency;
+        this.out(c.id, { t: "salvage_result", currency });
+        this.dirtyInventory.add(c.id);
+        break;
+      }
       default:
         break;
     }
+  }
+
+  /** Objet de l'inventaire ou porté. */
+  private ownedItem(c: Character, uid: string): ItemInstance | undefined {
+    return c.inventory.find((i) => i.uid === uid) ?? Object.values(c.equipment).find((i) => i?.uid === uid);
+  }
+
+  private replaceOwned(c: Character, item: ItemInstance): void {
+    const idx = c.inventory.findIndex((i) => i.uid === item.uid);
+    if (idx >= 0) c.inventory[idx] = item;
+    for (const s2 of Object.keys(c.equipment) as EquipSlot[]) if (c.equipment[s2]?.uid === item.uid) c.equipment[s2] = item;
+  }
+
+  private removeOwned(c: Character, uid: string): void {
+    c.inventory = c.inventory.filter((i) => i.uid !== uid);
+    for (const s2 of Object.keys(c.equipment) as EquipSlot[]) if (c.equipment[s2]?.uid === uid) delete c.equipment[s2];
+  }
+
+  private hasItems(c: Character, list: ReadonlyArray<{ item: string; quantity: number }>): boolean {
+    return list.every((m) => c.inventory.filter((i) => i.def === m.item).reduce((n, i) => n + i.quantity, 0) >= m.quantity);
+  }
+
+  private takeItems(c: Character, list: ReadonlyArray<{ item: string; quantity: number }>): void {
+    for (const m of list) {
+      let left = m.quantity;
+      for (const i of c.inventory) {
+        if (i.def !== m.item || left <= 0) continue;
+        const n = Math.min(left, i.quantity);
+        i.quantity -= n;
+        left -= n;
+      }
+    }
+    c.inventory = c.inventory.filter((i) => i.quantity > 0);
   }
 
   private nearNpc(c: Character, role: NpcRole): boolean {
@@ -927,7 +1091,11 @@ export class MockWorld {
     // Butin individuel.
     const loot: ItemInstance[] = [];
     if (Math.random() < 0.6) loot.push(makeStack(m.type.material.def, m.type.material.name, "material", m.type.material.rarity, 1 + Math.floor(Math.random() * 2)));
-    if (Math.random() < 0.15) loot.push(makeEquipment(EQUIPMENT[Math.floor(Math.random() * EQUIPMENT.length)]!, rollRarity()));
+    // Équipement : seulement, très rarement, une version à emplacements d'âme (taux grossi dans le factice).
+    if (Math.random() < 0.01) {
+      const def = EQUIPMENT[Math.floor(Math.random() * EQUIPMENT.length)]!;
+      loot.push(makeEquipment(def, { refine: 0, affixes: [], souls: Array.from({ length: Math.max(1, def.slots) }, () => null) }));
+    }
     if (Math.random() < 0.03) loot.push(makeStack(m.type.soul.def, m.type.soul.name, "soul", m.type.soul.rarity, 1));
     if (loot.length === 0) return;
     for (const item of loot) this.addItem(c, item);

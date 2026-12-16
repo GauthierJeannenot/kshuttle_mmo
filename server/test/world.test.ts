@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { LIMITS, type Build } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
-import { createItem, newCharacterData, unspent } from "../src/character.ts";
+import { createItem, newCharacterData, STARTER_WEAPON, unspent } from "../src/character.ts";
 import { botAllocate } from "./sim-helpers.ts";
 import { huntInfo } from "../src/content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
@@ -36,7 +36,7 @@ function setup(options: { role?: Build; rng?: () => number; monsters?: boolean }
 function addPlayer(world: World, id: number, role: Build = "hunter") {
   const data = newCharacterData("t", zone.playerSpawn, role);
   botAllocate(data);
-  const weapon = createItem(role === "volva" || role === "runecaster" ? "seidr_wand" : "ash_blade", { rng: () => 0 });
+  const weapon = createItem(STARTER_WEAPON[role]);
   data.equipment.weapon = weapon;
   data.hp = Number.MAX_SAFE_INTEGER;
   return world.addPlayer({ characterId: id, name: `J${id}`, data });
@@ -359,17 +359,17 @@ describe("attribution, XP et butin", () => {
 
   it("équiper par la simulation : stats, self, inventory, instantané", () => {
     const { world, p } = setup({ monsters: false });
-    const item = createItem("rime_tunic", { rarity: "common", rng: () => 0 });
+    const item = createItem("linen_tunic");
     p.data.inventory.push(item);
     assert.equal(world.equipItem(p.id, item.uid), "ok");
     assert.ok(p.selfDirty && p.inventoryDirty);
     const me = world.snapshot().find((e) => e.id === p.id)!;
     assert.equal(me.maxHp, world.maxHpOf(p));
-    assert.equal(world.selfState(p, 0).derived.def, item.stats!.def);
-    assert.equal(world.selfState(p, 0).equipment.body?.uid, item.uid);
+    assert.equal(world.selfState(p, 0).derived.def, item.equip!.total.def);
+    assert.equal(world.selfState(p, 0).equipment.armor?.uid, item.uid);
     assert.equal(world.equipItem(p.id, item.uid), "invalid_item");
-    assert.equal(world.unequipItem(p.id, "body"), "ok");
-    assert.equal(world.unequipItem(p.id, "body"), "invalid_item");
+    assert.equal(world.unequipItem(p.id, "armor"), "ok");
+    assert.equal(world.unequipItem(p.id, "armor"), "invalid_item");
     assert.equal(world.raiseAttribute(p.id, "str", 60), "not_enough_points");
     assert.equal(world.raiseAttribute(p.id, "str", 99), "attribute_max");
   });

@@ -1,0 +1,76 @@
+/**
+ * Recettes de fabrication (contrat 2.9) : chaque équipement se fabrique avec des composants de sa zone et de
+ * la monnaie ; sa version à emplacements d'âme demande en plus un composant que seuls les boss lâchent.
+ *
+ * Composants par palier et par famille d'objet (armes, protections, accessoires), quantités croissantes.
+ * Coût en monnaie : un quart de la valeur de l'objet (le double pour la version à emplacements).
+ */
+
+import type { ItemDefId } from "../../../shared/protocol.ts";
+import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
+
+export interface RecipeDef {
+  id: string;
+  item: ItemDefId;
+  materials: Array<{ item: ItemDefId; quantity: number }>;
+  currency: number;
+  minLevel: number;
+  /** Version à emplacements d'âme (composant de boss). */
+  slotted: boolean;
+}
+
+type Family = "weapon" | "armor" | "accessory";
+
+/** Composants par famille et par palier (1 à 4). */
+const MATERIALS: Record<Family, Record<1 | 2 | 3 | 4, Array<[ItemDefId, number]>>> = {
+  weapon: {
+    1: [["rime_tusk", 4], ["glowmoss_tuft", 2]],
+    2: [["iron_fang", 5], ["frosted_hide", 2], ["dusk_pelt", 1]],
+    3: [["rime_shard", 5], ["cairn_stone", 3], ["barrow_dust", 1]],
+    4: [["black_iron", 6], ["wyrm_scale", 2], ["ember_heart", 2]],
+  },
+  armor: {
+    1: [["frosted_hide", 3], ["glowmoss_tuft", 2]],
+    2: [["frosted_hide", 4], ["iron_fang", 2], ["dusk_pelt", 1]],
+    3: [["cairn_stone", 4], ["bog_glimmer", 3], ["barrow_dust", 1]],
+    4: [["troll_hide", 5], ["black_iron", 2], ["ember_heart", 1]],
+  },
+  accessory: {
+    1: [["glowmoss_tuft", 4], ["root_dew", 1]],
+    2: [["iron_fang", 3], ["dusk_pelt", 2]],
+    3: [["bog_glimmer", 4], ["barrow_dust", 2]],
+    4: [["wyrm_scale", 4], ["ember_heart", 2]],
+  },
+};
+
+export function itemFamily(def: EquipmentDef): Family {
+  if (def.weapon) return "weapon";
+  if (def.locations.includes("accessory")) return "accessory";
+  return "armor";
+}
+
+/** Composants d'une recette ordinaire pour cet objet. */
+export function baseMaterials(def: EquipmentDef): Array<{ item: ItemDefId; quantity: number }> {
+  return MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity }));
+}
+
+function recipesFor(def: EquipmentDef): RecipeDef[] {
+  const materials = baseMaterials(def);
+  const currency = Math.max(1, Math.round(def.value / 4));
+  const out: RecipeDef[] = [{ id: def.id, item: def.id, materials, currency, minLevel: def.minLevel, slotted: false }];
+  if (def.slots > 0) {
+    out.push({
+      id: `${def.id}+slots`,
+      item: def.id,
+      materials: [...materials, { item: `boss_core_z${tierZone(def.tier)}`, quantity: 1 }],
+      currency: currency * 2,
+      minLevel: def.minLevel,
+      slotted: true,
+    });
+  }
+  return out;
+}
+
+export const RECIPES: RecipeDef[] = ITEMS.flatMap((d) => (d.kind === "equipment" ? recipesFor(d) : []));
+
+export const RECIPES_BY_ID: ReadonlyMap<string, RecipeDef> = new Map(RECIPES.map((r) => [r.id, r]));

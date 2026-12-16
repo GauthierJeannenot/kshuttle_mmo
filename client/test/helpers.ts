@@ -1,4 +1,4 @@
-import type { EntityState, HuntInfo, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
+import type { EntityState, EquipInfo, HuntInfo, ItemInstance, SelfState, ServerMessage, SkillInfo, ZoneInfo } from "../../shared/protocol";
 import { PROTOCOL_VERSION } from "../../shared/protocol";
 
 /** Paliers de chasse de test : cycle de 20 victoires, +25 % par cycle. */
@@ -95,7 +95,29 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
 }
 
 export function item(uid: string, extra: Partial<ItemInstance> = {}): ItemInstance {
-  return { uid, def: `def-${uid}`, name: uid, kind: "material", rarity: "common", quantity: 1, ...extra };
+  return { uid, def: `def-${uid}`, name: uid, kind: "material", rarity: "common", quantity: 1, value: 10, ...extra };
+}
+
+/** Équipement de test (contrat 2.9) : emplacements, bonus total, sans raffinage ni affixe par défaut. */
+export function gear(uid: string, locations: EquipInfo["locations"], total: EquipInfo["total"], extra: Partial<EquipInfo> = {}, item_: Partial<ItemInstance> = {}): ItemInstance {
+  return item(uid, {
+    kind: "equipment",
+    value: 100,
+    equip: {
+      locations,
+      builds: ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"],
+      minLevel: 1,
+      tier: 1,
+      bonus: {},
+      refine: 0,
+      affixes: [],
+      souls: [],
+      total,
+      affixCost: { currency: 20, materials: [{ item: "mat", name: "Matériau", quantity: 2 }] },
+      ...extra,
+    },
+    ...item_,
+  });
 }
 
 export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>> = {}): ServerMessage {
@@ -112,6 +134,7 @@ export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>>
     shop: [],
     storage: [],
     storageSize: 100,
+    recipes: [],
     ...extra,
   };
 }

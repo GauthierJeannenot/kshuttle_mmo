@@ -14,11 +14,13 @@ import {
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   BUILD_ROLE,
+  ELEMENTS,
   LIMITS,
   type Attribute,
   type AutoCombatConfig,
   type Build,
   type ClientMessage,
+  type Element,
   type EquipSlot,
   type Vec2,
 } from "../../shared/protocol.ts";
@@ -49,6 +51,11 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   quest_claim: { required: ["t", "quest"], optional: [] },
   quest_take: { required: ["t"], optional: [] },
   quest_auto: { required: ["t", "enabled"], optional: [] },
+  craft: { required: ["t", "recipe", "stars"], optional: ["element"] },
+  refine: { required: ["t", "item"], optional: [] },
+  forge_affix: { required: ["t", "item"], optional: [] },
+  insert_soul: { required: ["t", "soul", "item"], optional: [] },
+  salvage: { required: ["t", "item", "quantity"], optional: [] },
   party_invite: { required: ["t", "name"], optional: [] },
   party_answer: { required: ["t", "from", "accept"], optional: [] },
   party_leave: { required: ["t"], optional: [] },
@@ -284,6 +291,33 @@ export function parseClientMessage(raw: string): ParseResult {
 
     case "quest_take":
       return { ok: true, msg: { t: "quest_take" } };
+
+    case "craft": {
+      if (!isId(data.recipe)) return fail("recipe invalide");
+      if (!Number.isInteger(data.stars) || (data.stars as number) < 0 || (data.stars as number) > 3) return fail("stars : entier de 0 à 3");
+      if (data.element !== undefined && !(ELEMENTS as readonly unknown[]).includes(data.element)) return fail("element inconnu");
+      const element = data.element as Element | undefined;
+      return { ok: true, msg: { t: "craft", recipe: data.recipe, stars: data.stars as number, ...(element ? { element } : {}) } };
+    }
+
+    case "refine":
+    case "forge_affix": {
+      if (!isId(data.item)) return fail("item invalide");
+      return { ok: true, msg: { t: type, item: data.item } };
+    }
+
+    case "insert_soul": {
+      if (!isId(data.soul) || !isId(data.item)) return fail("soul et item : identifiants attendus");
+      return { ok: true, msg: { t: "insert_soul", soul: data.soul, item: data.item } };
+    }
+
+    case "salvage": {
+      if (!isId(data.item)) return fail("item invalide");
+      if (!Number.isInteger(data.quantity) || (data.quantity as number) < 1 || (data.quantity as number) > MAX_STACK_QUANTITY) {
+        return fail(`quantity : entier de 1 à ${MAX_STACK_QUANTITY}`);
+      }
+      return { ok: true, msg: { t: "salvage", item: data.item, quantity: data.quantity as number } };
+    }
 
     case "quest_auto":
       if (typeof data.enabled !== "boolean") return fail("enabled : booléen attendu");

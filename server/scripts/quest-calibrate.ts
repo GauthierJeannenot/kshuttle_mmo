@@ -16,8 +16,8 @@ import { ZONES } from "../src/content/zones.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
-import { botAllocate } from "../test/sim-helpers.ts";
-import { TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
+import { botAllocate, equipGear } from "../test/sim-helpers.ts";
+import { TIER1_GEAR, TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
 
 const ROLES: Role[] = ["striker", "guardian", "support"];
 
@@ -28,10 +28,10 @@ function zoneOfType(type: MonsterTypeId) {
 }
 
 function gearFor(level: number, role: Role): ItemDefId[] {
-  if (level >= 20) return TIER3_GEAR[role];
-  if (level >= 10) return TIER2_GEAR[role];
-  // Arme de départ, comme le bot d'équilibrage.
-  return [role === "support" ? "seidr_wand" : "ash_blade"];
+  const build = ROLE_BUILDS[role][0];
+  if (level >= 20) return TIER3_GEAR[build];
+  if (level >= 10) return TIER2_GEAR[build];
+  return TIER1_GEAR[build];
 }
 
 /** Dernier niveau calibré : le plus haut des zones de chasse actuelles (leurs monstres peuvent être plus bas). */
@@ -47,10 +47,7 @@ function killsIn(level: number, type: MonsterTypeId, role: Role, minutes: number
   while (data.level < level) addXp(data, xpToNext(data.level) - data.xp);
   data.xp = 0;
   data.hp = Number.MAX_SAFE_INTEGER;
-  for (const def of gearFor(level, role)) {
-    const item = createItem(def, { rarity: "common", rng: () => 0 });
-    if (item.slot) data.equipment[item.slot] = item;
-  }
+  equipGear(data, gearFor(level, role));
   data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : level >= 10 ? "mead_horn" : "mead_sip", { quantity: 999 }));
   botAllocate(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });

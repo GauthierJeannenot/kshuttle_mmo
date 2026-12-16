@@ -2,7 +2,7 @@
  * Libellés français des valeurs du contrat (raisons de refus, statistiques, emplacements…).
  * Gardés hors de l'interface pour être testables et réutilisés partout.
  */
-import type { Attribute, Build, EquipSlot, ItemInstance, MonsterDebuff, Rarity, RejectReason, Role, StatKey } from "../../../shared/protocol";
+import type { Attribute, Build, EquipLocation, EquipSlot, ItemInstance, WeaponType, MonsterDebuff, Rarity, RejectReason, Role, StatKey } from "../../../shared/protocol";
 
 export const REJECT_TEXT: Record<RejectReason, string> = {
   out_of_range: "Hors de portée",
@@ -27,6 +27,8 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   storage_full: "Coffre plein",
   quest_not_done: "Quête pas encore terminée",
   quests_not_taken: "Prenez d'abord les quêtes auprès de la messagère, en ville",
+  not_enough_materials: "Composants manquants",
+  wrong_build: "Ce build ne peut pas porter cet objet",
 };
 
 /** Abréviations des six attributs, à la façon de Ragnarok (CHA = chance). */
@@ -116,16 +118,41 @@ export function formatStat(key: StatKey, amount: number): string {
 }
 
 export const SLOT_LABELS: Record<EquipSlot, string> = {
+  head_top: "Tête (haut)",
+  head_mid: "Tête (milieu)",
+  head_low: "Tête (bas)",
+  armor: "Armure",
   weapon: "Arme",
-  head: "Tête",
-  body: "Torse",
-  hands: "Mains",
-  feet: "Pieds",
+  shield: "Bouclier",
+  garment: "Cape",
+  shoes: "Chaussures",
+  accessory_1: "Accessoire 1",
+  accessory_2: "Accessoire 2",
+};
+
+/** Ordre d'affichage des emplacements d'équipement (comme la fenêtre d'équipement de Ragnarok). */
+export const SLOT_ORDER: EquipSlot[] = ["head_top", "head_mid", "head_low", "armor", "weapon", "shield", "garment", "shoes", "accessory_1", "accessory_2"];
+
+export const LOCATION_LABELS: Record<EquipLocation, string> = {
+  head_top: "Tête (haut)",
+  head_mid: "Tête (milieu)",
+  head_low: "Tête (bas)",
+  armor: "Armure",
+  weapon: "Arme",
+  shield: "Bouclier",
+  garment: "Cape",
+  shoes: "Chaussures",
   accessory: "Accessoire",
 };
 
-/** Ordre d'affichage des emplacements d'équipement. */
-export const SLOT_ORDER: EquipSlot[] = ["weapon", "head", "body", "hands", "feet", "accessory"];
+export const WEAPON_TYPE_LABELS: Record<WeaponType, string> = {
+  sword_1h: "Épée à une main",
+  spear_1h: "Lance à une main",
+  mace: "Masse",
+  axe_2h: "Hache à deux mains",
+  staff: "Bâton",
+  bow: "Arc",
+};
 
 export const RARITY_LABELS: Record<Rarity, string> = {
   common: "Commun",
