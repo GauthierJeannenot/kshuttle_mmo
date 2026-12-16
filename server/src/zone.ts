@@ -6,7 +6,7 @@
  * Les collisions et le déplacement viennent de `shared/simulation.ts`.
  */
 
-import type { MonsterTypeId, MonsterTypeInfo, Vec2, ZoneId, ZoneInfo } from "../../shared/protocol.ts";
+import type { MonsterTypeId, MonsterTypeInfo, NpcRole, Vec2, ZoneId, ZoneInfo } from "../../shared/protocol.ts";
 import { huntInfo } from "./content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 import { DEFAULT_ZONE_ID, ZONES, type ZoneDef } from "./content/zones.ts";
@@ -35,8 +35,17 @@ export interface Gate extends GateLink {
   toName?: string;
 }
 
+/** PNJ immobile d'une zone. */
+export interface Npc {
+  id: string;
+  name: string;
+  role: NpcRole;
+  pos: Vec2;
+}
+
 export interface Zone {
   info: ZoneInfo;
+  npcs: Npc[];
   /** Point d'apparition des joueurs (centre d'une tuile de sol). */
   playerSpawn: Vec2;
   monsterSpawns: MonsterSpawn[];
@@ -53,6 +62,7 @@ export function zoneFromMap(
   map: string[],
   spawns: Record<string, MonsterTypeId> = {},
   links: Record<string, GateLink> = {},
+  npcDefs: Record<string, { name: string; role: NpcRole }> = {},
 ): Zone {
   const height = map.length;
   const width = map[0]?.length ?? 0;
@@ -60,6 +70,7 @@ export function zoneFromMap(
   let playerSpawn: Vec2 | null = null;
   const monsterSpawns: MonsterSpawn[] = [];
   const gateTiles = new Map<string, Array<{ x: number; y: number }>>();
+  const npcs: Npc[] = [];
   for (let y = 0; y < height; y++) {
     const row = map[y]!;
     if (row.length !== width) throw new Error(`zone ${id} : ligne ${y} de longueur ${row.length}, ${width} attendu`);
@@ -72,6 +83,9 @@ export function zoneFromMap(
         if (!links[c]) throw new Error(`zone ${id} : porte ${c} sans destination`);
         gateTiles.set(c, [...(gateTiles.get(c) ?? []), { x, y }]);
       }
+      const npc = npcDefs[c];
+      if (npc) npcs.push({ id: `npc${npcs.length + 1}`, name: npc.name, role: npc.role, pos: { x: x + 0.5, y: y + 0.5 } });
+      else if (/[A-Z]/.test(c) && c !== "P" && !OBSTACLES.has(c)) throw new Error(`zone ${id} : PNJ ${c} sans définition`);
       const type = spawns[c];
       if (type) {
         if (!MONSTER_TYPES_BY_ID.has(type)) throw new Error(`zone ${id} : type de monstre inconnu ${type}`);
@@ -87,7 +101,7 @@ export function zoneFromMap(
     if (!gt) throw new Error(`zone ${id} : porte ${gateId} absente du plan`);
     gates.push({ id: gateId, ...link, tiles: gt, center: centerOf(gt), landing: landingOf(gt, tiles, gateTiles) });
   }
-  return { info: { id, name, width, height, tiles, monsterTypes: monsterTypesOf(monsterSpawns) }, playerSpawn, monsterSpawns, gates };
+  return { info: { id, name, width, height, tiles, monsterTypes: monsterTypesOf(monsterSpawns) }, npcs, playerSpawn, monsterSpawns, gates };
 }
 
 function centerOf(tiles: Array<{ x: number; y: number }>): Vec2 {
@@ -129,7 +143,7 @@ function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
 }
 
 export function zoneFromDef(def: ZoneDef): Zone {
-  return zoneFromMap(def.id, def.name, def.map, def.spawns, def.gates);
+  return zoneFromMap(def.id, def.name, def.map, def.spawns, def.gates, def.npcs);
 }
 
 /** Zone de départ du jeu. */

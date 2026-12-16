@@ -43,6 +43,26 @@ export interface CharacterData {
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   /** Paliers de chasse : progression par type de monstre. */
   hunts: Record<MonsterTypeId, HuntProgress>;
+  /** Coffre (ouvert auprès du gardien, en ville). */
+  storage: ItemInstance[];
+  /** Quêtes journalières du jour `day` (voir `quests.ts`). */
+  quests: StoredQuests;
+}
+
+/** Quête journalière telle que sauvegardée ; la récompense se recalcule (`quests.ts`). */
+export interface StoredQuest {
+  id: string;
+  monsterType: MonsterTypeId;
+  kills: number;
+  claimed: boolean;
+  /** Niveau du joueur quand la quête a été donnée (fixe la récompense en monnaie). */
+  level: number;
+}
+
+export interface StoredQuests {
+  /** Jour des quêtes, `AAAA-MM-JJ` à l'heure de Paris ; `""` = aucune encore. */
+  day: string;
+  list: StoredQuest[];
 }
 
 export function emptyStats(): Record<StatName, number> {
@@ -70,6 +90,8 @@ export function newCharacterData(zone: string, pos: Vec2, role: Role): Character
     inventory: [],
     equipment: {},
     hunts: {},
+    storage: [],
+    quests: { day: "", list: [] },
   };
   data.hp = computeStats(data).maxHp;
   return data;
@@ -159,22 +181,27 @@ export function createItem(
  * (pile : son uid, avec la quantité reçue). `lost` : objets qui n'ont pas tenu (inventaire plein).
  */
 export function addItems(c: CharacterData, items: ItemInstance[]): { received: ItemInstance[]; lost: ItemInstance[] } {
+  return addToContainer(c.inventory, config.player.inventorySlots, items);
+}
+
+/** Même règle qu'`addItems`, pour un contenant quelconque (inventaire ou coffre) de `slots` entrées. */
+export function addToContainer(list: ItemInstance[], slots: number, items: ItemInstance[]): { received: ItemInstance[]; lost: ItemInstance[] } {
   const received: ItemInstance[] = [];
   const lost: ItemInstance[] = [];
   for (const item of items) {
     if (isStackable(item.kind)) {
-      const stack = c.inventory.find((i) => i.def === item.def && i.rarity === item.rarity);
+      const stack = list.find((i) => i.def === item.def && i.rarity === item.rarity);
       if (stack) {
         stack.quantity += item.quantity;
         received.push({ ...stack, quantity: item.quantity });
         continue;
       }
     }
-    if (c.inventory.length >= config.player.inventorySlots) {
+    if (list.length >= slots) {
       lost.push(structuredClone(item));
       continue;
     }
-    c.inventory.push(structuredClone(item));
+    list.push(structuredClone(item));
     received.push(structuredClone(item));
   }
   return { received, lost };
@@ -182,17 +209,57 @@ export function addItems(c: CharacterData, items: ItemInstance[]): { received: I
 
 /** Vrai si `items` tiendraient tous dans l'inventaire (piles existantes ou emplacements libres). */
 export function canHold(c: CharacterData, items: ItemInstance[]): boolean {
-  let free = config.player.inventorySlots - c.inventory.length;
+  return canHoldIn(c.inventory, config.player.inventorySlots, items);
+}
+
+/** Même règle que `canHold`, pour un contenant quelconque. */
+export function canHoldIn(list: ItemInstance[], slots: number, items: ItemInstance[]): boolean {
+  let free = slots - list.length;
   const newStacks = new Set<string>();
   for (const item of items) {
     if (isStackable(item.kind)) {
       const key = `${item.def}|${item.rarity}`;
-      if (newStacks.has(key) || c.inventory.some((i) => i.def === item.def && i.rarity === item.rarity)) continue;
+      if (newStacks.has(key) || list.some((i) => i.def === item.def && i.rarity === item.rarity)) continue;
       newStacks.add(key);
     }
     free--;
   }
   return free >= 0;
+}
+
+// ---------------------------------------------------------------------------
+// Coffre
+// ---------------------------------------------------------------------------
+
+export type TransferResult = "ok" | "invalid_item" | "storage_full" | "inventory_full";
+
+/**
+ * Déplace `quantity` unités d'un objet de `from` vers `to` (tout ou rien). Une pile partagée garde
+ * son uid du côté source ; la partie déplacée rejoint une pile existante ou prend un nouvel uid.
+ */
+function transfer(from: ItemInstance[], to: ItemInstance[], toSlots: number, uid: string, quantity: number): "ok" | "invalid_item" | "full" {
+  const idx = from.findIndex((i) => i.uid === uid);
+  const item = from[idx];
+  if (!item || !Number.isInteger(quantity) || quantity < 1 || quantity > item.quantity) return "invalid_item";
+  const whole = quantity === item.quantity;
+  const moved: ItemInstance = whole ? structuredClone(item) : { ...structuredClone(item), uid: newItemUid(), quantity };
+  if (!canHoldIn(to, toSlots, [moved])) return "full";
+  if (whole) from.splice(idx, 1);
+  else item.quantity -= quantity;
+  addToContainer(to, toSlots, [moved]);
+  return "ok";
+}
+
+/** Dépose dans le coffre `quantity` unités d'un objet de l'inventaire (jamais un objet équipé). */
+export function depositItem(c: CharacterData, uid: string, quantity: number): TransferResult {
+  const r = transfer(c.inventory, c.storage, config.player.storageSlots, uid, quantity);
+  return r === "full" ? "storage_full" : r;
+}
+
+/** Reprend du coffre `quantity` unités d'un objet. */
+export function withdrawItem(c: CharacterData, uid: string, quantity: number): TransferResult {
+  const r = transfer(c.storage, c.inventory, config.player.inventorySlots, uid, quantity);
+  return r === "full" ? "inventory_full" : r;
 }
 
 /** Retire une unité d'une pile de l'inventaire (la pile disparaît à 0). */

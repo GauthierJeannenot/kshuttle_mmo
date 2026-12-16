@@ -16,8 +16,11 @@
 
 import {
   GLOBAL_COOLDOWN_MS,
+  DAILY_QUESTS,
   LIMITS,
+  NPC,
   PARTY,
+  type NpcRole,
   type AutoCombatConfig,
   type EntityId,
   type EntityState,
@@ -41,7 +44,9 @@ import {
   computeStats,
   consumeOne,
   createItem,
+  depositItem,
   equip,
+  withdrawItem,
   unequip,
   type CharacterData,
 } from "./character.ts";
@@ -54,10 +59,11 @@ import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
 import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
 import { defaultSkillOrder, SKILLS_BY_ID, type SkillDef } from "./content/skills.ts";
 import { findPath } from "./pathfinding.ts";
+import { advanceQuests, ensureQuests, nextQuestReset, questReward, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
-export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" }>;
+export type PrivateMessage = Extract<ServerMessage, { t: "loot" | "hunt_reward" | "quest_reward" }>;
 
 /** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
 export interface ZoneTransfer {
@@ -123,9 +129,10 @@ export interface Player {
   /** Fin de la recharge commune des potions (temps de simulation, s). */
   itemCooldownUntil: number;
 
-  /** À renvoyer au joueur : `self` et `inventory`. */
+  /** À renvoyer au joueur : `self`, `inventory` et `storage`. */
   selfDirty: boolean;
   inventoryDirty: boolean;
+  storageDirty: boolean;
 }
 
 export interface Monster {
@@ -166,6 +173,8 @@ export interface WorldOptions {
   spawnMonsters?: boolean;
   /** Membres du groupe d'un joueur, lui compris (toutes zones) ; absent = jamais de groupe. */
   partyOf?: PartyResolver;
+  /** Horloge murale en ms Unix (jour des quêtes journalières) ; `Date.now` par défaut. */
+  now?: () => number;
 }
 
 /** Membres du groupe d'un joueur, lui compris ; `null` s'il n'a pas de groupe. */
@@ -188,6 +197,7 @@ export class World {
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
   private transfers: ZoneTransfer[] = [];
   private readonly rng: () => number;
+  private readonly now: () => number;
   private nextMonsterId = 1;
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
   partyOf: PartyResolver;
@@ -195,6 +205,7 @@ export class World {
   constructor(zone: Zone, options: WorldOptions = {}) {
     this.zone = zone;
     this.rng = options.rng ?? Math.random;
+    this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
     if (options.spawnMonsters ?? true) {
       for (const spawn of zone.monsterSpawns) this.addMonster(spawn.type, spawn.pos);
@@ -254,7 +265,9 @@ export class World {
       itemCooldownUntil: 0,
       selfDirty: false,
       inventoryDirty: false,
+      storageDirty: false,
     };
+    ensureQuests(data, this.now());
     this.players.set(player.id, player);
     return player;
   }
@@ -369,6 +382,8 @@ export class World {
       buffs: p.buffs.map((b) => ({ skill: b.skill, stat: b.stat, amount: b.amount, until: toServerTime(b.until) })),
       inCombat,
       hunts: structuredClone(d.hunts),
+      quests: d.quests.list.map(toDailyQuest),
+      questsResetAt: nextQuestReset(nowMs),
     };
   }
 
@@ -545,6 +560,45 @@ export class World {
     return "ok";
   }
 
+  /** PNJ de ce rôle à `NPC.range` au plus du joueur, dans cette zone. */
+  private npcNear(p: Player, role: NpcRole): boolean {
+    return this.zone.npcs.some((n) => n.role === role && distance(n.pos, p.pos) <= NPC.range);
+  }
+
+  /** Coffre : déposer (`deposit`) ou reprendre `quantity` unités d'un objet, près du gardien. */
+  storageTransfer(playerId: EntityId, dir: "deposit" | "withdraw", uid: string, quantity: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    if (!this.npcNear(p, "storage")) return "too_far";
+    const result = dir === "deposit" ? depositItem(p.data, uid, quantity) : withdrawItem(p.data, uid, quantity);
+    if (result !== "ok") return result;
+    p.inventoryDirty = true;
+    p.storageDirty = true;
+    return "ok";
+  }
+
+  /** Rendre une quête journalière terminée, près du donneur de quêtes. */
+  claimQuest(playerId: EntityId, questId: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "quest_not_done";
+    if (p.respawnAt !== null) return "dead";
+    if (!this.npcNear(p, "quests")) return "too_far";
+    if (ensureQuests(p.data, this.now())) p.selfDirty = true;
+    const q = p.data.quests.list.find((x) => x.id === questId);
+    if (!q || q.claimed || q.kills < DAILY_QUESTS.kills) return "quest_not_done";
+    const reward = questReward(q);
+    const items = [createItem(reward.item.item, { quantity: reward.item.quantity, rng: this.rng })];
+    if (!canHold(p.data, items)) return "inventory_full";
+    q.claimed = true;
+    p.data.currency += reward.currency;
+    const { received } = addItems(p.data, items);
+    p.inventoryDirty = true;
+    this.grantXp(p, reward.xp);
+    this.outbox.push({ to: p.id, msg: { t: "quest_reward", quest: q.id, currency: reward.currency, xp: reward.xp, items: received } });
+    return "ok";
+  }
+
   assignPoints(playerId: EntityId, stat: StatName, points: number): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "not_enough_points";
@@ -598,17 +652,30 @@ export class World {
         role: p.data.role,
       });
     }
-    // Portes : affichées comme des PNJ immobiles (le contrat n'a pas encore de type dédié).
     for (const g of this.zone.gates) {
       out.push({
         id: `gate${g.id}`,
-        kind: "npc",
+        kind: "gate",
         name: `Vers ${g.toName ?? g.to}`,
         pos: { x: round3(g.center.x), y: round3(g.center.y) },
         facing: 0,
         hp: 1,
         maxHp: 1,
         level: 0,
+        gateTo: g.to,
+      });
+    }
+    for (const n of this.zone.npcs) {
+      out.push({
+        id: n.id,
+        kind: "npc",
+        name: n.name,
+        pos: { x: round3(n.pos.x), y: round3(n.pos.y) },
+        facing: Math.PI / 2,
+        hp: 1,
+        maxHp: 1,
+        level: 0,
+        npcRole: n.role,
       });
     }
     for (const m of this.monsters.values()) {
@@ -872,6 +939,9 @@ export class World {
     for (const p of sharers) {
       this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
       this.advanceHunt(p, m.type.id);
+      // Quêtes journalières : celles du jour (données au besoin si minuit est passé).
+      if (ensureQuests(p.data, this.now())) p.selfDirty = true;
+      if (advanceQuests(p.data, m.type.id)) p.selfDirty = true;
     }
     // Butin : chaque objet va à un membre proche tiré au sort.
     const byRecipient = new Map<Player, ItemInstance[]>();

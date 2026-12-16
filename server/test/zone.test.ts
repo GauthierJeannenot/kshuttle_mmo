@@ -14,13 +14,20 @@ describe("zones et contenu", () => {
       const z = zoneFromDef(def);
       assert.equal(z.info.tiles.length, z.info.height);
       for (const row of z.info.tiles) assert.equal(row.length, z.info.width);
-      // Bord fermé : on ne sort jamais de la carte.
+      // Bord fermé : on ne sort jamais de la carte, sauf par une porte (qui change de zone).
+      const closed = (x: number, y: number) => z.info.tiles[y]![x] === 1 || gateAt(z, { x: x + 0.5, y: y + 0.5 }) !== undefined;
       for (let x = 0; x < z.info.width; x++) {
-        assert.equal(z.info.tiles[0]![x], 1);
-        assert.equal(z.info.tiles[z.info.height - 1]![x], 1);
+        assert.ok(closed(x, 0), `${def.id} : bord nord ouvert en ${x}`);
+        assert.ok(closed(x, z.info.height - 1), `${def.id} : bord sud ouvert en ${x}`);
+      }
+      for (let y = 0; y < z.info.height; y++) {
+        assert.ok(closed(0, y), `${def.id} : bord ouest ouvert en ${y}`);
+        assert.ok(closed(z.info.width - 1, y), `${def.id} : bord est ouvert en ${y}`);
       }
       assert.ok(!collides(z.info, z.playerSpawn));
-      assert.ok(z.monsterSpawns.length > 0);
+      // La ville est une zone sûre, sans monstres ; les zones de chasse en ont.
+      if (def.id === "town") assert.equal(z.monsterSpawns.length, 0);
+      else assert.ok(z.monsterSpawns.length > 0);
       for (const s of z.monsterSpawns) {
         assert.ok(!collides(z.info, s.pos, 0.35), `${def.id} : apparition bloquée en ${s.pos.x},${s.pos.y}`);
         assert.ok(findPath(z.info, z.playerSpawn, s.pos), `${def.id} : ${s.type} inaccessible en ${s.pos.x},${s.pos.y}`);
@@ -31,7 +38,7 @@ describe("zones et contenu", () => {
   it("Járnviðr : niveaux 1 à 10, trois types de monstres de niveaux croissants", () => {
     const def = ZONES.find((z) => z.id === "jarnvidr")!;
     assert.deepEqual(def.levels, [1, 10]);
-    const z = createDefaultZone();
+    const z = zoneFromDef(def);
     const types = [...new Set(z.monsterSpawns.map((s) => s.type))];
     assert.equal(types.length, 3);
     const levels = types.map((t) => MONSTER_TYPES_BY_ID.get(t)!.level).sort((a, b) => a - b);
@@ -63,13 +70,15 @@ describe("zones et contenu", () => {
 });
 
 describe("portes entre zones", () => {
-  it("chaîne Járnviðr ↔ Hrímheiðr ↔ Niðafjöll, chaque porte a sa porte d'arrivée", () => {
+  it("chaîne Járnviðr ↔ Hrímheiðr ↔ Niðafjöll, ville carrefour reliée à chaque zone, chaque porte a sa porte d'arrivée", () => {
     const zones = createAllZones();
-    assert.deepEqual(zones.map((z) => z.info.id), ["jarnvidr", "hrimheidr", "nidafjoll"]);
+    assert.deepEqual(zones.map((z) => z.info.id), ["town", "jarnvidr", "hrimheidr", "nidafjoll"]);
+    assert.equal(createDefaultZone().info.id, "town");
     const link = (from: string) => zones.find((z) => z.info.id === from)!.gates.map((g) => g.to).sort();
-    assert.deepEqual(link("jarnvidr"), ["hrimheidr"]);
-    assert.deepEqual(link("hrimheidr"), ["jarnvidr", "nidafjoll"]);
-    assert.deepEqual(link("nidafjoll"), ["hrimheidr"]);
+    assert.deepEqual(link("town"), ["hrimheidr", "jarnvidr", "nidafjoll"]);
+    assert.deepEqual(link("jarnvidr"), ["hrimheidr", "town"]);
+    assert.deepEqual(link("hrimheidr"), ["jarnvidr", "nidafjoll", "town"]);
+    assert.deepEqual(link("nidafjoll"), ["hrimheidr", "town"]);
     for (const z of zones) {
       for (const g of z.gates) {
         assert.ok(!collides(z.info, g.landing), `${z.info.id} : arrivée de la porte ${g.id} bloquée`);

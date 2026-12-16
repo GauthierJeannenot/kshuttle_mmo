@@ -22,6 +22,9 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   not_party_leader: "Réservé au chef du groupe",
   no_invite: "Invitation expirée",
   no_party: "Vous n'êtes pas dans un groupe",
+  too_far: "Trop loin : approchez-vous du PNJ",
+  storage_full: "Coffre plein",
+  quest_not_done: "Quête pas encore terminée",
 };
 
 export const STAT_LABELS: Record<StatName, string> = {
@@ -85,8 +88,25 @@ export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {
   consumable: "Consommable",
 };
 
+/**
+ * Noms des types de monstres connus, pour les quêtes journalières affichées hors de leur zone
+ * (le client ne connaît que les types de la zone courante). Repli : l'identifiant.
+ */
+export const MONSTER_NAMES: Record<string, string> = {
+  moss_wight: "Vættelin des mousses",
+  rime_boar: "Grisgivre",
+  iron_wolf: "Louve de Járnviðr",
+  myrljos: "Mýrljós",
+  cairn_haugbui: "Haugbúi du cairn",
+  hrimkind: "Hrímkind",
+  fallen_dvergr: "Dvergr déchu",
+  cave_troll: "Troll des cavernes",
+  abyss_wyrmling: "Wyrmeau des abîmes",
+};
+
 /** Noms courts des zones connues, pour situer un coéquipier qui est ailleurs. */
 export const ZONE_SHORT_NAMES: Record<string, string> = {
+  town: "Askheimr",
   jarnvidr: "Járnviðr",
   hrimheidr: "Hrímheiðr",
   nidafjoll: "Niðafjöll",

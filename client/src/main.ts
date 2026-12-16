@@ -1,10 +1,11 @@
 /**
  * Point d'entrée du client : écran de connexion, puis boucle de jeu.
  */
-import { CLOSE_CODES, PROTOCOL_VERSION } from "../../shared/protocol";
+import { CLOSE_CODES, NPC, PROTOCOL_VERSION } from "../../shared/protocol";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
+import { questsToClaim } from "./game/quests";
 import { barSkills, skillBar } from "./game/skills";
 import { GameSession } from "./game/session";
 import { Connection } from "./net/connection";
@@ -18,7 +19,10 @@ import { Hud } from "./ui/hud";
 import { InventoryWindow } from "./ui/inventory";
 import { showLogin } from "./ui/login";
 import { HuntWindow } from "./ui/hunts";
+import { MenuBar } from "./ui/menu-bar";
+import { QuestWindow } from "./ui/quests";
 import { ShopWindow } from "./ui/shop";
+import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
 import { PartyPanel } from "./ui/party";
@@ -152,7 +156,25 @@ async function start(): Promise<void> {
   });
   const huntWin = new HuntWindow(ui);
   const shopWin = new ShopWindow(ui, { buy: (item, quantity) => session.buy(item, quantity) });
+  const storageWin = new StorageWindow(ui, {
+    deposit: (uid, quantity) => session.storageDeposit(uid, quantity),
+    withdraw: (uid, quantity) => session.storageWithdraw(uid, quantity),
+  });
+  const questWin = new QuestWindow(ui, { claim: (id) => session.claimQuest(id) });
   invWin.win.onClose = () => state.newItems.clear();
+  const menu = new MenuBar(ui, [
+    { label: "Personnage", key: "C", win: charWin.win, open: () => charWin.open() },
+    { label: "Inventaire", key: "I", win: invWin.win, open: () => invWin.open() },
+    { label: "Boutique", key: "B", win: shopWin.win, open: () => shopWin.open() },
+    { label: "Chasse", key: "J", win: huntWin.win, open: () => huntWin.open() },
+    { label: "Quêtes", key: "K", win: questWin.win, open: () => questWin.open() },
+  ]);
+
+  /** Ouvre la fenêtre d'un PNJ (coffre ou quêtes). */
+  function openNpc(role: string | undefined): void {
+    if (role === "storage") storageWin.open();
+    else if (role === "quests") questWin.open();
+  }
   const combat = new CombatBar(ui, {
     useSlot: (key) => useSlot(key),
     toggleAuto: () => session.toggleAuto(),
@@ -218,12 +240,18 @@ async function start(): Promise<void> {
         if (huntWin.win.visible) huntWin.win.hide();
         else huntWin.open();
         break;
+      case "k":
+        if (questWin.win.visible) questWin.win.hide();
+        else questWin.open();
+        break;
       case "h":
         session.drinkPotion();
         break;
       case "escape":
         if (maps.expanded) maps.hide();
         else if (autoWin.win.visible) autoWin.win.hide();
+        else if (storageWin.win.visible) storageWin.win.hide();
+        else if (questWin.win.visible) questWin.win.hide();
         else if (shopWin.win.visible) shopWin.win.hide();
         else if (huntWin.win.visible) huntWin.win.hide();
         else if (invWin.win.visible) invWin.win.hide();
@@ -241,9 +269,21 @@ async function start(): Promise<void> {
   canvas.addEventListener("click", (e) => {
     const id = notSelf(renderer.pick(e.clientX, e.clientY));
     const picked = id ? state.latest.get(id) : undefined;
-    // PNJ immobile = porte vers une autre zone (seul PNJ du serveur pour l'instant) : on y va.
-    if (picked?.kind === "npc") {
+    // Porte : on y va (y entrer fait changer de zone).
+    if (picked?.kind === "gate") {
+      state.npcGoal = null;
       session.moveTo(picked.pos);
+      return;
+    }
+    // PNJ : on s'en approche, sa fenêtre s'ouvre à portée (voir la boucle d'affichage).
+    if (picked?.kind === "npc") {
+      if (picked.npcRole && state.npcInReach(picked.npcRole)) {
+        state.npcGoal = null;
+        openNpc(picked.npcRole);
+      } else {
+        state.npcGoal = picked.id;
+        session.moveTo(picked.pos);
+      }
       return;
     }
     session.select(id);
@@ -334,6 +374,19 @@ async function start(): Promise<void> {
     charWin.update(me, playerName(), state.pointValues);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
+    // PNJ visé : fenêtre ouverte dès qu'on est à portée ; but abandonné si le déplacement s'arrête avant.
+    if (state.npcGoal) {
+      const npc = state.latest.get(state.npcGoal);
+      const meEntity = state.selfEntity;
+      if (!npc || !meEntity) state.npcGoal = null;
+      else if (Math.hypot(npc.pos.x - meEntity.pos.x, npc.pos.y - meEntity.pos.y) <= NPC.range) {
+        state.npcGoal = null;
+        openNpc(npc.npcRole);
+      } else if (!state.moveTarget) state.npcGoal = null;
+    }
+    storageWin.update(state.inventory, state.storage, state.inventorySize, state.storageSize, state.npcInReach("storage"));
+    questWin.update(me, state.monsterTypes, state.npcInReach("quests"), serverNow);
+    menu.update({ Quêtes: questsToClaim(me?.quests) });
     huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
     hud.setLatency(state.latency.smoothedRtt);

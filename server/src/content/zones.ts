@@ -6,12 +6,13 @@
  * - `.` sol, `=` pont (sol) ;
  * - `P` point d'apparition des joueurs ;
  * - une lettre de `spawns` : point d'apparition d'un monstre du type associé ;
- * - un chiffre de `gates` : porte vers une autre zone (plusieurs tuiles possibles).
+ * - un chiffre de `gates` : porte vers une autre zone (plusieurs tuiles possibles) ;
+ * - une majuscule de `npcs` (sauf `P`) : PNJ immobile (sol).
  *
  * Ajouter une zone = ajouter une entrée à `ZONES` (le plan doit être rectangulaire).
  */
 
-import type { MonsterTypeId, ZoneId } from "../../../shared/protocol.ts";
+import type { MonsterTypeId, NpcRole, ZoneId } from "../../../shared/protocol.ts";
 
 export interface ZoneDef {
   id: ZoneId;
@@ -23,6 +24,8 @@ export interface ZoneDef {
   spawns: Record<string, MonsterTypeId>;
   /** Chiffre du plan (1 à 9) -> porte vers une autre zone et porte d'arrivée là-bas. */
   gates?: Record<string, { to: ZoneId; arrival: string }>;
+  /** Majuscule du plan -> PNJ placé là. */
+  npcs?: Record<string, { name: string; role: NpcRole }>;
 }
 
 /**
@@ -35,9 +38,9 @@ const JARNVIDR: ZoneDef = {
   name: "Járnviðr, le Bois de Fer",
   levels: [1, 10],
   spawns: { w: "moss_wight", b: "rime_boar", f: "iron_wolf" },
-  gates: { "1": { to: "hrimheidr", arrival: "1" } },
+  gates: { "1": { to: "hrimheidr", arrival: "1" }, "2": { to: "town", arrival: "1" } },
   map: [
-    "############################################",
+    "###22#######################################",
     "#......TT..........TTT.....................#",
     "#..P.......w.........T.....w.......TT......#",
     "#.......T.......w..........................#",
@@ -78,9 +81,9 @@ const HRIMHEIDR: ZoneDef = {
   name: "Hrímheiðr, la Lande de givre",
   levels: [10, 20],
   spawns: { m: "myrljos", h: "cairn_haugbui", k: "hrimkind" },
-  gates: { "1": { to: "jarnvidr", arrival: "1" }, "2": { to: "nidafjoll", arrival: "1" } },
+  gates: { "1": { to: "jarnvidr", arrival: "1" }, "2": { to: "nidafjoll", arrival: "1" }, "3": { to: "town", arrival: "2" } },
   map: [
-    "################################################",
+    "###33###########################################",
     "#..............................................#",
     "#.........#......#...#.......................T.#",
     "#...........m....m.............................#",
@@ -123,9 +126,9 @@ const NIDAFJOLL: ZoneDef = {
   name: "Niðafjöll, les Monts sombres",
   levels: [20, 30],
   spawns: { d: "fallen_dvergr", t: "cave_troll", y: "abyss_wyrmling" },
-  gates: { "1": { to: "hrimheidr", arrival: "2" } },
+  gates: { "1": { to: "hrimheidr", arrival: "2" }, "2": { to: "town", arrival: "3" } },
   map: [
-    "################################################",
+    "###22###########################################",
     "#.......##.....................................#",
     "#.......##..........#...................y......#",
     "#.....#.##.....#..........................#....#",
@@ -158,6 +161,46 @@ const NIDAFJOLL: ZoneDef = {
   ],
 };
 
-export const ZONES: ZoneDef[] = [JARNVIDR, HRIMHEIDR, NIDAFJOLL];
+/**
+ * Askheimr, le Foyer du frêne : la ville carrefour, zone sûre sans monstres.
+ * Une porte vers chaque zone de chasse (ouest : Járnviðr, nord : Hrímheiðr, est : Niðafjöll),
+ * maisons au nord et au sud, puits sacré au centre. Les nouveaux personnages y démarrent.
+ */
+const TOWN: ZoneDef = {
+  id: "town",
+  name: "Askheimr, le Foyer du frêne",
+  levels: [1, 30],
+  spawns: {},
+  gates: { "1": { to: "jarnvidr", arrival: "2" }, "2": { to: "hrimheidr", arrival: "3" }, "3": { to: "nidafjoll", arrival: "2" } },
+  npcs: {
+    S: { name: "Hildr, gardienne du coffre", role: "storage" },
+    Q: { name: "Sigrún, la messagère", role: "quests" },
+  },
+  map: [
+    "###############22###############",
+    "#TT.....######......######...TT#",
+    "#T......#....#......#....#....T#",
+    "#.......#....#......#....#.....#",
+    "#.......###.##......##.###.....#",
+    "#..........S...................#",
+    "#..TT........................TT#",
+    "#..TT.....................T..TT#",
+    "#.............~~~~.............#",
+    "#.............~~~~.............#",
+    "1.............~~~~.............3",
+    "1......................P.......3",
+    "#....................Q.........#",
+    "#..TT..........................#",
+    "#..TT....###.##......##.###....#",
+    "#........#....#......#....#....#",
+    "#........#....#......#....#....#",
+    "#........######......######....#",
+    "#T.............................#",
+    "#TT..........TT....TT.........T#",
+    "################################",
+  ],
+};
 
-export const DEFAULT_ZONE_ID: ZoneId = JARNVIDR.id;
+export const ZONES: ZoneDef[] = [TOWN, JARNVIDR, HRIMHEIDR, NIDAFJOLL];
+
+export const DEFAULT_ZONE_ID: ZoneId = TOWN.id;

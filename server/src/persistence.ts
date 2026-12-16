@@ -13,6 +13,7 @@ import { defaultAutoConfig, emptyStats, EQUIP_SLOTS, type CharacterData } from "
 import { consumableDescription, ITEMS_BY_ID } from "./content/items.ts";
 import { STAT_NAMES } from "./content/progression.ts";
 import { migrate } from "./migrations.ts";
+import { parseQuests } from "./quests.ts";
 
 export interface CharacterRecord {
   id: number;
@@ -49,6 +50,8 @@ export interface ItemRow {
   stats: Partial<Record<StatName, number>> | null;
   equipped_slot: string | null;
   position: number;
+  /** Vrai : objet rangé dans le coffre. */
+  in_storage: boolean;
 }
 
 /** Lignes de la table `items` pour un personnage. */
@@ -61,11 +64,15 @@ export function itemsToRows(data: CharacterData): ItemRow[] {
     stats: item.stats ?? null,
     equipped_slot: null,
     position,
+    in_storage: false,
   }));
+  data.storage.forEach((item, position) =>
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: item.stats ?? null, equipped_slot: null, position, in_storage: true }),
+  );
   for (const slot of EQUIP_SLOTS) {
     const item = data.equipment[slot];
     if (!item) continue;
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: slot, position: 0 });
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: item.stats ?? null, equipped_slot: slot, position: 0, in_storage: false });
   }
   return rows;
 }
@@ -74,8 +81,9 @@ export function itemsToRows(data: CharacterData): ItemRow[] {
  * Reconstruit inventaire et équipement. Nom, sorte et emplacement viennent de la définition
  * actuelle ; un objet dont la définition a disparu du contenu est ignoré.
  */
-export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | "equipment"> {
+export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | "equipment" | "storage"> {
   const inventory: ItemInstance[] = [];
+  const storage: ItemInstance[] = [];
   const equipment: Partial<Record<EquipSlot, ItemInstance>> = {};
   for (const row of [...rows].sort((a, b) => a.position - b.position)) {
     const def = ITEMS_BY_ID.get(row.def);
@@ -93,13 +101,15 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
       item.stats = row.stats ?? { ...def.base };
     }
     if (def.kind === "consumable") item.description = consumableDescription(def);
-    if (row.equipped_slot && def.kind === "equipment" && row.equipped_slot === def.slot) {
+    if (row.in_storage) {
+      storage.push(item);
+    } else if (row.equipped_slot && def.kind === "equipment" && row.equipped_slot === def.slot) {
       equipment[def.slot] = item;
     } else {
       inventory.push(item);
     }
   }
-  return { inventory, equipment };
+  return { inventory, equipment, storage };
 }
 
 /** Progression de chasse relue de la base : entrées mal formées ignorées. */
@@ -134,10 +144,11 @@ interface CharacterRow {
   auto_enabled: boolean;
   auto_config: AutoCombatConfig | null;
   hunts: Record<string, HuntProgress> | null;
+  quests: unknown;
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts";
+  "id, name, zone, x, y, hp, level, xp, role, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
 
 function rowToData(row: CharacterRow, items: ItemRow[]): CharacterData {
   const allocated = emptyStats();
@@ -155,6 +166,7 @@ function rowToData(row: CharacterRow, items: ItemRow[]): CharacterData {
     huntCurrency: Number(row.hunt_currency),
     autoCombat: { enabled: row.auto_enabled, config: row.auto_config ?? defaultAutoConfig() },
     hunts: parseHunts(row.hunts),
+    quests: parseQuests(row.quests),
     ...rowsToItems(items),
   };
 }
@@ -185,7 +197,7 @@ export class PgCharacterStore implements CharacterStore {
     const row = res.rows[0];
     if (!row) return null;
     const items = await this.pool.query<ItemRow>(
-      "SELECT uid, def, rarity, quantity, stats, equipped_slot, position FROM items WHERE character_id = $1",
+      "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage FROM items WHERE character_id = $1",
       [row.id],
     );
     return { id: Number(row.id), name: row.name, data: rowToData(row, items.rows) };
@@ -210,7 +222,7 @@ export class PgCharacterStore implements CharacterStore {
       await client.query(
         `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
            allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
-           auto_enabled = $13, auto_config = $14, hunts = $15, updated_at = now()
+           auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, updated_at = now()
          WHERE id = $1`,
         [
           id,
@@ -228,16 +240,17 @@ export class PgCharacterStore implements CharacterStore {
           data.autoCombat.enabled,
           JSON.stringify(data.autoCombat.config),
           JSON.stringify(data.hunts),
+          JSON.stringify(data.quests),
         ],
       );
       await client.query("DELETE FROM items WHERE character_id = $1", [id]);
       const rows = itemsToRows(data);
       if (rows.length > 0) {
         await client.query(
-          `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position)
-           SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position
+          `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage)
+           SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage
            FROM jsonb_to_recordset($2::jsonb)
-             AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int)`,
+             AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean)`,
           [id, JSON.stringify(rows)],
         );
       }

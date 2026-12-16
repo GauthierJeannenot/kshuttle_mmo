@@ -42,7 +42,7 @@ describe("passerelle WebSocket", () => {
     assert.equal(welcome.protocol, PROTOCOL_VERSION);
     assert.match(welcome.you, /^p\d+$/);
     assert.ok(welcome.token.length >= 32);
-    assert.equal(welcome.zone.id, "jarnvidr");
+    assert.equal(welcome.zone.id, "town");
     assert.equal(welcome.zone.tiles.length, welcome.zone.height);
     assert.equal(welcome.skills.length, 12);
     for (const role of ["guardian", "striker", "support"]) {
@@ -58,8 +58,8 @@ describe("passerelle WebSocket", () => {
     });
     assert.deepEqual(welcome.inventory, []);
     // Contrat 2.1 : types de monstres, valeur des points, taille d'inventaire, descriptions.
-    assert.ok(welcome.zone.monsterTypes.length >= 3);
-    for (const t of welcome.zone.monsterTypes) assert.ok(t.name && t.minLevel <= t.maxLevel);
+    // On démarre en ville, zone sûre : aucun type de monstre.
+    assert.deepEqual(welcome.zone.monsterTypes, []);
     assert.equal(welcome.pointValues.maxHp, 8);
     assert.equal(welcome.pointValues.attack, 1);
     assert.equal(welcome.inventorySize, 100);
@@ -299,7 +299,7 @@ describe("intégration : portes entre zones", () => {
       const me = snap.entities.find((e) => e.id === welcome.you)!;
       assert.equal(me.pos.y, 1.5);
       assert.ok(me.pos.x >= 1.5 && me.pos.x < 2.5, `x = ${me.pos.x}`);
-      assert.ok(snap.entities.some((e) => e.kind === "npc" && e.name === "Vers Salle A"), "la porte est visible");
+      assert.ok(snap.entities.some((e) => e.kind === "gate" && e.gateTo === "a" && e.name === "Vers Salle A"), "la porte est visible");
       assert.ok(!snap.entities.some((e) => e.name === "Stayer"), "l'autre zone n'est pas dans l'instantané");
       // Le chat de zone ne traverse pas les zones ; le global, si.
       stayer.send({ t: "chat", channel: "zone", text: "ici A" });

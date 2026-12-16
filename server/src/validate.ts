@@ -32,6 +32,9 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   set_role: { required: ["t", "role"], optional: [] },
   use_item: { required: ["t", "item"], optional: [] },
   buy: { required: ["t", "item", "quantity"], optional: [] },
+  storage_deposit: { required: ["t", "item", "quantity"], optional: [] },
+  storage_withdraw: { required: ["t", "item", "quantity"], optional: [] },
+  quest_claim: { required: ["t", "quest"], optional: [] },
   party_invite: { required: ["t", "name"], optional: [] },
   party_answer: { required: ["t", "from", "accept"], optional: [] },
   party_leave: { required: ["t"], optional: [] },
@@ -51,6 +54,8 @@ const DIR_NORM_TOLERANCE = 1e-3;
 const MAX_SKILL_ORDER = 16;
 const MAX_TARGET_TYPES = 32;
 const MAX_POINTS = 1000;
+/** Borne de forme pour une quantité déposée ou reprise au coffre. */
+const MAX_STACK_QUANTITY = 1_000_000;
 
 /** Caractères de contrôle (C0, DEL, C1) : refusés dans les noms et le chat. */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
@@ -240,6 +245,21 @@ export function parseClientMessage(raw: string): ParseResult {
         return fail(`quantity : entier de 1 à ${LIMITS.buyMax}`);
       }
       return { ok: true, msg: { t: "buy", item: data.item, quantity: data.quantity as number } };
+    }
+
+    case "storage_deposit":
+    case "storage_withdraw": {
+      if (!isId(data.item)) return fail("item invalide");
+      // La quantité réelle est bornée par la pile, vérifiée par la simulation.
+      if (!Number.isInteger(data.quantity) || (data.quantity as number) < 1 || (data.quantity as number) > MAX_STACK_QUANTITY) {
+        return fail(`quantity : entier de 1 à ${MAX_STACK_QUANTITY}`);
+      }
+      return { ok: true, msg: { t: type, item: data.item, quantity: data.quantity as number } };
+    }
+
+    case "quest_claim": {
+      if (!isId(data.quest)) return fail("quest invalide");
+      return { ok: true, msg: { t: "quest_claim", quest: data.quest } };
     }
 
     case "party_invite":

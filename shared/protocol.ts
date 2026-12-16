@@ -1,5 +1,10 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.3 (`PROTOCOL_VERSION` 5).
+ * Contrat de protocole client <-> serveur — version 2.4 (`PROTOCOL_VERSION` 6).
+ *
+ * Nouveautés de la 2.4 : portes dédiées (`EntityKind` `"gate"`, `gateTo`), rôle des PNJ (`npcRole`,
+ * portée `NPC`), coffre (`storage_deposit`, `storage_withdraw`, `welcome.storage`, message `storage`),
+ * quêtes journalières (`SelfState.quests`, `quest_claim`, `quest_reward`), refus `too_far`,
+ * `storage_full` et `quest_not_done`.
  *
  * Nouveautés de la 2.3 : groupes de joueurs (`party_invite`, `party_answer`, `party_leave`,
  * `party_kick`, état `party`, `party_declined`, canal de chat `party`, constantes `PARTY`),
@@ -25,7 +30,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
 export const GLOBAL_COOLDOWN_MS = 500;
@@ -61,6 +66,16 @@ export const LIMITS = {
   /** Quantité maximale d'un même article par achat (`buy`). */
   buyMax: 99,
 } as const;
+
+/** PNJ : portée d'interaction, en tuiles (même zone). Au-delà : `rejected` `too_far`. */
+export const NPC = { range: 3 } as const;
+
+/**
+ * Quêtes journalières : `perDay` quêtes de `kills` victoires, données d'office chaque jour
+ * (remise à zéro à minuit, heure de Paris). Les victoires comptent partout, comme les paliers de chasse
+ * (seul le joueur qui a attribué le monstre, et les membres proches de son groupe).
+ */
+export const DAILY_QUESTS = { perDay: 3, kills: 30 } as const;
 
 /**
  * Groupes de joueurs.
@@ -117,7 +132,11 @@ export interface Vec2 {
   y: number;
 }
 
-export type EntityKind = "player" | "monster" | "npc";
+/** `gate` : porte vers une autre zone (y entrer fait changer de zone). */
+export type EntityKind = "player" | "monster" | "npc" | "gate";
+
+/** Rôle d'un PNJ : `storage` = gardien du coffre ; `quests` = donneur des quêtes journalières. */
+export type NpcRole = "storage" | "quests";
 
 /** Rôle du personnage, porté par son préréglage actif. */
 export type Role = "guardian" | "striker" | "support";
@@ -148,6 +167,10 @@ export interface EntityState {
    * Il est alors inattaquable (`rejected` `invalid_target`) et ne compte pas comme cible de l'auto-combat.
    */
   evading?: boolean;
+  /** Portes seulement : zone de destination. */
+  gateTo?: ZoneId;
+  /** PNJ seulement : ce que fait le PNJ. */
+  npcRole?: NpcRole;
 }
 
 /** Type de monstre présent dans une zone, pour l'onglet de sélection de l'auto-combat. */
@@ -269,6 +292,19 @@ export interface AutoCombatConfig {
   potionBelowPct: number | null;
 }
 
+/** Quête journalière du joueur. */
+export interface DailyQuest {
+  id: string;
+  monsterType: MonsterTypeId;
+  /** Victoires demandées (`DAILY_QUESTS.kills`). */
+  target: number;
+  /** Victoires faites (au plus `target`). */
+  kills: number;
+  /** Vrai une fois la récompense rendue. */
+  claimed: boolean;
+  reward: { currency: number; xp: number; item: { item: ItemDefId; name: string; rarity: Rarity; quantity: number } };
+}
+
 /** État propre au joueur, envoyé à lui seul quand il change. */
 export interface SelfState {
   level: number;
@@ -306,6 +342,14 @@ export interface SelfState {
   inCombat: boolean;
   /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
   hunts: Record<MonsterTypeId, HuntProgress>;
+  /**
+   * Quêtes du jour (`DAILY_QUESTS.perDay`) : les types de monstres dont le niveau est le plus proche
+   * de celui du joueur, fixés au premier passage de la journée. Récompense : monnaie 15 × niveau,
+   * XP de 10 victoires du monstre, 3 unités de son matériau commun.
+   */
+  quests: DailyQuest[];
+  /** Prochaine remise à zéro des quêtes (minuit, heure de Paris), en ms Unix. */
+  questsResetAt: number;
 }
 
 export interface ActiveBuff {
@@ -396,6 +440,19 @@ export type ClientMessage =
   | { t: "party_leave" }
   /** Exclure un membre, par son nom. Refus : `no_party`, `not_party_leader`, `player_not_found` (pas membre). */
   | { t: "party_kick"; name: string }
+  /**
+   * Déposer `quantity` unités (1 à la taille de la pile) d'un objet de l'inventaire dans le coffre,
+   * à `NPC.range` au plus du gardien. Les piles fusionnent ; un objet équipé ne se dépose pas.
+   * Refus : `too_far`, `invalid_item`, `storage_full`, `dead`.
+   */
+  | { t: "storage_deposit"; item: ItemUid; quantity: number }
+  /** Reprendre `quantity` unités d'un objet du coffre. Refus : `too_far`, `invalid_item`, `inventory_full`, `dead`. */
+  | { t: "storage_withdraw"; item: ItemUid; quantity: number }
+  /**
+   * Rendre une quête terminée, à `NPC.range` au plus du donneur de quêtes.
+   * Refus : `too_far`, `quest_not_done` (inconnue, pas finie ou déjà rendue), `inventory_full`, `dead`.
+   */
+  | { t: "quest_claim"; quest: string }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -420,7 +477,10 @@ export type RejectReason =
   | "party_full"
   | "not_party_leader"
   | "no_invite"
-  | "no_party";
+  | "no_party"
+  | "too_far"
+  | "storage_full"
+  | "quest_not_done";
 
 export type ServerMessage =
   | {
@@ -439,6 +499,9 @@ export type ServerMessage =
       inventorySize: number;
       /** Articles de la boutique. */
       shop: ShopOffer[];
+      /** Contenu du coffre et sa taille, en emplacements. */
+      storage: ItemInstance[];
+      storageSize: number;
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick
@@ -450,6 +513,10 @@ export type ServerMessage =
   | { t: "self"; self: SelfState }
   /** Inventaire complet, à chaque changement. */
   | { t: "inventory"; items: ItemInstance[] }
+  /** Coffre complet, à chaque changement. */
+  | { t: "storage"; items: ItemInstance[] }
+  /** Quête rendue : récompense déjà appliquée (inventaire, `self`). */
+  | { t: "quest_reward"; quest: string; currency: number; xp: number; items: ItemInstance[] }
   /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
   | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
   /**
