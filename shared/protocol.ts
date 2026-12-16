@@ -2,8 +2,8 @@
  * Contrat de protocole client <-> serveur — version 2.2 (`PROTOCOL_VERSION` 4).
  *
  * Nouveautés de la 2.2 : potions (`use_item`, recharge des potions, soin de potion),
- * boutique (`buy`, `welcome.shop`, refus `not_enough_currency`), monnaie gagnée (`loot.currency`),
- * description des consommables.
+ * boutique (`buy`, `welcome.shop`, refus `not_enough_currency`), description des consommables,
+ * paliers de chasse (`MonsterTypeInfo.hunt`, `SelfState.hunts`, `hunt_reward`).
  *
  * Nouveautés de la 2.1 : changement de rôle (`set_role`), types de monstres de la zone,
  * cible de l'auto-combat, monstres inattaquables qui rentrent (`evading`), recharge globale,
@@ -130,6 +130,37 @@ export interface MonsterTypeInfo {
   name: string;
   minLevel: number;
   maxLevel: number;
+  /** Paliers de chasse de ce monstre. */
+  hunt: HuntInfo;
+}
+
+/** Récompense d'un palier de chasse. */
+export type HuntReward =
+  | { kind: "item"; item: ItemDefId; name: string; rarity: Rarity; quantity: number }
+  | { kind: "currency"; amount: number }
+  | { kind: "huntCurrency"; amount: number };
+
+/**
+ * Paliers de chasse d'un type de monstre. Seul le joueur qui a attribué le monstre compte la victoire.
+ * Le cycle numéro `n` (0 = le premier) dure `Math.round(cycle × cycleGrowth ** n)` victoires ;
+ * un palier tombe à `Math.round(longueur du cycle × at)` victoires. Au dernier palier (`at = 1`),
+ * le compteur repart à zéro pour le cycle suivant. Les récompenses sont les mêmes à chaque cycle.
+ */
+export interface HuntInfo {
+  /** Longueur du premier cycle, en victoires. */
+  cycle: number;
+  /** Allongement de chaque nouveau cycle (ex. 1,25 = +25 %). */
+  cycleGrowth: number;
+  /** Paliers dans l'ordre, `at` croissant, de 0 (exclu) à 1. */
+  tiers: Array<{ at: number; reward: HuntReward }>;
+}
+
+/** Progression de chasse sur un type de monstre. */
+export interface HuntProgress {
+  /** Victoires dans le cycle en cours. */
+  kills: number;
+  /** Cycles terminés (= numéro du cycle en cours). */
+  cycles: number;
 }
 
 export interface ZoneInfo {
@@ -247,6 +278,8 @@ export interface SelfState {
   buffs: ActiveBuff[];
   /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_role`). */
   inCombat: boolean;
+  /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
+  hunts: Record<MonsterTypeId, HuntProgress>;
 }
 
 export interface ActiveBuff {
@@ -351,11 +384,22 @@ export type ServerMessage =
   | { t: "self"; self: SelfState }
   /** Inventaire complet, à chaque changement. */
   | { t: "inventory"; items: ItemInstance[] }
+  /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */
+  | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[] }
   /**
-   * Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein.
-   * `currency` = monnaie courante gagnée sur ce monstre (déjà comptée dans `self`).
+   * Palier de chasse atteint sur `monsterType`, à `kills` victoires du cycle. Récompense déjà
+   * appliquée (inventaire, `self`) : objets reçus (`items`, `lost` si l'inventaire est plein),
+   * monnaie courante (`currency`) ou de chasse (`huntCurrency`).
    */
-  | { t: "loot"; items: ItemInstance[]; from: EntityId; lost?: ItemInstance[]; currency?: number }
+  | {
+      t: "hunt_reward";
+      monsterType: MonsterTypeId;
+      kills: number;
+      items: ItemInstance[];
+      lost?: ItemInstance[];
+      currency?: number;
+      huntCurrency?: number;
+    }
   /** Une intention a été refusée. */
   | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
   | { t: "chat"; channel: ChatChannel; from: string; text: string }
