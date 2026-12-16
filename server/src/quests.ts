@@ -2,7 +2,8 @@
  * Quêtes journalières : règles pures, sans réseau ni simulation.
  *
  * Chaque jour (heure de Paris), le joueur reçoit d'office `DAILY_QUESTS.perDay` quêtes : vaincre
- * `DAILY_QUESTS.kills` monstres d'un type, parmi les types dont le niveau est le plus proche du sien.
+ * N monstres d'un type, parmi les types dont le niveau est le plus proche du sien. N est calibré au bot
+ * (`content/quest-kills.ts`) pour qu'une quête prenne environ `DAILY_QUESTS.minutes` d'auto-combat.
  * Les victoires comptent comme les paliers de chasse. La quête se rend au donneur de quêtes, en ville.
  * Récompense : monnaie 15 × niveau du joueur (au moment où la quête est donnée), XP de 10 victoires
  * du monstre, 3 unités de son matériau commun.
@@ -12,6 +13,7 @@ import { DAILY_QUESTS, type DailyQuest, type ItemDefId, type MonsterTypeId } fro
 import type { CharacterData, StoredQuest } from "./character.ts";
 import { ITEMS_BY_ID } from "./content/items.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
+import { QUEST_TABLE } from "./content/quest-kills.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
 
 export const QUEST_TIME_ZONE = "Europe/Paris";
@@ -47,6 +49,14 @@ function parisOffset(ms: number): number {
   return Date.UTC(p.y, p.m - 1, p.d, p.h, p.min, p.s) - Math.floor(ms / 1000) * 1000;
 }
 
+/** Victoires demandées si le calibrage ne couvre pas ce monstre à ce niveau. */
+export const QUEST_DEFAULT_KILLS = 30;
+
+/** Victoires demandées pour `type`, quête donnée au niveau `level` (table calibrée au bot). */
+export function questTarget(type: MonsterTypeId, level: number): number {
+  return QUEST_TABLE[level]?.find(([t]) => t === type)?.[1] ?? QUEST_DEFAULT_KILLS;
+}
+
 /** Prochain minuit à Paris après `ms`, en ms Unix. */
 export function nextQuestReset(ms: number): number {
   const { y, m, d } = parisParts(ms);
@@ -57,8 +67,13 @@ export function nextQuestReset(ms: number): number {
   return t;
 }
 
-/** Les `perDay` types de monstres dont le niveau est le plus proche de `level` (à égalité : le plus faible). */
+/**
+ * Types de monstres des quêtes du jour pour `level` : ceux de la table calibrée (les plus proches du
+ * niveau parmi ceux que chaque rôle tue seul), sinon les `perDay` plus proches du niveau.
+ */
 export function questMonsterTypes(level: number): MonsterTypeId[] {
+  const calibrated = QUEST_TABLE[level];
+  if (calibrated && calibrated.length > 0) return calibrated.map(([t]) => t);
   return [...MONSTER_TYPES]
     .sort((a, b) => Math.abs(a.level - level) - Math.abs(b.level - level) || a.level - b.level)
     .slice(0, DAILY_QUESTS.perDay)
@@ -90,7 +105,7 @@ export function ensureQuests(c: CharacterData, nowMs: number): boolean {
 export function advanceQuests(c: CharacterData, type: MonsterTypeId): boolean {
   let changed = false;
   for (const q of c.quests.list) {
-    if (q.monsterType !== type || q.claimed || q.kills >= DAILY_QUESTS.kills) continue;
+    if (q.monsterType !== type || q.claimed || q.kills >= questTarget(q.monsterType, q.level)) continue;
     q.kills++;
     changed = true;
   }
@@ -109,7 +124,8 @@ export function questReward(q: StoredQuest): DailyQuest["reward"] {
 }
 
 export function toDailyQuest(q: StoredQuest): DailyQuest {
-  return { id: q.id, monsterType: q.monsterType, target: DAILY_QUESTS.kills, kills: q.kills, claimed: q.claimed, reward: questReward(q) };
+  const target = questTarget(q.monsterType, q.level);
+  return { id: q.id, monsterType: q.monsterType, target, kills: Math.min(q.kills, target), claimed: q.claimed, reward: questReward(q) };
 }
 
 /** Quêtes relues de la base : entrées mal formées ou monstres disparus du contenu ignorés. */

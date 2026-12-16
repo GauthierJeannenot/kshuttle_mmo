@@ -16,7 +16,6 @@
 
 import {
   GLOBAL_COOLDOWN_MS,
-  DAILY_QUESTS,
   LIMITS,
   NPC,
   PARTY,
@@ -59,7 +58,7 @@ import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
 import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
 import { defaultSkillOrder, SKILLS_BY_ID, type SkillDef } from "./content/skills.ts";
 import { findPath } from "./pathfinding.ts";
-import { advanceQuests, ensureQuests, nextQuestReset, questReward, toDailyQuest } from "./quests.ts";
+import { advanceQuests, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, type Gate, type Zone } from "./zone.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
@@ -586,7 +585,7 @@ export class World {
     if (!this.npcNear(p, "quests")) return "too_far";
     if (ensureQuests(p.data, this.now())) p.selfDirty = true;
     const q = p.data.quests.list.find((x) => x.id === questId);
-    if (!q || q.claimed || q.kills < DAILY_QUESTS.kills) return "quest_not_done";
+    if (!q || q.claimed || q.kills < questTarget(q.monsterType, q.level)) return "quest_not_done";
     const reward = questReward(q);
     const items = [createItem(reward.item.item, { quantity: reward.item.quantity, rng: this.rng })];
     if (!canHold(p.data, items)) return "inventory_full";

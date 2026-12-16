@@ -71,11 +71,12 @@ export const LIMITS = {
 export const NPC = { range: 3 } as const;
 
 /**
- * Quêtes journalières : `perDay` quêtes de `kills` victoires, données d'office chaque jour
- * (remise à zéro à minuit, heure de Paris). Les victoires comptent partout, comme les paliers de chasse
- * (seul le joueur qui a attribué le monstre, et les membres proches de son groupe).
+ * Quêtes journalières : `perDay` quêtes, données d'office chaque jour (remise à zéro à minuit,
+ * heure de Paris). Le nombre de victoires demandées (`DailyQuest.target`) dépend du monstre et du
+ * niveau du joueur : environ `minutes` d'auto-combat seul par quête. Les victoires comptent partout,
+ * comme les paliers de chasse (seul le joueur qui a attribué le monstre, et les membres proches de son groupe).
  */
-export const DAILY_QUESTS = { perDay: 3, kills: 30 } as const;
+export const DAILY_QUESTS = { perDay: 3, minutes: 10 } as const;
 
 /**
  * Groupes de joueurs.
@@ -296,7 +297,7 @@ export interface AutoCombatConfig {
 export interface DailyQuest {
   id: string;
   monsterType: MonsterTypeId;
-  /** Victoires demandées (`DAILY_QUESTS.kills`). */
+  /** Victoires demandées (environ `DAILY_QUESTS.minutes` d'auto-combat). */
   target: number;
   /** Victoires faites (au plus `target`). */
   kills: number;
@@ -343,8 +344,9 @@ export interface SelfState {
   /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
   hunts: Record<MonsterTypeId, HuntProgress>;
   /**
-   * Quêtes du jour (`DAILY_QUESTS.perDay`) : les types de monstres dont le niveau est le plus proche
-   * de celui du joueur, fixés au premier passage de la journée. Récompense : monnaie 15 × niveau,
+   * Quêtes du jour (`DAILY_QUESTS.perDay` au plus) : les types de monstres dont le niveau est le plus
+   * proche de celui du joueur, parmi ceux qu'il peut vaincre seul, fixés au premier passage de la journée.
+   * Moins de quêtes (aux tout premiers niveaux) : chacune est plus longue, pour le même temps total. Récompense : monnaie 15 × niveau,
    * XP de 10 victoires du monstre, 3 unités de son matériau commun.
    */
   quests: DailyQuest[];
