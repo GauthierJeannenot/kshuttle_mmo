@@ -8,6 +8,7 @@ import type {
   ItemInstance,
   MonsterTypeId,
   Rarity,
+  HuntInfo,
   Role,
   ShopOffer,
   SkillInfo,
@@ -36,7 +37,7 @@ export function makeZone(): ZoneInfo {
   for (let x = 8; x < 17; x++) tiles[8]![x] = 1;
   for (let y = 8; y < 15; y++) tiles[y]![8] = 1;
   for (let y = 18; y < 30; y++) tiles[y]![30] = 1;
-  const monsterTypes = MONSTER_TYPES.map((t) => ({ id: t.id, name: t.name, minLevel: t.minLevel, maxLevel: t.maxLevel }));
+  const monsterTypes = MONSTER_TYPES.map((t) => ({ id: t.id, name: t.name, minLevel: t.minLevel, maxLevel: t.maxLevel, hunt: mockHunt(t) }));
   return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles, monsterTypes };
 }
 
@@ -153,6 +154,22 @@ export function skillInfo(s: (typeof SKILLS)[number]): SkillInfo {
 export function defaultSkillOrder(role: Role): string[] {
   return SKILLS.filter((s) => s.role === role).map((s) => s.id);
 }
+
+/** Paliers de chasse du factice : cycles courts (20 victoires, +25 %) pour les voir tomber vite. */
+export function mockHunt(t: MonsterType): HuntInfo {
+  return {
+    cycle: 20,
+    cycleGrowth: 1.25,
+    tiers: [
+      { at: 0.25, reward: { kind: "item", item: ALLOY.def, name: ALLOY.name, rarity: ALLOY.rarity, quantity: 1 } },
+      { at: 0.5, reward: { kind: "currency", amount: 35 * t.minLevel } },
+      { at: 0.75, reward: { kind: "huntCurrency", amount: t.minLevel + 2 } },
+      { at: 1, reward: { kind: "item", item: t.soul.def, name: t.soul.name, rarity: t.soul.rarity, quantity: 1 } },
+    ],
+  };
+}
+
+export const ALLOY = { def: "mock_alloy", name: "Alliage", rarity: "rare" as Rarity };
 
 // --- Objets ------------------------------------------------------------------------
 

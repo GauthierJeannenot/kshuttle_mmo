@@ -165,7 +165,10 @@ export class GameState {
         for (const uid of this.newItems) if (!msg.items.some((i) => i.uid === uid)) this.newItems.delete(uid);
         break;
       case "loot":
-        this.onLoot(msg.items, now, msg.lost, msg.currency);
+        this.onLoot(msg.items, now, msg.lost);
+        break;
+      case "hunt_reward":
+        this.onHuntReward(msg, now);
         break;
       case "rejected":
         this.onRejected(msg.action, msg.reason, now);
@@ -319,12 +322,24 @@ export class GameState {
     }
   }
 
-  private onLoot(items: ItemInstance[], now: number, lost: ItemInstance[] = [], currency = 0): void {
+  private onLoot(items: ItemInstance[], now: number, lost: ItemInstance[] = []): void {
     const names = (list: ItemInstance[]) => list.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ");
-    const coins = currency > 0 ? `+${currency} ◉` : "";
-    if (items.length > 0) this.notify("loot", `Butin : ${[names(items), coins].filter(Boolean).join(", ")}`, now, items);
-    else if (coins) this.notify("loot", `Butin : ${coins}`, now);
+    if (items.length > 0) this.notify("loot", `Butin : ${names(items)}`, now, items);
     if (lost.length > 0) this.notify("rejected", `Inventaire plein, perdu : ${names(lost)}`, now, lost);
+  }
+
+  /** Palier de chasse atteint : notification et ligne dans le chat. */
+  private onHuntReward(msg: Extract<ServerMessage, { t: "hunt_reward" }>, now: number): void {
+    const parts = msg.items.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name));
+    if (msg.currency) parts.push(`+${msg.currency} ◉`);
+    if (msg.huntCurrency) parts.push(`+${msg.huntCurrency} ✦`);
+    const monster = this.monsterTypes.get(msg.monsterType)?.name ?? msg.monsterType;
+    const text = `Palier de chasse (${monster}, ${msg.kills} victoires) : ${parts.join(", ") || "rien"}`;
+    this.notify("loot", text, now, msg.items.length > 0 ? msg.items : undefined);
+    this.pushChat({ channel: "system", from: "Jeu", text });
+    if (msg.lost && msg.lost.length > 0) {
+      this.notify("rejected", `Inventaire plein, perdu : ${msg.lost.map((i) => i.name).join(", ")}`, now, msg.lost);
+    }
   }
 
   /** Monstre qui rentre à son point d'apparition : inattaquable. */

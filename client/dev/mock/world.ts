@@ -15,6 +15,7 @@ import {
   type EntityId,
   type EntityState,
   type EquipSlot,
+  type HuntProgress,
   type ItemInstance,
   type RejectReason,
   type Role,
@@ -30,6 +31,8 @@ import {
   makeEquipment,
   makeStack,
   makeZone,
+  mockHunt,
+  ALLOY,
   MONSTER_TYPES,
   monsterStats,
   POTION,
@@ -107,8 +110,8 @@ export interface Character extends Entity {
   path: Vec2[] | null;
   /** Tick du dernier `move` non nul appliqué. */
   lastManualTick: number;
-  /** Tableau de chasse : monstres tués par type. */
-  kills: Record<string, number>;
+  /** Paliers de chasse : progression par type de monstre. */
+  hunts: Record<string, HuntProgress>;
   /** Pilotée par le factice (compagnon) plutôt que par un client. */
   bot: boolean;
 }
@@ -171,7 +174,7 @@ export class MockWorld {
       autoTarget: null,
       path: null,
       lastManualTick: -Infinity,
-      kills: {},
+      hunts: {},
       bot,
     };
     c.maxHp = this.stats(c).maxHp;
@@ -241,6 +244,7 @@ export class MockWorld {
       // Le factice n'a pas de renforts.
       buffs: [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
+      hunts: structuredClone(c.hunts),
     };
   }
 
@@ -662,20 +666,46 @@ export class MockWorld {
       }
       if (c.level >= MAX_LEVEL) c.xp = 0;
     }
-    // Paliers de chasse (simplifiés) : monnaie tous les 5, monnaie de chasse tous les 15.
-    const kills = (c.kills[m.type.id] = (c.kills[m.type.id] ?? 0) + 1);
-    if (kills % 5 === 0) c.currency += 10 * m.level;
-    if (kills % 15 === 0) c.huntCurrency += 1;
+    this.advanceHunt(c, m);
     // Butin individuel.
     const loot: ItemInstance[] = [];
     if (Math.random() < 0.6) loot.push(makeStack(m.type.material.def, m.type.material.name, "material", m.type.material.rarity, 1 + Math.floor(Math.random() * 2)));
     if (Math.random() < 0.15) loot.push(makeEquipment(EQUIPMENT[Math.floor(Math.random() * EQUIPMENT.length)]!, rollRarity()));
-    if (Math.random() < 0.08) loot.push(makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 1));
     if (Math.random() < 0.03) loot.push(makeStack(m.type.soul.def, m.type.soul.name, "soul", m.type.soul.rarity, 1));
     if (loot.length === 0) return;
     for (const item of loot) this.addItem(c, item);
     this.dirtyInventory.add(c.id);
     if (!c.bot) this.out(c.id, { t: "loot", items: structuredClone(loot), from: m.id });
+  }
+
+  /** Paliers de chasse, mêmes règles que le contrat (cycles de plus en plus longs). */
+  private advanceHunt(c: Character, m: Monster): void {
+    const hunt = mockHunt(m.type);
+    const p = (c.hunts[m.type.id] ??= { kills: 0, cycles: 0 });
+    p.kills++;
+    const len = Math.round(hunt.cycle * hunt.cycleGrowth ** p.cycles);
+    for (const tier of hunt.tiers) {
+      if (Math.round(len * tier.at) !== p.kills) continue;
+      const msg: Extract<ServerMessage, { t: "hunt_reward" }> = { t: "hunt_reward", monsterType: m.type.id, kills: p.kills, items: [] };
+      const r = tier.reward;
+      if (r.kind === "currency") {
+        c.currency += r.amount;
+        msg.currency = r.amount;
+      } else if (r.kind === "huntCurrency") {
+        c.huntCurrency += r.amount;
+        msg.huntCurrency = r.amount;
+      } else {
+        const item = makeStack(r.item, r.name, r.item === ALLOY.def ? "material" : "soul", r.rarity, r.quantity);
+        this.addItem(c, item);
+        this.dirtyInventory.add(c.id);
+        msg.items = [item];
+      }
+      if (!c.bot) this.out(c.id, msg);
+    }
+    if (p.kills >= len) {
+      p.kills = 0;
+      p.cycles++;
+    }
   }
 
   private addItem(c: Character, item: ItemInstance): void {

@@ -11,6 +11,7 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "self",
   "inventory",
   "loot",
+  "hunt_reward",
   "rejected",
   "chat",
   "event",
@@ -85,6 +86,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "loot":
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "hunt_reward":
+      if (typeof data.monsterType !== "string" || typeof data.kills !== "number") return null;
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "rejected":

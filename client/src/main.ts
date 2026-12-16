@@ -17,6 +17,7 @@ import { CombatBar } from "./ui/combat-bar";
 import { Hud } from "./ui/hud";
 import { InventoryWindow } from "./ui/inventory";
 import { showLogin } from "./ui/login";
+import { HuntWindow } from "./ui/hunts";
 import { ShopWindow } from "./ui/shop";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
@@ -139,6 +140,7 @@ async function start(): Promise<void> {
     unequip: (slot) => session.unequip(slot),
     useItem: (uid) => session.useItem(uid),
   });
+  const huntWin = new HuntWindow(ui);
   const shopWin = new ShopWindow(ui, { buy: (item, quantity) => session.buy(item, quantity) });
   invWin.win.onClose = () => state.newItems.clear();
   const combat = new CombatBar(ui, {
@@ -202,6 +204,10 @@ async function start(): Promise<void> {
         if (shopWin.win.visible) shopWin.win.hide();
         else shopWin.open();
         break;
+      case "j":
+        if (huntWin.win.visible) huntWin.win.hide();
+        else huntWin.open();
+        break;
       case "h":
         session.drinkPotion();
         break;
@@ -209,6 +215,7 @@ async function start(): Promise<void> {
         if (maps.expanded) maps.hide();
         else if (autoWin.win.visible) autoWin.win.hide();
         else if (shopWin.win.visible) shopWin.win.hide();
+        else if (huntWin.win.visible) huntWin.win.hide();
         else if (invWin.win.visible) invWin.win.hide();
         else if (charWin.win.visible) charWin.win.hide();
         else session.select(null);
@@ -307,6 +314,7 @@ async function start(): Promise<void> {
     charWin.update(me, playerName(), state.pointValues);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
+    huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
     hud.setLatency(state.latency.smoothedRtt);
     chat.update(state.chat);

@@ -245,3 +245,12 @@ h3.full { color: #ffb3ad; }
 .potion-slot.empty { opacity: 0.55; }
 .inv-item.usable { cursor: pointer; }
 .inv-item.usable:hover { background: #343d57; }
+
+/* Tableau de chasse */
+.win-hunts { width: 360px; }
+.hunt-row { padding: 6px 8px; margin-bottom: 6px; background: #2b3247; border-radius: 4px; }
+.hunt-head small, .hunt-next { color: #9aa4b8; }
+.hunt-bar { position: relative; height: 8px; margin: 5px 0 3px; background: #1b2030; border-radius: 4px; }
+.hunt-fill { height: 100%; background: #6fd48a; border-radius: 4px; }
+.hunt-mark { position: absolute; top: -2px; width: 3px; height: 12px; margin-left: -1px; background: #f0c44c; }
+.hunt-mark.done { background: #8ff0a4; }
