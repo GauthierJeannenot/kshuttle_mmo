@@ -173,7 +173,8 @@ jobs:
       - name: Construire et démarrer la pile
         run: $COMPOSE up -d --build --wait --wait-timeout 120
       - name: Le client est servi en HTTPS
-        run: curl -fsSk https://localhost/ | grep -q '<html'
+        # Caddy peut encore préparer son certificat local juste après `up --wait` : quelques essais.
+        run: curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/ | grep -q '<html'
       - name: Test de fumée à travers Caddy (wss://localhost/ws)
         working-directory: client
         env:
