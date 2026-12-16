@@ -195,7 +195,7 @@ export class MockWorld {
       quests: MONSTER_TYPES.slice(0, DAILY_QUESTS.perDay).map((t, i) => ({
         id: `q${i + 1}`,
         monsterType: t.id,
-        target: DAILY_QUESTS.kills,
+        target: 20 + 10 * i,
         kills: 0,
         claimed: false,
         reward: { currency: 15, xp: 50 * (i + 1), item: { item: t.material.def, name: t.material.name, rarity: t.material.rarity, quantity: 3 } },

@@ -9,7 +9,8 @@ import { createItem, depositItem, newCharacterData, withdrawItem } from "../src/
 import { config } from "../src/config.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { ZONES } from "../src/content/zones.ts";
-import { advanceQuests, commonMaterial, ensureQuests, nextQuestReset, parseQuests, questDay, questMonsterTypes } from "../src/quests.ts";
+import { QUEST_TABLE } from "../src/content/quest-kills.ts";
+import { advanceQuests, commonMaterial, QUEST_DEFAULT_KILLS, questTarget, ensureQuests, nextQuestReset, parseQuests, questDay, questMonsterTypes } from "../src/quests.ts";
 import { parseClientMessage } from "../src/validate.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
@@ -99,21 +100,38 @@ describe("quêtes journalières", () => {
     assert.equal(nextQuestReset(Date.UTC(2026, 2, 29, 12, 0)), Date.UTC(2026, 2, 29, 22, 0));
   });
 
-  it("les types de monstres au niveau le plus proche ; chacun a un matériau commun", () => {
-    assert.deepEqual(questMonsterTypes(1), ["moss_wight", "rime_boar", "iron_wolf"]);
+  it("les types de monstres au niveau le plus proche, faisables seul ; chacun a un matériau commun", () => {
+    // Niveaux 1 et 2 : la louve (niveau 8) est hors de portée seul, il ne reste que 2 quêtes.
+    assert.deepEqual(questMonsterTypes(1), ["moss_wight", "rime_boar"]);
+    assert.deepEqual(questMonsterTypes(5), ["moss_wight", "rime_boar", "iron_wolf"]);
     assert.deepEqual(questMonsterTypes(15), ["myrljos", "cairn_haugbui", "hrimkind"]);
+    // Niveau 19 : le dvergr déchu (22) est écarté au profit du mýrljós (12).
+    assert.deepEqual(questMonsterTypes(19), ["myrljos", "cairn_haugbui", "hrimkind"]);
     assert.deepEqual(questMonsterTypes(30), ["fallen_dvergr", "cave_troll", "abyss_wyrmling"]);
     for (const id of MONSTER_TYPES_BY_ID.keys()) assert.ok(commonMaterial(id));
   });
 
-  it("données d'office une fois par jour ; seules les victoires du bon type comptent, jusqu'à 30", () => {
+  it("victoires demandées calibrées pour environ 10 min par quête, à tous les niveaux", () => {
+    for (let level = 1; level <= 30; level++) {
+      const types = questMonsterTypes(level);
+      assert.ok(types.length >= 2 && types.length <= DAILY_QUESTS.perDay, `niveau ${level}`);
+      for (const t of types) assert.ok(QUEST_TABLE[level]!.some(([x]) => x === t), `niveau ${level} : ${t} hors table`);
+    }
+    // Un monstre facile demande beaucoup plus de victoires qu'un monstre plus fort.
+    assert.ok(questTarget("moss_wight", 5) > questTarget("iron_wolf", 5));
+    assert.equal(questTarget("cave_troll", 1), QUEST_DEFAULT_KILLS);
+  });
+
+  it("données d'office une fois par jour ; seules les victoires du bon type comptent, jusqu'à la cible", () => {
     const c = newCharacterData("town", town.playerSpawn, "striker");
+    c.level = 5;
     assert.ok(ensureQuests(c, NOW));
     assert.equal(c.quests.list.length, DAILY_QUESTS.perDay);
+    const target = questTarget("moss_wight", 5);
     assert.ok(!ensureQuests(c, NOW + 1000));
     assert.ok(!advanceQuests(c, "cave_troll"));
-    for (let i = 0; i < 40; i++) advanceQuests(c, "moss_wight");
-    assert.equal(c.quests.list[0]!.kills, DAILY_QUESTS.kills);
+    for (let i = 0; i < target + 10; i++) advanceQuests(c, "moss_wight");
+    assert.equal(c.quests.list[0]!.kills, target);
     // Lendemain : nouvelles quêtes.
     assert.ok(ensureQuests(c, NOW + 24 * 3600_000));
     assert.equal(c.quests.list[0]!.kills, 0);
@@ -133,7 +151,8 @@ describe("quêtes journalières", () => {
 
     p.pos = { x: npcPos("quests").x + 1, y: npcPos("quests").y };
     assert.equal(world.claimQuest(p.id, q.id), "quest_not_done");
-    p.data.quests.list[0]!.kills = DAILY_QUESTS.kills;
+    assert.equal(q.target, questTarget(q.monsterType, 4));
+    p.data.quests.list[0]!.kills = q.target;
     p.pos = { x: 2.5, y: 2.5 };
     assert.equal(world.claimQuest(p.id, q.id), "too_far");
     p.pos = { x: npcPos("quests").x + 1, y: npcPos("quests").y };
