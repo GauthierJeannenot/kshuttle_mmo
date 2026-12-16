@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier client, contrat 2.2)
+# Notes sur le protocole (chantier client, contrat 2.3)
 
 `shared/protocol.ts` et `shared/simulation.ts` font foi et n'ont pas été modifiés. Ce fichier dit
 comment le client interprète le contrat là où il laisse un choix, puis liste les demandes de
@@ -29,7 +29,8 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 | Boutique | Fenêtre (touche B) : bourse, articles, quantités ×1 et ×10, boutons grisés si la monnaie manque (refus local `not_enough_currency`). |
 | Paliers de chasse | Tableau de chasse (touche J) : types de la zone, cycle en cours, barre avec les quatre paliers, prochaine récompense. Seuils calculés avec les formules de `HuntInfo`. `hunt_reward` : notification et ligne dans le chat. |
 | Inventaire | `inventory` = objets non équipés (comme le serveur) ; l'équipement porté vient de `SelfState.equipment`. Les nouveautés sont calculées par différence d'inventaire (quantité gagnée par `uid`), ce qui marche aussi quand `loot` porte l'uid d'une pile existante. |
-| Monstre attribué | `taggedBy` ni nul ni égal à `you` : couleur terne, nom grisé, mention « à *nom du joueur* » sous la barre de PV. |
+| Groupe | Cadres des coéquipiers sous le cadre du joueur (niveau, nom, ♛ du chef, PV, zone s'il est ailleurs, × pour exclure si l'on est chef), bouton « Quitter le groupe ». Invitation reçue : bandeau Accepter / Refuser avec compte à rebours local de `PARTY.inviteTtlMs`. On invite par clic droit sur un joueur ou `/inviter Nom` ; `/quitter`, `/exclure Nom`, `/g texte` (onglet de chat « Groupe »). Refus évidents (non-chef, groupe plein, soi-même) signalés sans envoyer. Coéquipiers en vert dans le monde. La déconnexion oublie le groupe (le serveur le fait quitter). |
+| Monstre attribué | `taggedBy` ni nul, ni soi, ni un coéquipier : couleur terne, nom grisé, mention « à *nom du joueur* » sous la barre de PV. |
 | Entités mortes | Gardées à l'écran avec `hp = 0` (couchées, grises) jusqu'à `respawn`. |
 | Textes | Nom et chat : caractères de contrôle retirés, espaces aux bords supprimés, longueur comptée en unités UTF-16 (`String.length`), la mesure la plus stricte, donc toujours acceptée si le serveur compte en points de code. Chat : seau à jetons local (`chatPerSecond`, `chatBurst`). |
 | Débit | Sur `rate_limited`, les messages facultatifs (`ping`, `focus`, chat) sont suspendus pendant `retryAfterMs` (2 s s'il est absent). Les `move` continuent. |

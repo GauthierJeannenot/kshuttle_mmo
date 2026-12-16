@@ -73,13 +73,27 @@ describe("validation des messages entrants", () => {
     bad({ t: "assign_points", stat: "attack", points: 1.5 });
   });
 
-  it("chat : canal zone ou global, texte borné", () => {
+  it("chat : canal zone, global ou groupe, texte borné", () => {
     assert.deepEqual(ok({ t: "chat", channel: "global", text: "  salut " }), { t: "chat", channel: "global", text: "salut" });
     ok({ t: "chat", channel: "zone", text: "x".repeat(LIMITS.chatMax) });
     bad({ t: "chat", channel: "zone", text: "x".repeat(LIMITS.chatMax + 1) });
-    bad({ t: "chat", channel: "party", text: "salut" });
+    ok({ t: "chat", channel: "party", text: "salut" });
+    bad({ t: "chat", channel: "guild", text: "salut" });
     bad({ t: "chat", text: "salut" });
     bad({ t: "chat", channel: "zone", text: "   " });
+  });
+
+  it("groupes : noms bornés, réponse booléenne", () => {
+    assert.deepEqual(ok({ t: "party_invite", name: "  Bob " }), { t: "party_invite", name: "Bob" });
+    ok({ t: "party_kick", name: "Bob" });
+    ok({ t: "party_leave" });
+    assert.deepEqual(ok({ t: "party_answer", from: "Alice", accept: false }), { t: "party_answer", from: "Alice", accept: false });
+    bad({ t: "party_invite", name: "B" });
+    bad({ t: "party_invite", name: "x".repeat(LIMITS.nameMax + 1) });
+    bad({ t: "party_kick" });
+    bad({ t: "party_leave", name: "Bob" });
+    bad({ t: "party_answer", from: "Alice", accept: "oui" });
+    bad({ t: "party_answer", accept: true });
   });
 
   it("rejette types inconnus, champs en trop, JSON invalide", () => {

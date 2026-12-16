@@ -254,3 +254,23 @@ h3.full { color: #ffb3ad; }
 .hunt-fill { height: 100%; background: #6fd48a; border-radius: 4px; }
 .hunt-mark { position: absolute; top: -2px; width: 3px; height: 12px; margin-left: -1px; background: #f0c44c; }
 .hunt-mark.done { background: #8ff0a4; }
+
+/* Groupe */
+.party-panel { position: absolute; top: 150px; left: 10px; width: 210px; display: flex; flex-direction: column; gap: 6px; }
+.party-members:empty, .party-invites:empty { display: none; }
+.party-members { padding: 6px 8px; border-radius: 8px; background: #000a; display: flex; flex-direction: column; gap: 6px; }
+.party-title { font-size: 11px; color: #9fb4d0; text-transform: uppercase; letter-spacing: 0.05em; }
+.party-member { display: flex; flex-direction: column; gap: 3px; }
+.party-member.dead { opacity: 0.55; }
+.party-member.elsewhere .bar { opacity: 0.6; }
+.pm-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.pm-level { display: grid; place-items: center; min-width: 20px; height: 20px; border-radius: 50%;
+  background: #5ad0a0; color: #1b2030; font-weight: 800; font-size: 11px; }
+.pm-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-zone { font-size: 10px; color: #9aa3b5; }
+.pm-kick { padding: 0 6px; font-size: 12px; line-height: 16px; }
+.party-leave { align-self: flex-start; padding: 2px 8px; font-size: 11px; }
+.party-invite { padding: 6px 8px; border-radius: 8px; background: #1e3a2ccc; border: 1px solid #5ad0a0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.party-invite span { flex-basis: 100%; }
+.chat-party b { color: #5ad0a0; }

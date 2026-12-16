@@ -11,6 +11,8 @@ import {
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
   type ClientMessage,
+  type EntityId,
+  type PartyState,
   type RejectReason,
   type ServerMessage,
   type ZoneId,
@@ -20,6 +22,7 @@ import { config } from "./config.ts";
 import { DEFAULT_ROLE, STAT_PER_POINT } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
+import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
 import type { CharacterRecord, CharacterStore } from "./persistence.ts";
 import { TokenBucket } from "./rateLimit.ts";
 import { parseClientMessage } from "./validate.ts";
@@ -29,6 +32,8 @@ import { checkGateLinks, createAllZones, type Zone } from "./zone.ts";
 /** Au-delà de ce volume en attente d'envoi, un client lent ne reçoit plus d'instantanés. */
 const MAX_BUFFERED_BYTES = 1 << 20;
 const TICK_MS = 1000 / SERVER_TICK_HZ;
+/** Rafraîchissement de l'état des groupes (PV des coéquipiers) : 4 fois par seconde au plus. */
+const PARTY_REFRESH_TICKS = Math.max(1, Math.round(SERVER_TICK_HZ / 4));
 
 type SessionState = "awaiting_hello" | "joining" | "playing" | "closed";
 
@@ -45,6 +50,8 @@ interface Session {
   character: CharacterRecord | null;
   /** Zone (simulation) où se trouve le joueur. */
   world: World | null;
+  /** Dernier état de groupe envoyé (JSON), pour n'envoyer `party` qu'aux changements. */
+  lastParty: string;
 }
 
 export interface Logger {
@@ -95,6 +102,8 @@ export class GameServer {
   private running = false;
   private readonly port: number;
   private readonly manualTicks: boolean;
+  /** Groupes de joueurs, communs à toutes les zones. */
+  readonly parties = new PartyManager();
 
   constructor(options: GameServerOptions) {
     this.port = options.port;
@@ -104,7 +113,14 @@ export class GameServer {
     const zones = options.zones ?? (options.zone ? [options.zone] : createAllZones());
     checkGateLinks(zones);
     for (const zone of zones) {
-      this.worlds.set(zone.info.id, new World(zone, { rng: options.rng, spawnMonsters: options.spawnMonsters }));
+      this.worlds.set(
+        zone.info.id,
+        new World(zone, {
+          rng: options.rng,
+          spawnMonsters: options.spawnMonsters,
+          partyOf: (id) => this.parties.partyOf(id)?.members ?? null,
+        }),
+      );
     }
     this.world = this.worlds.get(zones[0]!.info.id)!;
   }
@@ -199,6 +215,10 @@ export class GameServer {
       for (const t of world.drainTransfers()) this.transfer(world, t);
     }
     this.flushPlayerUpdates();
+    if (this.world.tick % PARTY_REFRESH_TICKS === 0) {
+      this.applyPartyChanges(this.parties.expire(Date.now()));
+      for (const party of this.parties.parties()) for (const id of party.members) this.sendParty(id);
+    }
 
     const ticksPerSnapshot = Math.max(1, Math.round(SERVER_TICK_HZ / SNAPSHOT_HZ));
     if (this.world.tick % ticksPerSnapshot === 0) {
@@ -280,6 +300,7 @@ export class GameServer {
       player: null,
       character: null,
       world: null,
+      lastParty: "null",
     };
     this.sessions.add(session);
 
@@ -460,8 +481,41 @@ export class GameServer {
           return;
         }
         if (msg.channel === "global") this.broadcastAll({ t: "chat", channel: "global", from: player.name, text: msg.text });
-        else this.broadcastZone(w, { t: "chat", channel: "zone", from: player.name, text: msg.text });
+        else if (msg.channel === "zone") this.broadcastZone(w, { t: "chat", channel: "zone", from: player.name, text: msg.text });
+        else {
+          const party = this.parties.partyOf(player.id);
+          if (!party) return reply("chat", "no_party");
+          for (const id of party.members) {
+            const member = this.byPlayer.get(id);
+            if (member) this.send(member, { t: "chat", channel: "party", from: player.name, text: msg.text });
+          }
+        }
         return;
+      case "party_invite": {
+        const target = this.findOnline(msg.name);
+        if (!target) return reply("party_invite", "player_not_found");
+        const result = this.parties.invite(player.id, target.player!.id, Date.now());
+        if (result.ok) this.send(target, { t: "party_invite", from: player.name });
+        this.partyReply(s, "party_invite", result);
+        return;
+      }
+      case "party_answer": {
+        const inviter = this.findOnline(msg.from);
+        if (!inviter) return reply("party_answer", msg.accept ? "no_invite" : "ok");
+        this.partyReply(s, "party_answer", this.parties.answer(player.id, inviter.player!.id, msg.accept, Date.now()));
+        return;
+      }
+      case "party_leave":
+        this.partyReply(s, "party_leave", this.parties.leave(player.id));
+        return;
+      case "party_kick": {
+        // Un membre se désigne par son nom ; un nom hors du groupe donne `player_not_found`.
+        const wanted = msg.name.toLowerCase();
+        const members = this.parties.partyOf(player.id)?.members ?? [];
+        const target = members.find((id) => this.byPlayer.get(id)?.player?.name.toLowerCase() === wanted) ?? null;
+        this.partyReply(s, "party_kick", this.parties.kick(player.id, target));
+        return;
+      }
       case "ping":
         this.send(s, { t: "pong", clientTime: msg.clientTime, serverTime: Date.now() });
         return;
@@ -476,6 +530,7 @@ export class GameServer {
     this.sessions.delete(s);
     const { player, character } = s;
     if (player && character) {
+      if (this.byPlayer.get(player.id) === s) this.applyPartyChanges(this.parties.disconnect(player.id));
       if (this.byCharacter.get(character.id) === s) this.byCharacter.delete(character.id);
       if (this.byPlayer.get(player.id) === s) this.byPlayer.delete(player.id);
       s.world?.removePlayer(player.id);
@@ -496,6 +551,71 @@ export class GameServer {
     for (const r of results) {
       if (r.status === "rejected") this.logger.error("sauvegarde périodique en échec", r.reason);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Groupes
+  // -------------------------------------------------------------------------
+
+  /** Session en jeu d'un personnage, par son nom (casse ignorée ; le premier trouvé). */
+  private findOnline(name: string): Session | undefined {
+    const wanted = name.toLowerCase();
+    for (const s of this.byPlayer.values()) {
+      if (s.state === "playing" && s.player!.name.toLowerCase() === wanted) return s;
+    }
+    return undefined;
+  }
+
+  private partyReply(s: Session, action: ClientMessage["t"], result: PartyResult): void {
+    if (!result.ok) {
+      this.send(s, { t: "rejected", action, reason: result.reason });
+      return;
+    }
+    this.applyPartyChanges(result.changes);
+  }
+
+  /** Prévient les joueurs touchés par un changement de groupe et les inviteurs éconduits. */
+  private applyPartyChanges(changes: PartyChanges): void {
+    for (const id of changes.touched) this.sendParty(id);
+    for (const { inviter, invitee } of changes.declined) {
+      // Les départs sont traités avant le retrait de la session : l'invité est encore indexé.
+      const from = this.byPlayer.get(inviter);
+      const name = this.byPlayer.get(invitee)?.player?.name;
+      if (from && name) this.send(from, { t: "party_declined", name });
+    }
+  }
+
+  /** État du groupe d'un joueur, tel que le contrat le décrit. */
+  partyState(id: EntityId): PartyState | null {
+    const party = this.parties.partyOf(id);
+    if (!party) return null;
+    const members = [];
+    for (const memberId of party.members) {
+      const s = this.byPlayer.get(memberId);
+      if (!s?.player || !s.world) continue;
+      const p = s.player;
+      members.push({
+        id: p.id,
+        name: p.name,
+        level: p.data.level,
+        role: p.data.role,
+        zone: s.world.zone.info.id,
+        hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
+        maxHp: s.world.effectiveStats(p).maxHp,
+      });
+    }
+    return { leader: party.leader, members };
+  }
+
+  /** Envoie `party` à un joueur si son état de groupe a changé depuis le dernier envoi. */
+  private sendParty(id: EntityId): void {
+    const s = this.byPlayer.get(id);
+    if (!s || s.state !== "playing") return;
+    const party = this.partyState(id);
+    const json = JSON.stringify(party);
+    if (json === s.lastParty) return;
+    s.lastParty = json;
+    this.send(s, { t: "party", party });
   }
 
   // -------------------------------------------------------------------------

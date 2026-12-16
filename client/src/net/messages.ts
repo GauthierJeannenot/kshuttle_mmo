@@ -12,6 +12,9 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "inventory",
   "loot",
   "hunt_reward",
+  "party_invite",
+  "party_declined",
+  "party",
   "rejected",
   "chat",
   "event",
@@ -48,6 +51,24 @@ function isSelf(v: unknown): boolean {
 
 function isItem(v: unknown): boolean {
   return isObject(v) && typeof v.uid === "string" && typeof v.name === "string" && typeof v.rarity === "string";
+}
+
+function isParty(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    typeof v.leader === "string" &&
+    Array.isArray(v.members) &&
+    v.members.every(
+      (m) =>
+        isObject(m) &&
+        typeof m.id === "string" &&
+        typeof m.name === "string" &&
+        typeof m.level === "number" &&
+        typeof m.zone === "string" &&
+        typeof m.hp === "number" &&
+        typeof m.maxHp === "number",
+    )
+  );
 }
 
 /** Renvoie le message décodé, ou null si la trame n'est pas un message serveur valide. */
@@ -91,6 +112,15 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case "hunt_reward":
       if (typeof data.monsterType !== "string" || typeof data.kills !== "number") return null;
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "party_invite":
+      if (typeof data.from !== "string") return null;
+      break;
+    case "party_declined":
+      if (typeof data.name !== "string") return null;
+      break;
+    case "party":
+      if (data.party !== null && !isParty(data.party)) return null;
       break;
     case "rejected":
       if (typeof data.action !== "string" || typeof data.reason !== "string") return null;

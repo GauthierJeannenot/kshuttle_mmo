@@ -24,6 +24,8 @@ export interface RenderView {
   isDead: (id: EntityId) => boolean;
   /** Nom du joueur à qui le monstre est attribué, s'il ne s'agit pas de nous. */
   taggedByOther: (e: EntityState) => string | null;
+  /** Soi-même ou un coéquipier (couleur du groupe). */
+  isPartyMember?: (id: EntityId) => boolean;
   floaters: Floater[];
   now: number;
 }
@@ -36,6 +38,8 @@ const COLORS = {
   wall: 0x7d7468,
   self: 0xf0c44c,
   player: 0x5aa0e6,
+  /** Coéquipier. */
+  partyMember: 0x5ad0a0,
   monster: 0xd9544f,
   /** Monstre attribué à un autre joueur : terne, pour ne pas inviter à le frapper. */
   taggedOther: 0x8f7fa8,
@@ -288,7 +292,8 @@ export class Renderer {
     const dead = view.isDead(e.id);
     const tagger = view.taggedByOther(e);
     const evading = e.evading === true;
-    const base = e.id === view.you ? COLORS.self : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
+    const mate = e.kind === "player" && e.id !== view.you && (view.isPartyMember?.(e.id) ?? false);
+    const base = e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
     v.label.classList.toggle("tagged-other", tagger !== null);
     v.label.classList.toggle("evading", evading);

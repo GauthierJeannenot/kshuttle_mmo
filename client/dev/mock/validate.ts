@@ -61,7 +61,11 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   set_role: { shape: { t: isStr, role: oneOf("guardian", "striker", "support") } },
   use_item: { shape: { t: isStr, item: isStr } },
   buy: { shape: { t: isStr, item: isStr, quantity: isNum } },
-  chat: { shape: { t: isStr, channel: oneOf("zone", "global"), text: isStr } },
+  chat: { shape: { t: isStr, channel: oneOf("zone", "global", "party"), text: isStr } },
+  party_invite: { shape: { t: isStr, name: isStr } },
+  party_answer: { shape: { t: isStr, from: isStr, accept: isBool } },
+  party_leave: { shape: { t: isStr } },
+  party_kick: { shape: { t: isStr, name: isStr } },
   ping: { shape: { t: isStr, clientTime: isNum } },
 };
 
@@ -79,6 +83,12 @@ export function validateClientMessage(data: unknown): string | null {
   if (data.t === "hello") {
     const name = (data.name as string).trim();
     if (name.length < LIMITS.nameMin || name.length > LIMITS.nameMax || hasControl(name)) return "hello : nom invalide";
+  }
+  for (const field of ["name", "from"] as const) {
+    if (data.t.startsWith("party_") && typeof data[field] === "string") {
+      const name = (data[field] as string).trim();
+      if (name.length < LIMITS.nameMin || name.length > LIMITS.nameMax || hasControl(name)) return `${data.t} : nom invalide`;
+    }
   }
   if (data.t === "chat") {
     const text = (data.text as string).trim();

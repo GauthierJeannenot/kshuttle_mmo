@@ -1,5 +1,9 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.2 (`PROTOCOL_VERSION` 4).
+ * Contrat de protocole client <-> serveur — version 2.3 (`PROTOCOL_VERSION` 5).
+ *
+ * Nouveautés de la 2.3 : groupes de joueurs (`party_invite`, `party_answer`, `party_leave`,
+ * `party_kick`, état `party`, `party_declined`, canal de chat `party`, constantes `PARTY`),
+ * partage de l'XP, du butin et des paliers de chasse entre les membres proches.
  *
  * Nouveautés de la 2.2 : potions (`use_item`, recharge des potions, soin de potion),
  * boutique (`buy`, `welcome.shop`, refus `not_enough_currency`), description des consommables,
@@ -21,7 +25,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Recharge globale : délai minimal entre deux compétences d'un même joueur. */
 export const GLOBAL_COOLDOWN_MS = 500;
@@ -56,6 +60,27 @@ export const LIMITS = {
   helloTimeoutMs: 10_000,
   /** Quantité maximale d'un même article par achat (`buy`). */
   buyMax: 99,
+} as const;
+
+/**
+ * Groupes de joueurs.
+ * - Un groupe compte au plus `maxSize` membres. Son créateur est chef : lui seul invite et exclut.
+ *   Si le chef part, le membre arrivé juste après lui devient chef. Un groupe réduit à un membre
+ *   est dissous. Se déconnecter fait quitter le groupe ; les groupes ne sont pas sauvegardés.
+ * - Une invitation vaut `inviteTtlMs` ; une nouvelle invitation du même inviteur la remplace.
+ * - Membres « proches » d'un monstre tué par le groupe : même zone, vivants, à `shareRange` tuiles
+ *   au plus du monstre ; celui qui l'a attribué compte toujours. Entre eux :
+ *   - XP : `xp du monstre × (1 + xpBonusPerMember × (n − 1)) / n`, puis le facteur de niveau de chacun ;
+ *   - butin : chaque objet tombé va à un membre proche tiré au sort (`loot` habituel) ;
+ *   - paliers de chasse : chaque membre proche compte la victoire.
+ */
+export const PARTY = {
+  maxSize: 3,
+  inviteTtlMs: 30_000,
+  /** Portée du partage, en tuiles, entre centres. */
+  shareRange: 20,
+  /** Bonus d'XP par membre proche au-delà du premier (0,25 = +25 %). */
+  xpBonusPerMember: 0.25,
 } as const;
 
 /** Codes de fermeture WebSocket (plage applicative). */
@@ -111,8 +136,9 @@ export interface EntityState {
   /** Monstres seulement : type du monstre. */
   monsterType?: MonsterTypeId;
   /**
-   * Monstres seulement : joueur qui l'a frappé en premier (ou dont le groupe l'a fait).
-   * Lui seul gagne XP et butin ; les autres peuvent quand même frapper. `null` = libre.
+   * Monstres seulement : joueur qui l'a frappé en premier. Lui et les membres proches de son groupe
+   * se partagent XP et butin (voir `PARTY`) ; les autres peuvent quand même frapper sans rien gagner.
+   * Le monstre reste libre pour tout le groupe de ce joueur. `null` = libre.
    */
   taggedBy?: EntityId | null;
   /** Joueurs seulement : rôle du préréglage actif. */
@@ -290,7 +316,26 @@ export interface ActiveBuff {
   until: number;
 }
 
-export type ChatChannel = "zone" | "global";
+/** Membre d'un groupe. */
+export interface PartyMember {
+  id: EntityId;
+  name: string;
+  level: number;
+  role: Role;
+  zone: ZoneId;
+  hp: number;
+  maxHp: number;
+}
+
+export interface PartyState {
+  /** Identifiant du chef (un des membres). */
+  leader: EntityId;
+  /** Membres dans l'ordre d'arrivée, soi compris. */
+  members: PartyMember[];
+}
+
+/** `party` : aux seuls membres de son groupe (hors groupe : `rejected` `no_party`). */
+export type ChatChannel = "zone" | "global" | "party";
 
 // ---------------------------------------------------------------------------
 // Client -> serveur
@@ -336,6 +381,21 @@ export type ClientMessage =
    * Refus : `invalid_item` (pas en boutique), `not_enough_currency`, `inventory_full`, `dead`.
    */
   | { t: "buy"; item: ItemDefId; quantity: number }
+  /**
+   * Inviter un personnage en ligne, par son nom (toutes zones, casse ignorée). Crée le groupe
+   * si l'on n'en a pas. Refus : `player_not_found`, `invalid_target` (soi-même),
+   * `already_in_party` (l'invité a un groupe), `party_full`, `not_party_leader`.
+   */
+  | { t: "party_invite"; name: string }
+  /**
+   * Répondre à l'invitation de `from` (nom de l'inviteur). Refus : `no_invite` (aucune invitation
+   * valable de `from`), `already_in_party`, `party_full`. Refuser n'est jamais rejeté.
+   */
+  | { t: "party_answer"; from: string; accept: boolean }
+  /** Quitter son groupe. Refus : `no_party`. */
+  | { t: "party_leave" }
+  /** Exclure un membre, par son nom. Refus : `no_party`, `not_party_leader`, `player_not_found` (pas membre). */
+  | { t: "party_kick"; name: string }
   | { t: "chat"; channel: ChatChannel; text: string }
   | { t: "ping"; clientTime: number };
 
@@ -354,7 +414,13 @@ export type RejectReason =
   | "not_enough_points"
   | "inventory_full"
   | "in_combat"
-  | "not_enough_currency";
+  | "not_enough_currency"
+  | "player_not_found"
+  | "already_in_party"
+  | "party_full"
+  | "not_party_leader"
+  | "no_invite"
+  | "no_party";
 
 export type ServerMessage =
   | {
@@ -400,6 +466,15 @@ export type ServerMessage =
       currency?: number;
       huntCurrency?: number;
     }
+  /** Invitation reçue de `from` (nom), valable `PARTY.inviteTtlMs`. */
+  | { t: "party_invite"; from: string }
+  /** Invitation envoyée par soi à `name` : refusée, expirée ou devenue caduque. */
+  | { t: "party_declined"; name: string }
+  /**
+   * État complet de son groupe, à chaque changement (membres, chef, niveau, rôle, zone, PV),
+   * au plus 4 fois par seconde. `null` = pas (ou plus) de groupe.
+   */
+  | { t: "party"; party: PartyState | null }
   /** Une intention a été refusée. */
   | { t: "rejected"; action: ClientMessage["t"]; reason: RejectReason }
   | { t: "chat"; channel: ChatChannel; from: string; text: string }
