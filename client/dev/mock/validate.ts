@@ -18,7 +18,8 @@ const oneOf =
   (...values: string[]): Check =>
   (v) =>
     typeof v === "string" && values.includes(v);
-const STAT = oneOf("maxHp", "attack", "defense", "power", "heal");
+const ATTRIBUTE = oneOf("str", "agi", "vit", "int", "dex", "luk");
+const isPct = nullOr((x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 99);
 const SLOT = oneOf("weapon", "head", "body", "hands", "feet", "accessory");
 // eslint-disable-next-line no-control-regex
 const hasControl = (s: string) => /[\u0000-\u001f\u007f-\u009f]/.test(s);
@@ -44,7 +45,8 @@ const isConfig: Check = (v) =>
   exactKeys(v, {
     skillOrder: (x) => Array.isArray(x) && x.every(isStr),
     targets: (x) => x === "all" || (Array.isArray(x) && x.every(isStr)),
-    potionBelowPct: nullOr((x) => isNum(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 99),
+    potionBelowPct: isPct,
+    restBelowPct: isPct,
   }) === null;
 
 const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[] }> = {
@@ -57,7 +59,8 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   auto_config: { shape: { t: isStr, config: isConfig } },
   equip: { shape: { t: isStr, item: isStr } },
   unequip: { shape: { t: isStr, slot: SLOT } },
-  assign_points: { shape: { t: isStr, stat: STAT, points: isNum } },
+  raise_attribute: { shape: { t: isStr, attribute: ATTRIBUTE, amount: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 98 } },
+  sit: { shape: { t: isStr, sitting: isBool } },
   set_build: { shape: { t: isStr, build: oneOf("bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie") } },
   use_item: { shape: { t: isStr, item: isStr } },
   buy: { shape: { t: isStr, item: isStr, quantity: isNum } },

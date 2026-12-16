@@ -487,7 +487,7 @@ export interface SelfState {
   currency: number;
   huntCurrency: number;
   role: Role;
-  /** Build actif. `assigned`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  /** Build actif. `attributes`, `unspentPoints`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
   build: Build;
   /** Attributs du build actif sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
   attributes: Record<Attribute, number>;

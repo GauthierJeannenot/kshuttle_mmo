@@ -139,6 +139,18 @@ export function newCharacterData(zone: string, pos: Vec2, build: Build): Charact
   return data;
 }
 
+/**
+ * Nouveau joueur : comme le novice de Ragnarok qui reçoit son couteau, il démarre avec une arme de
+ * départ portée par son build (lame pour les builds physiques, baguette pour les lanceurs de sorts).
+ */
+export function starterCharacterData(zone: string, pos: Vec2, build: Build): CharacterData {
+  const data = newCharacterData(zone, pos, build);
+  const weapon = createItem(build === "runecaster" || build === "volva" ? "seidr_wand" : "ash_blade", { rarity: "common", rng: () => 0 });
+  data.equipment.weapon = weapon;
+  data.hp = computeStats(data).derived.maxHp;
+  return data;
+}
+
 /** Ajoute un bonus à un autre (en place). */
 export function addBonus(into: StatBonus, from: Partial<Record<StatKey, number>> | undefined): StatBonus {
   if (!from) return into;

@@ -8,18 +8,20 @@
 import type { AutoCombatConfig, MonsterTypeId, SelfState, SkillId } from "../../../shared/protocol";
 import { PENDING_CONFIG_TIMEOUT_MS } from "../config";
 
-export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], targets: "all", potionBelowPct: null };
+/** Le serveur propose 50 % pour s'asseoir (contrat 2.7). */
+export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50 };
 
 export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
   return {
     skillOrder: [...c.skillOrder],
     targets: c.targets === "all" ? "all" : [...c.targets],
     potionBelowPct: c.potionBelowPct,
+    restBelowPct: c.restBelowPct,
   };
 }
 
 export function sameConfig(a: AutoCombatConfig, b: AutoCombatConfig): boolean {
-  if (a.potionBelowPct !== b.potionBelowPct) return false;
+  if (a.potionBelowPct !== b.potionBelowPct || a.restBelowPct !== b.restBelowPct) return false;
   if (a.skillOrder.length !== b.skillOrder.length || a.skillOrder.some((s, i) => s !== b.skillOrder[i])) return false;
   if (a.targets === "all" || b.targets === "all") return a.targets === b.targets;
   // L'ordre des types sélectionnés n'a pas de sens : on compare des ensembles.

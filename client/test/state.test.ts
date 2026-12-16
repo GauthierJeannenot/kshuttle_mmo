@@ -49,9 +49,8 @@ describe("welcome et instantanés", () => {
     expect(s.monsterTypes.size).toBe(0);
   });
 
-  it("welcome : valeur des points et taille de l'inventaire", () => {
+  it("welcome : taille de l'inventaire", () => {
     const { s } = ready();
-    expect(s.pointValues.maxHp).toBe(8);
     expect(s.inventorySize).toBe(100);
   });
 
@@ -193,6 +192,25 @@ describe("nouveaux messages du contrat v2", () => {
     s.handle({ t: "event", kind: "level_up", target: "me", level: 2 }, 0);
     expect(s.notices.at(-1)).toMatchObject({ kind: "level_up", text: "Niveau 2 atteint !" });
     expect(s.chat.at(-1)?.text).toContain("niveau 2");
+  });
+
+  it("événements 2.7 : critique, raté, esquive parfaite, incantation", () => {
+    const { s } = ready();
+    s.handle(snapshot(1, [entity("me", 3, 3), monster("m1", 4, 3)]), 0);
+    s.handle({ t: "event", kind: "damage", target: "m1", source: "me", amount: 40, crit: true }, 0);
+    s.handle({ t: "event", kind: "miss", target: "m1", source: "me", skill: "strike" }, 0);
+    s.handle({ t: "event", kind: "miss", target: "me", source: "m1", perfect: true }, 0);
+    s.handle({ t: "event", kind: "cast", source: "me", target: "m1", skill: "bash", until: 5000 }, 0);
+    expect(s.floaters.map((f) => [f.kind, f.text])).toEqual([
+      ["crit", "-40 !"],
+      ["miss", "Raté"],
+      ["miss", "Esquive !"],
+      ["skill", "Coup de bouclier…"],
+    ]);
+    // Le décodeur accepte un `cast` sans cible et refuse un `self` sans attributs.
+    expect(parseServerMessage(JSON.stringify({ t: "event", kind: "cast", source: "me", target: null, skill: "oak", until: 1 }))).not.toBeNull();
+    const { attributes: _a, ...noAttributes } = selfState();
+    expect(parseServerMessage(JSON.stringify({ t: "self", self: noAttributes }))).toBeNull();
   });
 
   it("événement skill : nom affiché pour les compétences longues seulement", () => {

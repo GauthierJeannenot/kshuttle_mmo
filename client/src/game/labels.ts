@@ -2,7 +2,7 @@
  * Libellés français des valeurs du contrat (raisons de refus, statistiques, emplacements…).
  * Gardés hors de l'interface pour être testables et réutilisés partout.
  */
-import type { Build, EquipSlot, ItemInstance, MonsterDebuff, Rarity, RejectReason, Role, StatName } from "../../../shared/protocol";
+import type { Attribute, Build, EquipSlot, ItemInstance, MonsterDebuff, Rarity, RejectReason, Role, StatKey } from "../../../shared/protocol";
 
 export const REJECT_TEXT: Record<RejectReason, string> = {
   out_of_range: "Hors de portée",
@@ -13,6 +13,7 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   unreachable: "Destination inaccessible",
   invalid_item: "Objet invalide",
   not_enough_points: "Pas assez de points",
+  attribute_max: "Attribut déjà au maximum",
   inventory_full: "Inventaire plein",
   in_combat: "Impossible en combat",
   not_enough_currency: "Pas assez de monnaie",
@@ -28,16 +29,91 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   quests_not_taken: "Prenez d'abord les quêtes auprès de la messagère, en ville",
 };
 
-export const STAT_LABELS: Record<StatName, string> = {
-  maxHp: "PV max",
-  attack: "Attaque",
-  defense: "Défense",
-  power: "Puissance",
-  heal: "Soin",
+/** Abréviations des six attributs, à la façon de Ragnarok (CHA = chance). */
+export const ATTRIBUTE_LABELS: Record<Attribute, string> = {
+  str: "FOR",
+  agi: "AGI",
+  vit: "VIT",
+  int: "INT",
+  dex: "DEX",
+  luk: "CHA",
 };
 
-/** Ordre d'affichage des statistiques. */
-export const STAT_ORDER: StatName[] = ["maxHp", "attack", "defense", "power", "heal"];
+/** Ce que chaque attribut apporte, en une ligne (info-bulle du panneau personnage). */
+export const ATTRIBUTE_HINTS: Record<Attribute, string> = {
+  str: "Force : ATK en mêlée (et un peu à l'arc).",
+  agi: "Agilité : esquive (FLEE) et vitesse d'attaque (ASPD).",
+  vit: "Vitalité : PV max, DEF et MDEF douces, régénération, soins reçus.",
+  int: "Intelligence : MATK, MDEF douce, soins donnés.",
+  dex: "Dextérité : précision (HIT), ATK à l'arc, dégâts minimums, ASPD, incantation plus rapide.",
+  luk: "Chance : coups critiques, esquive parfaite, un peu d'ATK.",
+};
+
+export const STAT_LABELS: Record<StatKey, string> = {
+  ...ATTRIBUTE_LABELS,
+  maxHp: "PV max",
+  maxHpPct: "PV max",
+  atk: "ATK",
+  atkPct: "ATK",
+  matk: "MATK",
+  matkPct: "MATK",
+  def: "DEF",
+  mdef: "MDEF",
+  defSoft: "DEF douce",
+  mdefSoft: "MDEF douce",
+  hit: "Précision",
+  flee: "Esquive",
+  perfectDodge: "Esquive parfaite",
+  crit: "Critique",
+  aspd: "ASPD",
+  aspdPct: "Vitesse d'attaque",
+  castPct: "Incantation",
+  healPct: "Soins",
+};
+
+/** Ordre d'affichage des statistiques d'un objet ou d'un renfort. */
+export const STAT_ORDER: StatKey[] = [
+  "str",
+  "agi",
+  "vit",
+  "int",
+  "dex",
+  "luk",
+  "atk",
+  "atkPct",
+  "matk",
+  "matkPct",
+  "def",
+  "defSoft",
+  "mdef",
+  "mdefSoft",
+  "maxHp",
+  "maxHpPct",
+  "hit",
+  "flee",
+  "perfectDodge",
+  "crit",
+  "aspd",
+  "aspdPct",
+  "castPct",
+  "healPct",
+];
+
+/** Unité d'affichage d'une statistique : en %, en dixièmes de % (critique, esquive parfaite) ou brute. */
+function statUnit(key: StatKey): "pct" | "tenth" | "raw" {
+  if (key === "crit" || key === "perfectDodge") return "tenth";
+  if (key.endsWith("Pct") || key === "def" || key === "mdef") return "pct";
+  return "raw";
+}
+
+/** « ATK +15 », « PV max +20 % », « Critique +1 % », « Incantation −10 % » (réduction). */
+export function formatStat(key: StatKey, amount: number): string {
+  const unit = statUnit(key);
+  // castPct est une réduction de la durée : on l'affiche en négatif, plus parlant.
+  const shown = key === "castPct" ? -amount : unit === "tenth" ? amount / 10 : amount;
+  const sign = shown > 0 ? "+" : shown < 0 ? "−" : "";
+  return `${STAT_LABELS[key]} ${sign}${Math.abs(shown)}${unit === "raw" ? "" : " %"}`;
+}
 
 export const SLOT_LABELS: Record<EquipSlot, string> = {
   weapon: "Arme",

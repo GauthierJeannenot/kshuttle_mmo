@@ -28,7 +28,7 @@ import {
 import { SHOP } from "./mock/content";
 import { MockParties } from "./mock/party";
 import { validateClientMessage } from "./mock/validate";
-import { INVENTORY_SIZE, MockWorld, POINT_VALUE, STORAGE_SIZE, type Character } from "./mock/world";
+import { INVENTORY_SIZE, MockWorld, STORAGE_SIZE, type Character } from "./mock/world";
 
 const PORT = Number(process.env.PORT ?? 8090);
 const LATENCY_MS = Number(process.env.MOCK_LATENCY_MS ?? 0);
@@ -152,7 +152,6 @@ function handle(c: Client, msg: ClientMessage): void {
       skills: world.skillInfos(),
       self: world.selfState(character),
       inventory: structuredClone(character.inventory),
-      pointValues: { ...POINT_VALUE },
       inventorySize: INVENTORY_SIZE,
       shop: structuredClone(SHOP),
       storage: structuredClone(character.storage),

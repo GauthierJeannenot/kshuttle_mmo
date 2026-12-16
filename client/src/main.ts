@@ -134,7 +134,7 @@ async function start(): Promise<void> {
   // --- Interface ---------------------------------------------------------------------
   const playerName = () => state.selfEntity?.name ?? login.name;
   const charWin = new CharacterWindow(ui, {
-    assign: (stat, points) => session.assignPoints(stat, points),
+    raise: (attribute, amount) => session.raiseAttribute(attribute, amount),
     setBuild: (build) => session.setBuild(build),
   });
   const frame = new PlayerFrame(ui, () => charWin.open());
@@ -252,6 +252,11 @@ async function start(): Promise<void> {
         break;
       case "h":
         session.drinkPotion();
+        break;
+      case "v":
+      case "insert":
+        // S'asseoir / se relever (Inser dans Ragnarok).
+        session.toggleSit();
         break;
       case "escape":
         if (maps.expanded) maps.hide();
@@ -377,7 +382,7 @@ async function start(): Promise<void> {
       },
       now,
     );
-    charWin.update(me, playerName(), state.pointValues);
+    charWin.update(me, playerName());
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
     // PNJ visé : fenêtre ouverte dès qu'on est à portée ; but abandonné si le déplacement s'arrête avant.
