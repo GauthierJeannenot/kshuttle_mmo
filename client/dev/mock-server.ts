@@ -6,7 +6,7 @@
  * Variables :
  * - PORT : port d'écoute ;
  * - MOCK_LATENCY_MS : latence simulée dans chaque sens ;
- * - MOCK_ROLE : rôle des nouveaux personnages (`guardian` par défaut, `striker`, `support`) ;
+ * - MOCK_BUILD : build des nouveaux personnages (`bulwark` par défaut, `thunder`, `hunter`, `runecaster`, `volva`, `valkyrie`) ;
  * - MOCK_MAX_PLAYERS : joueurs simultanés au plus (30 par défaut) ;
  * - MOCK_BOT : `0` pour ne pas faire apparaître le compagnon factice qui chasse seul
  *   (il accepte toute invitation de groupe : clic droit sur lui ou `/inviter Ylva`).
@@ -16,12 +16,13 @@
  */
 import { WebSocketServer, type WebSocket } from "ws";
 import {
+  BUILD_ROLE,
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
   SERVER_TICK_HZ,
   type ClientMessage,
-  type Role,
+  type Build,
   type ServerMessage,
 } from "../../shared/protocol";
 import { SHOP } from "./mock/content";
@@ -31,7 +32,7 @@ import { INVENTORY_SIZE, MockWorld, POINT_VALUE, STORAGE_SIZE, type Character } 
 
 const PORT = Number(process.env.PORT ?? 8090);
 const LATENCY_MS = Number(process.env.MOCK_LATENCY_MS ?? 0);
-const ROLE = (["guardian", "striker", "support"].includes(process.env.MOCK_ROLE ?? "") ? process.env.MOCK_ROLE : "guardian") as Role;
+const BUILD = ((Object.keys(BUILD_ROLE) as string[]).includes(process.env.MOCK_BUILD ?? "") ? process.env.MOCK_BUILD : "bulwark") as Build;
 const MAX_PLAYERS = Number(process.env.MOCK_MAX_PLAYERS ?? 30);
 const WITH_BOT = process.env.MOCK_BOT !== "0";
 /** Violations de débit tolérées (sur 10 s) avant fermeture 4004. */
@@ -136,7 +137,7 @@ function handle(c: Client, msg: ClientMessage): void {
     if (!character || !token) {
       token = `jeton-${Math.random().toString(36).slice(2)}`;
       const name = msg.name.trim().slice(0, LIMITS.nameMax) || "Anonyme";
-      character = world.createCharacter(name, ROLE);
+      character = world.createCharacter(name, BUILD);
       characters.set(token, character);
     }
     world.enter(character);
@@ -206,7 +207,7 @@ function strike(c: Client): void {
 
 const wss = new WebSocketServer({ port: PORT });
 wss.on("listening", () => {
-  console.log(`Serveur factice prêt sur ws://localhost:${PORT} (latence simulée : ${LATENCY_MS} ms, rôle : ${ROLE})`);
+  console.log(`Serveur factice prêt sur ws://localhost:${PORT} (latence simulée : ${LATENCY_MS} ms, build : ${BUILD})`);
 });
 wss.on("error", (err) => {
   console.error(`Serveur factice : impossible d'écouter sur le port ${PORT} :`, err.message);
@@ -266,7 +267,7 @@ wss.on("connection", (ws) => {
 
 // Compagnon factice : un autre « joueur » qui chasse seul, pour voir des monstres attribués à quelqu'un d'autre.
 if (WITH_BOT) {
-  bot = world.createCharacter("Ylva", "striker", true);
+  bot = world.createCharacter("Ylva", "hunter", true);
   world.enter(bot);
 }
 

@@ -1,7 +1,7 @@
 /**
  * Barre de compétences : quelles compétences, dans quel emplacement, verrouillées ou en recharge.
  */
-import { GLOBAL_COOLDOWN_MS, type Role, type SkillId, type SkillInfo } from "../../../shared/protocol";
+import { BUILD_ROLE, GLOBAL_COOLDOWN_MS, type Build, type SkillId, type SkillInfo } from "../../../shared/protocol";
 import { SKILL_BAR_SLOTS } from "../config";
 
 export interface SkillSlot {
@@ -16,14 +16,19 @@ export interface SkillSlot {
   cooldownFraction: number;
 }
 
+/** Vrai si la compétence sert au build : la sienne ou le tronc commun (`build: null`) de son rôle. */
+export function usableBy(skill: SkillInfo, build: Build): boolean {
+  return skill.build === null ? skill.role === BUILD_ROLE[build] : skill.build === build;
+}
+
 /**
- * Compétences du rôle actif, par niveau de déblocage puis dans l'ordre du serveur,
- * dans la limite des emplacements de la barre.
+ * Compétences du build actif (et du tronc commun de son rôle), par niveau de déblocage puis
+ * dans l'ordre du serveur, dans la limite des emplacements de la barre.
  */
-export function barSkills(skills: readonly SkillInfo[], role: Role): SkillInfo[] {
+export function barSkills(skills: readonly SkillInfo[], build: Build): SkillInfo[] {
   return skills
     .map((s, i) => ({ s, i }))
-    .filter(({ s }) => s.role === role)
+    .filter(({ s }) => usableBy(s, build))
     .sort((a, b) => a.s.unlockLevel - b.s.unlockLevel || a.i - b.i)
     .slice(0, SKILL_BAR_SLOTS)
     .map(({ s }) => s);
@@ -36,7 +41,7 @@ export function cooldownRemaining(cooldownsUntil: Record<SkillId, number>, skill
 
 export function skillBar(
   skills: readonly SkillInfo[],
-  role: Role,
+  build: Build,
   level: number,
   cooldownsUntil: Record<SkillId, number>,
   serverNow: number,
@@ -44,7 +49,7 @@ export function skillBar(
   globalCooldownUntil = 0,
 ): SkillSlot[] {
   const global = Math.max(0, globalCooldownUntil - serverNow);
-  return barSkills(skills, role).map((skill, i) => {
+  return barSkills(skills, build).map((skill, i) => {
     const own = cooldownRemaining(cooldownsUntil, skill.id, serverNow);
     // La recharge globale ne s'affiche que si elle dépasse celle de la compétence.
     const cooldownMs = Math.max(own, global);

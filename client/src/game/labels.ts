@@ -2,7 +2,7 @@
  * Libellés français des valeurs du contrat (raisons de refus, statistiques, emplacements…).
  * Gardés hors de l'interface pour être testables et réutilisés partout.
  */
-import type { EquipSlot, ItemInstance, Rarity, RejectReason, Role, StatName } from "../../../shared/protocol";
+import type { Build, EquipSlot, ItemInstance, MonsterDebuff, Rarity, RejectReason, Role, StatName } from "../../../shared/protocol";
 
 export const REJECT_TEXT: Record<RejectReason, string> = {
   out_of_range: "Hors de portée",
@@ -80,6 +80,37 @@ export const ROLE_LABELS: Record<Role, string> = {
   striker: "Frappeur",
   support: "Soutien",
 };
+
+export const BUILD_LABELS: Record<Build, string> = {
+  bulwark: "Rempart",
+  thunder: "Fils du tonnerre",
+  hunter: "Chasseur d'Ullr",
+  runecaster: "Runiste",
+  volva: "Völva",
+  valkyrie: "Valkyrie",
+};
+
+/** Résumé d'une ligne de chaque build, pour le panneau personnage. */
+export const BUILD_HINTS: Record<Build, string> = {
+  bulwark: "Tank pur : défense, soins sur soi, affaiblit l'attaque des monstres.",
+  thunder: "Tank de zone : foudre autour de soi, vol de vie, tient plusieurs monstres.",
+  hunter: "Arc et attaque physique : tirs précis, saignements, très gros tirs.",
+  runecaster: "Runes et puissance : zones, brûlures, affaiblit la défense.",
+  volva: "Soigneuse : soins sur la durée et en zone, chants qui renforcent le groupe.",
+  valkyrie: "Mêlée, arme et bouclier : se renforce, se soigne, frappes sacrées en zone.",
+};
+
+/** Les deux builds de chaque rôle, dans l'ordre d'affichage. */
+export const ROLE_BUILDS: Record<Role, [Build, Build]> = {
+  guardian: ["bulwark", "thunder"],
+  striker: ["hunter", "runecaster"],
+  support: ["volva", "valkyrie"],
+};
+
+/** Affaiblissements d'un monstre, en texte court : « −30 % attaque ». Vide s'il n'y en a pas. */
+export function debuffText(debuffs: readonly MonsterDebuff[] | undefined): string {
+  return (debuffs ?? []).map((d) => `−${d.pct} % ${d.stat === "attack" ? "attaque" : "défense"}`).join(" · ");
+}
 
 export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {
   equipment: "Équipement",

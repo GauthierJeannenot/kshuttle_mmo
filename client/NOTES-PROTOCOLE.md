@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier client, contrat 2.4)
+# Notes sur le protocole (chantier client, contrat 2.5)
 
 `shared/protocol.ts` et `shared/simulation.ts` font foi et n'ont pas été modifiés. Ce fichier dit
 comment le client interprète le contrat là où il laisse un choix, puis liste les demandes de
@@ -16,7 +16,7 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 | Arrêt | À l'arrêt, un `move` de direction nulle puis plus rien (le serveur y relance l'auto-combat). |
 | `move_to` | Envoyé au clic sur la mini-carte ou la carte agrandie. Refusé localement sur un obstacle. Le marqueur disparaît à l'arrivée (0,6 tuile), au premier `move` non nul, ou sur `rejected`. |
 | `use_skill` | `self` : `target: null`. `enemy` : monstre sélectionné, sinon survolé (jamais un monstre `evading`), sinon `target: null` et le serveur choisit (cible de l'auto, sinon le plus proche à portée) ; s'il n'y a ni cible d'auto ni monstre à portée, rien n'est envoyé. `ally` : joueur sélectionné, sinon soi-même (son propre id). Verrouillée, en recharge ou en recharge globale (`globalCooldownUntil`) : refus affiché localement, rien n'est envoyé. |
-| Barre de compétences | Les compétences du rôle de `SelfState.role`, par `unlockLevel` puis dans l'ordre de `welcome.skills`, 6 au plus. L'ordre de la barre est indépendant de l'ordre de priorité de l'auto-combat. |
+| Barre de compétences | Les compétences du build de `SelfState.build` et le tronc commun de son rôle (`SkillInfo.build` nul), par `unlockLevel` puis dans l'ordre de `welcome.skills`, 6 au plus. L'ordre de la barre est indépendant de l'ordre de priorité de l'auto-combat. |
 | Recharges | La barre montre la recharge globale sur les compétences prêtes. `cooldownsUntil`, `globalCooldownUntil` et `buffs[].until` sont en temps serveur : le client estime l'horloge serveur par `pong.serverTime` (+ demi aller-retour), ou à défaut par `snapshot.serverTime`. |
 | `focus` | Monstre survolé, sinon monstre sélectionné (clic), sinon `null`. Envoyé seulement quand il change, au plus un toutes les 150 ms (le dernier état part toujours). Jamais un joueur ni un monstre mort. Un `rejected` sur `focus` n'est pas affiché. |
 | Sélection des monstres | Depuis « tous », un clic sur un type ne garde que ce type ; une sélection vidée revient à `"all"` (le contrat n'a pas de « aucun » : on coupe l'auto-combat). Les types proposés sont ceux de `ZoneInfo.monsterTypes`. |
@@ -25,7 +25,9 @@ codes de fermeture, compétences) sont toutes réglées par le contrat v2 : le c
 | Coffre | Fenêtre du gardien : sac et coffre côte à côte, clic = toute la pile, Maj + clic = une unité. Hors de portée, la fenêtre reste ouverte mais grisée. |
 | Quêtes | Fenêtre (touche K, bouton « Quêtes ») visible partout : progression, récompense, temps avant la remise à zéro. « Rendre » seulement sur une quête terminée, actif près de la messagère. Pastille sur le bouton = quêtes à rendre. Le contrat ne donne pas le nom du monstre d'une quête : le client le prend dans les types de la zone, sinon dans une table locale (`MONSTER_NAMES`). |
 | Barre de menus | Boutons Personnage, Inventaire, Boutique, Chasse, Quêtes en bas à droite (en plus des touches). |
-| Rôle | Choisi dans le panneau personnage (C) ; bouton désactivé et refus local tant que `inCombat`. |
+| Build | Choisi dans le panneau personnage (C), deux puces par rôle (`set_build`) ; bouton désactivé et refus local tant que `inCombat`. Le cadre du joueur et le panneau de groupe affichent le build. |
+| Garde-robe | `SelfState.wornElsewhere` s'affiche dans l'inventaire sous « Portés par d'autres builds » ; un clic équipe l'objet dans le build actif (`equip`). |
+| Effets 2.5 | Soins sur la durée (`SelfState.hots`) affichés avec les renforts sous le cadre du joueur ; affaiblissements des monstres (`EntityState.debuffs`) sous leur nom (« −30 % attaque »). Le serveur factice garde un équipement commun à tous les builds et n'a ni zones réelles ni effets sur la durée. |
 | Affichage 2.1 | Anneau orange sur la cible de l'auto-combat (`autoCombat.target`), monstre `evading` grisé avec la mention « rentre chez lui », renforts actifs sous le cadre du joueur, description dans l'infobulle des compétences, valeur d'un point (`pointValues`) et points répartis (`assigned`) dans le panneau personnage, `Sac (n / inventorySize)`, butin perdu (`loot.lost`) en notification. |
 | Modifications d'auto-combat | Affichées tout de suite (« optimistes »), confirmées par le `self` suivant, annulées sur `rejected` ou au bout de 3 s sans confirmation. |
 | `potionBelowPct` | Réglable (1 à 99 ou désactivé) dans l'onglet « ordre des compétences ». Le serveur boit la potion quand un monstre attaque le joueur sous ce seuil. |

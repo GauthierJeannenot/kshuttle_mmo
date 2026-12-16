@@ -36,11 +36,12 @@ export function monster(id: string, x: number, y: number, type = "imp", extra: P
 }
 
 export const SKILLS: SkillInfo[] = [
-  { id: "strike", name: "Frappe", role: "guardian", unlockLevel: 1, range: 1.5, cooldownMs: 1000, target: "enemy", description: "" },
-  { id: "bash", name: "Coup de bouclier", role: "guardian", unlockLevel: 1, range: 1.5, cooldownMs: 5000, target: "enemy", description: "" },
-  { id: "oak", name: "Endurance", role: "guardian", unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", description: "" },
-  { id: "arrow", name: "Flèche", role: "striker", unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", description: "" },
-  { id: "mend", name: "Soin", role: "support", unlockLevel: 1, range: 5, cooldownMs: 3000, target: "ally", description: "" },
+  { id: "strike", name: "Frappe", role: "guardian", build: null, unlockLevel: 1, range: 1.5, cooldownMs: 1000, target: "enemy", description: "" },
+  { id: "bash", name: "Coup de bouclier", role: "guardian", build: "bulwark", unlockLevel: 1, range: 1.5, cooldownMs: 5000, target: "enemy", description: "" },
+  { id: "oak", name: "Endurance", role: "guardian", build: null, unlockLevel: 3, range: 0, cooldownMs: 15000, target: "self", description: "" },
+  { id: "arrow", name: "Flèche", role: "striker", build: null, unlockLevel: 1, range: 6, cooldownMs: 1000, target: "enemy", description: "" },
+  { id: "mend", name: "Soin", role: "support", build: null, unlockLevel: 1, range: 5, cooldownMs: 3000, target: "ally", description: "" },
+  { id: "thunder", name: "Marteau", role: "guardian", build: "thunder", unlockLevel: 1, range: 1.5, cooldownMs: 6000, target: "enemy", description: "" },
 ];
 
 export function selfState(extra: Partial<SelfState> = {}): SelfState {
@@ -51,15 +52,18 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     currency: 0,
     huntCurrency: 0,
     role: "guardian",
+    build: "bulwark",
     stats: { maxHp: 100, attack: 10, defense: 3, power: 5, heal: 5 },
     assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
     unspentPoints: 0,
     autoCombat: { enabled: false, config: { skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null }, target: null },
     equipment: {},
+    wornElsewhere: [],
     cooldownsUntil: {},
     globalCooldownUntil: 0,
     itemCooldownUntil: 0,
     buffs: [],
+    hots: [],
     inCombat: false,
     hunts: {},
     quests: [],

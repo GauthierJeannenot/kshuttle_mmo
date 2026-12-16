@@ -1,6 +1,6 @@
 /** Cadre du joueur : nom, rôle, niveau, PV, XP, monnaies, points à répartir. */
 import type { EntityState, SelfState, SkillInfo } from "../../../shared/protocol";
-import { ROLE_LABELS, STAT_LABELS } from "../game/labels";
+import { BUILD_LABELS, STAT_LABELS } from "../game/labels";
 import { el } from "./dom";
 import { Memo } from "./window";
 
@@ -43,11 +43,16 @@ export class PlayerFrame {
   /** Renforts actifs avec leur temps restant (`serverNow` = horloge serveur estimée). */
   private updateBuffs(me: SelfState | null, skills: readonly SkillInfo[], serverNow: number | null): void {
     const active = me && serverNow !== null ? me.buffs.filter((b) => b.until > serverNow) : [];
+    const hots = me && serverNow !== null ? (me.hots ?? []).filter((h) => h.until > serverNow) : [];
+    const skillName = (id: string) => skills.find((s) => s.id === id)?.name ?? id;
     this.buffs.replaceChildren(
       ...active.map((b) => {
-        const name = skills.find((s) => s.id === b.skill)?.name ?? b.skill;
         const left = Math.ceil((b.until - serverNow!) / 1000);
-        return el("span", { className: "buff", title: `${name} : +${b.amount} ${STAT_LABELS[b.stat]}` }, `+${b.amount} ${STAT_LABELS[b.stat]} · ${left} s`);
+        return el("span", { className: "buff", title: `${skillName(b.skill)} : +${b.amount} ${STAT_LABELS[b.stat]}` }, `+${b.amount} ${STAT_LABELS[b.stat]} · ${left} s`);
+      }),
+      ...hots.map((h) => {
+        const left = Math.ceil((h.until - serverNow!) / 1000);
+        return el("span", { className: "buff hot", title: `${skillName(h.skill)} : soin sur la durée` }, `✚ ${skillName(h.skill)} · ${left} s`);
       }),
     );
   }
@@ -56,9 +61,9 @@ export class PlayerFrame {
     this.updateBuffs(me, skills, serverNow);
     const hp = entity?.hp ?? 0;
     const maxHp = entity?.maxHp ?? me?.stats.maxHp ?? 0;
-    const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.role, hp, maxHp, name]);
+    const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.build, hp, maxHp, name]);
     if (!this.memo.changed(sig)) return;
-    this.name.textContent = me ? `${name} · ${ROLE_LABELS[me.role]}` : name;
+    this.name.textContent = me ? `${name} · ${BUILD_LABELS[me.build]}` : name;
     this.level.textContent = me ? String(me.level) : "–";
     this.level.title = "Niveau";
     const ratio = maxHp > 0 ? hp / maxHp : 0;

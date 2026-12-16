@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import type { EntityId, EntityKind, EntityState, Vec2, ZoneInfo } from "../../../shared/protocol";
 import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
+import { debuffText } from "../game/labels";
 
 export interface RenderView {
   entities: EntityState[];
@@ -301,7 +302,8 @@ export class Renderer {
     v.material.color.setHex(dead ? COLORS.dead : base);
     v.label.classList.toggle("tagged-other", tagger !== null);
     v.label.classList.toggle("evading", evading);
-    v.tagEl.textContent = evading ? "rentre chez lui" : tagger !== null ? `à ${tagger}` : "";
+    const debuffs = debuffText(e.debuffs);
+    v.tagEl.textContent = evading ? "rentre chez lui" : [tagger !== null ? `à ${tagger}` : "", debuffs].filter(Boolean).join(" · ");
     v.group.position.set(e.pos.x, 0, e.pos.y);
     // facing en radians dans le plan monde : (cos f, sin f) → rotation.y = -f.
     v.group.rotation.set(0, -e.facing, dead ? Math.PI / 2.4 : 0);

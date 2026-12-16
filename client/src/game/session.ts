@@ -11,7 +11,7 @@ import {
   type EntityId,
   type EquipSlot,
   type ItemUid,
-  type Role,
+  type Build,
   type ServerMessage,
   type SkillId,
   type StatName,
@@ -145,7 +145,7 @@ export class GameSession {
   slotSkill(key: number): SkillId | null {
     const me = this.state.me;
     if (!me) return null;
-    return barSkills(this.state.skills, me.role)[key - 1]?.id ?? null;
+    return barSkills(this.state.skills, me.build)[key - 1]?.id ?? null;
   }
 
   /**
@@ -332,15 +332,15 @@ export class GameSession {
     return result;
   }
 
-  /** Change de rôle (préréglage simple). Refusé localement en combat. */
-  setRole(role: Role, now = this.now): boolean {
+  /** Change de build (et donc de rôle, avec son préréglage complet). Refusé localement en combat. */
+  setBuild(build: Build, now = this.now): boolean {
     const me = this.state.me;
-    if (!me || me.role === role) return false;
+    if (!me || me.build === build) return false;
     if (me.inCombat) {
       this.state.notify("rejected", REJECT_TEXT.in_combat, now);
       return false;
     }
-    return this.send({ t: "set_role", role });
+    return this.send({ t: "set_build", build });
   }
 
   assignPoints(stat: StatName, points = 1): boolean {

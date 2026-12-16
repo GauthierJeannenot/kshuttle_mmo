@@ -22,7 +22,8 @@ import {
   type NpcRole,
   type ItemInstance,
   type RejectReason,
-  type Role,
+  type Build,
+  BUILD_ROLE,
   type SelfState,
   type ServerMessage,
   type StatName,
@@ -31,6 +32,7 @@ import {
 import { collides, isBlockedTile, normalize, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../../shared/simulation";
 import {
   defaultSkillOrder,
+  usableBy,
   EQUIPMENT,
   makeEquipment,
   makeStack,
@@ -93,7 +95,10 @@ interface Monster extends Entity {
 
 export interface Character extends Entity {
   kind: "player";
-  role: Role;
+  /** Build actif. Le factice garde points et ordre par build, mais un seul équipement commun. */
+  build: Build;
+  /** Points et ordre des builds inactifs. */
+  presets: Partial<Record<Build, { assigned: Record<StatName, number>; unspentPoints: number; skillOrder: string[] }>>;
   xp: number;
   currency: number;
   huntCurrency: number;
@@ -155,7 +160,7 @@ export class MockWorld {
 
   // --- Personnages -----------------------------------------------------------------
 
-  createCharacter(name: string, role: Role, bot = false): Character {
+  createCharacter(name: string, build: Build, bot = false): Character {
     const pos = this.freeSpot(SPAWN, 3);
     const c: Character = {
       id: `p${this.nextId++}`,
@@ -166,7 +171,8 @@ export class MockWorld {
       hp: 1,
       maxHp: 1,
       level: 1,
-      role,
+      build,
+      presets: {},
       spawn: { ...SPAWN },
       deadUntil: null,
       lastHitAt: -Infinity,
@@ -175,7 +181,7 @@ export class MockWorld {
       huntCurrency: 0,
       assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
       unspentPoints: 0,
-      auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(role), targets: "all", potionBelowPct: 35 } },
+      auto: { enabled: bot, config: { skillOrder: defaultSkillOrder(build), targets: "all", potionBelowPct: 35 } },
       equipment: {},
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
@@ -256,17 +262,21 @@ export class MockWorld {
       xpToNext: this.xpToNext(c.level),
       currency: c.currency,
       huntCurrency: c.huntCurrency,
-      role: c.role,
+      role: BUILD_ROLE[c.build],
+      build: c.build,
       stats: this.stats(c),
       assigned: { ...c.assigned },
       unspentPoints: c.unspentPoints,
       autoCombat: { enabled: c.auto.enabled, config: structuredClone(c.auto.config), target: c.auto.enabled ? c.autoTarget : null },
       equipment: structuredClone(c.equipment),
+      // Équipement commun à tous les builds dans le factice : rien n'est porté ailleurs.
+      wornElsewhere: [],
       cooldownsUntil: { ...c.cooldownsUntil },
       globalCooldownUntil: c.globalCooldownUntil > this.wall() ? c.globalCooldownUntil : 0,
       itemCooldownUntil: c.potionReadyAt > this.time ? this.wallBase + c.potionReadyAt : 0,
       // Le factice n'a pas de renforts.
       buffs: [],
+      hots: [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
       hunts: structuredClone(c.hunts),
       quests: structuredClone(c.quests),
@@ -356,12 +366,21 @@ export class MockWorld {
         this.refreshMaxHp(c);
         break;
       }
-      case "set_role": {
+      case "set_build": {
         if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
-        c.role = msg.role;
+        if (msg.build === c.build) break;
+        // Préréglage : on range celui du build quitté et on reprend celui du nouveau.
+        c.presets[c.build] = { assigned: { ...c.assigned }, unspentPoints: c.unspentPoints, skillOrder: [...c.auto.config.skillOrder] };
+        const next = c.presets[msg.build] ?? {
+          assigned: { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 },
+          unspentPoints: (c.level - 1) * POINTS_PER_LEVEL,
+          skillOrder: defaultSkillOrder(msg.build),
+        };
+        c.build = msg.build;
+        c.assigned = { ...next.assigned };
+        c.unspentPoints = next.unspentPoints;
+        c.auto.config.skillOrder = [...next.skillOrder];
         c.autoTarget = null;
-        // L'ordre d'auto-combat suit le rôle actif.
-        c.auto.config.skillOrder = defaultSkillOrder(msg.role);
         this.refreshMaxHp(c);
         break;
       }
@@ -489,7 +508,10 @@ export class MockWorld {
         s.taggedBy = e.taggedBy ?? null;
         if ((e as Monster).returning) s.evading = true;
       }
-      if (e.kind === "player") s.role = (e as Character).role;
+      if (e.kind === "player") {
+        s.role = BUILD_ROLE[(e as Character).build];
+        s.build = (e as Character).build;
+      }
       return s;
     }).concat(
       MOCK_NPCS.map((n) => ({ id: n.id, kind: "npc" as const, name: n.name, pos: { ...n.pos }, facing: 0, hp: 1, maxHp: 1, level: 0, npcRole: n.role })),
@@ -576,7 +598,7 @@ export class MockWorld {
     if (!target) return;
     const order = c.auto.config.skillOrder
       .map((id) => SKILLS.find((s) => s.id === id))
-      .filter((s): s is SkillDef => !!s && s.role === c.role && s.unlockLevel <= c.level);
+      .filter((s): s is SkillDef => !!s && usableBy(s, c.build) && s.unlockLevel <= c.level);
     // Première compétence prête et applicable.
     for (const s of order) {
       if ((c.cooldownsUntil[s.id] ?? 0) > this.wall()) continue;
@@ -631,7 +653,7 @@ export class MockWorld {
 
   private manualSkill(c: Character, skillId: string, targetId: EntityId | null): void {
     const s = SKILLS.find((k) => k.id === skillId);
-    if (!s || s.role !== c.role) return this.reject(c, "use_skill", "invalid_target");
+    if (!s || !usableBy(s, c.build)) return this.reject(c, "use_skill", "invalid_target");
     if (this.isDead(c)) return this.reject(c, "use_skill", "dead");
     if (s.unlockLevel > c.level) return this.reject(c, "use_skill", "not_unlocked");
     if ((c.cooldownsUntil[s.id] ?? 0) > this.wall() || c.globalCooldownUntil > this.wall()) return this.reject(c, "use_skill", "cooldown");
@@ -730,6 +752,8 @@ export class MockWorld {
         c.xp -= this.xpToNext(c.level);
         c.level++;
         c.unspentPoints += POINTS_PER_LEVEL;
+        // Chaque build gagne ses propres points.
+        for (const p of Object.values(c.presets)) if (p) p.unspentPoints += POINTS_PER_LEVEL;
         this.refreshMaxHp(c);
         c.hp = c.maxHp;
         this.out("zone", { t: "event", kind: "level_up", target: c.id, level: c.level });

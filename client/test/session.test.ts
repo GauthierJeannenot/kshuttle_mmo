@@ -122,14 +122,14 @@ describe("compétences", () => {
     expect(sender.count("use_skill")).toBe(0);
   });
 
-  it("set_role : envoyé hors combat, refusé localement en combat", () => {
+  it("set_build : envoyé hors combat, refusé localement en combat", () => {
     const { sender, session } = readySession();
-    expect(session.setRole("guardian")).toBe(false);
-    expect(session.setRole("support")).toBe(true);
-    expect(sender.last("set_role")).toEqual({ t: "set_role", role: "support" });
-    expect(validateClientMessage(sender.last("set_role")!)).toBeNull();
+    expect(session.setBuild("bulwark")).toBe(false);
+    expect(session.setBuild("valkyrie")).toBe(true);
+    expect(sender.last("set_build")).toEqual({ t: "set_build", build: "valkyrie" });
+    expect(validateClientMessage(sender.last("set_build")!)).toBeNull();
     session.onMessage({ t: "self", self: selfState({ inCombat: true }) }, 0);
-    expect(session.setRole("striker")).toBe(false);
+    expect(session.setBuild("hunter")).toBe(false);
     expect(session.state.notices.at(-1)?.text).toBe("Impossible en combat");
   });
 

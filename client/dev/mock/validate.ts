@@ -58,7 +58,7 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   equip: { shape: { t: isStr, item: isStr } },
   unequip: { shape: { t: isStr, slot: SLOT } },
   assign_points: { shape: { t: isStr, stat: STAT, points: isNum } },
-  set_role: { shape: { t: isStr, role: oneOf("guardian", "striker", "support") } },
+  set_build: { shape: { t: isStr, build: oneOf("bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie") } },
   use_item: { shape: { t: isStr, item: isStr } },
   buy: { shape: { t: isStr, item: isStr, quantity: isNum } },
   storage_deposit: { shape: { t: isStr, item: isStr, quantity: isNum } },
