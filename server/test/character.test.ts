@@ -1,18 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  addItems,
-  addXp,
-  assignPoints,
-  computeStats,
-  createItem,
-  equip,
-  newCharacterData,
-  unequip,
-} from "../src/character.ts";
+import { addItems, addXp, computeStats, createItem, equip, newCharacterData, raiseAttribute, unequip, unspent } from "../src/character.ts";
 import { config } from "../src/config.ts";
-import { BUILD_GROWTH, buildStats, MAX_LEVEL, POINTS_PER_LEVEL, ROLE_BUILDS, STAT_PER_POINT, xpFactor, xpToNext } from "../src/content/progression.ts";
-import type { Build } from "../../shared/protocol.ts";
+import { MAX_LEVEL, xpFactor, xpToNext } from "../src/content/progression.ts";
+import { attributePointsAt, type Build } from "../../shared/protocol.ts";
 
 const fresh = (build: Build = "hunter") => newCharacterData("z", { x: 1.5, y: 1.5 }, build);
 
@@ -23,31 +14,29 @@ function seq(...values: number[]) {
 }
 
 describe("progression", () => {
-  it("nouveau personnage : niveau 1, PV pleins, stats du build", () => {
+  it("nouveau personnage : niveau 1, attributs à 1, 48 points, PV pleins", () => {
     const c = fresh("bulwark");
     assert.equal(c.level, 1);
-    assert.deepEqual(computeStats(c), buildStats("bulwark", 1));
-    assert.equal(c.hp, buildStats("bulwark", 1).maxHp);
+    assert.deepEqual(c.attributes, { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 });
+    assert.equal(unspent(c), 48);
+    assert.equal(c.hp, computeStats(c).derived.maxHp);
   });
 
-  it("les builds diffèrent : gardiens plus de PV et de défense, Chasseur plus d'attaque, Runiste plus de puissance, Völva plus de soin", () => {
-    for (const level of [1, 10, 30]) {
-      const st = Object.fromEntries(Object.keys(BUILD_GROWTH).map((b) => [b, buildStats(b as Build, level)])) as Record<Build, ReturnType<typeof buildStats>>;
-      const others = (keep: Build[]) => (Object.keys(st) as Build[]).filter((b) => !keep.includes(b)).map((b) => st[b]);
-      for (const g of ROLE_BUILDS.guardian) {
-        for (const o of others([...ROLE_BUILDS.guardian])) {
-          assert.ok(st[g].maxHp > o.maxHp, `${g} PV`);
-          assert.ok(st[g].defense >= o.defense, `${g} défense`);
-        }
-      }
-      for (const o of others(["hunter"])) assert.ok(st.hunter.attack > o.attack, "Chasseur attaque");
-      for (const o of others(["runecaster"])) assert.ok(st.runecaster.power > o.power, "Runiste puissance");
-      for (const o of others(["volva"])) assert.ok(st.volva.heal > o.heal, "Völva soin");
-    }
+  it("PV du métier : les gardiens (Croisé, Chevalier) ont le plus de PV, le Runiste (Sorcier) le moins", () => {
+    const hp = (b: Build) => {
+      const c = fresh(b);
+      addXp(c, 1e9);
+      return computeStats(c).derived.maxHp;
+    };
+    assert.ok(hp("thunder") > hp("bulwark") && hp("bulwark") > hp("hunter"));
+    assert.ok(hp("hunter") > hp("volva") && hp("volva") > hp("runecaster"));
   });
 
-  it("courbe d'XP croissante, nulle au niveau maximum", () => {
-    for (let l = 1; l < MAX_LEVEL; l++) assert.ok(xpToNext(l + 1) > xpToNext(l) || l + 1 === MAX_LEVEL);
+  it("courbe d'XP de Ragnarok : 9 XP au niveau 1, croissante, nulle au niveau maximum", () => {
+    assert.equal(MAX_LEVEL, 99);
+    assert.equal(xpToNext(1), 9);
+    assert.equal(xpToNext(98), 99_999_998);
+    for (let l = 1; l < MAX_LEVEL - 1; l++) assert.ok(xpToNext(l + 1) > xpToNext(l));
     assert.equal(xpToNext(MAX_LEVEL), 0);
   });
 
@@ -57,12 +46,13 @@ describe("progression", () => {
     assert.deepEqual(levels, [2, 3]);
     assert.equal(c.level, 3);
     assert.equal(c.xp, 5);
-    assert.equal(c.unspentPoints, 2 * POINTS_PER_LEVEL);
+    assert.equal(unspent(c), attributePointsAt(3));
+    assert.equal(attributePointsAt(3), 54);
   });
 
   it("XP plafonnée au niveau maximum", () => {
     const c = fresh();
-    addXp(c, 1e9);
+    addXp(c, 2e9);
     assert.equal(c.level, MAX_LEVEL);
     assert.equal(c.xp, 0);
     assert.deepEqual(addXp(c, 100), []);
@@ -76,31 +66,32 @@ describe("progression", () => {
     assert.ok(xpFactor(3, 5) > 1 && xpFactor(1, 20) === 1.5);
   });
 
-  it("points d'attributs : répartis, statistiques dérivées, refus si insuffisants", () => {
+  it("monter un attribut : coût croissant, refus si insuffisant ou au-delà de 99", () => {
     const c = fresh();
-    addXp(c, xpToNext(1));
     const before = computeStats(c);
-    assert.equal(assignPoints(c, "attack", 2), "ok");
-    assert.equal(assignPoints(c, "maxHp", 1), "ok");
-    const after = computeStats(c);
-    assert.equal(after.attack, before.attack + 2 * STAT_PER_POINT.attack);
-    assert.equal(after.maxHp, before.maxHp + STAT_PER_POINT.maxHp);
-    assert.equal(c.unspentPoints, 0);
-    assert.equal(assignPoints(c, "defense", 1), "not_enough_points");
-    assert.equal(assignPoints(c, "defense", 0), "not_enough_points");
+    assert.equal(raiseAttribute(c, "str", 9), "ok"); // 1 → 10 : 9 × 2
+    assert.equal(unspent(c), 48 - 18);
+    assert.equal(raiseAttribute(c, "str", 1), "ok"); // 10 → 11 : 2
+    assert.equal(raiseAttribute(c, "str", 1), "ok"); // 11 → 12 : 3
+    assert.equal(unspent(c), 48 - 23);
+    assert.ok(computeStats(c).derived.atk > before.derived.atk);
+    assert.equal(raiseAttribute(c, "agi", 20), "not_enough_points");
+    assert.equal(raiseAttribute(c, "agi", 0), "not_enough_points");
+    assert.equal(raiseAttribute(c, "agi", 99), "attribute_max");
+    assert.equal(c.attributes.agi, 1, "refus : rien n'a changé");
   });
 });
 
 describe("objets et équipement", () => {
   it("équipement commun : base fixe + un bonus ; peu commun : deux bonus plus gros", () => {
     const common = createItem("ash_blade", { rarity: "common", rng: seq(0, 0.99) });
-    // bonusPool ["attack", "power"] : rng 0 -> attack ; rng 0.99 -> valeur max (2) × tier 1.
-    assert.deepEqual(common.stats, { attack: 5 + 2 });
+    // bonusPool ["atk", "matk"] : rng 0 -> ATK d'arme ; rng 0.99 -> valeur max (2) × tier 1 × 3 (ATK d'arme).
+    assert.deepEqual(common.stats, { atk: 15 + 6 });
     assert.equal(common.kind, "equipment");
     assert.equal(common.slot, "weapon");
     const uncommon = createItem("ash_blade", { rarity: "uncommon", rng: seq(0.99, 0, 0.99, 0.99) });
-    // Deux tirages : power +2, puis power +4.
-    assert.deepEqual(uncommon.stats, { attack: 5, power: 6 });
+    // Deux tirages : MATK +2, puis MATK +4.
+    assert.deepEqual(uncommon.stats, { atk: 15, matk: 6 });
     assert.equal(uncommon.rarity, "uncommon");
     assert.notEqual(common.uid, uncommon.uid);
   });
@@ -133,7 +124,7 @@ describe("objets et équipement", () => {
     const b = createItem("ironwood_spear", { rarity: "common", rng: seq(0, 0) });
     addItems(c, [a, b]);
     assert.equal(equip(c, a.uid), "ok");
-    assert.equal(computeStats(c).attack, base.attack + a.stats!.attack!);
+    assert.equal(computeStats(c).derived.weaponAtk, base.derived.weaponAtk + a.stats!.atk!);
     assert.equal(c.inventory.length, 1);
     assert.equal(equip(c, b.uid), "ok");
     assert.equal(c.equipment.weapon!.uid, b.uid);

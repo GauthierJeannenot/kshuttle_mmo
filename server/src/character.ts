@@ -21,7 +21,7 @@ import type {
   Vec2,
 } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
-import { BONUS_STAT_SCALE, consumableDescription, EQUIPMENT_BONUS, isStackable, ITEMS_BY_ID } from "./content/items.ts";
+import { BONUS_STAT_SCALE, consumableDescription, EQUIPMENT_BONUS, isStackable, ITEMS_BY_ID, LEGACY_WEAPON_ATK_SCALE } from "./content/items.ts";
 import { BUILDS, MAX_LEVEL, xpToNext } from "./content/progression.ts";
 import {
   baseAttributes,
@@ -235,7 +235,8 @@ export function createItem(
     for (let i = 0; i < bonus.rolls; i++) {
       const stat = def.bonusPool[Math.floor(rng() * def.bonusPool.length)]!;
       const roll = bonus.min + Math.floor(rng() * (bonus.max - bonus.min + 1));
-      stats[stat] = (stats[stat] ?? 0) + Math.max(1, Math.round(roll * def.tier * BONUS_STAT_SCALE[stat]));
+      const scale = BONUS_STAT_SCALE[stat] * (stat === "atk" && def.slot === "weapon" ? LEGACY_WEAPON_ATK_SCALE : 1);
+      stats[stat] = (stats[stat] ?? 0) + Math.max(1, Math.round(roll * def.tier * scale));
     }
   }
   return { uid: newItemUid(), def: def.id, name: def.name, kind: "equipment", rarity, quantity: 1, slot: def.slot, stats };

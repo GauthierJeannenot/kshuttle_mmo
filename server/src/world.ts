@@ -104,7 +104,7 @@ interface Hot {
 interface Dot {
   skill: SkillId;
   source: EntityId;
-  type: DamageType;
+  type: "physical" | "magic";
   perTick: number;
   ticksLeft: number;
   nextTickAt: number;
@@ -1243,9 +1243,10 @@ export class World {
       switch (effect.kind) {
         case "damage": {
           let dealt = 0;
+          const type = this.damageType(p, effect.type);
           for (const m of monsters) {
             if (!alive(m)) continue;
-            if (effect.type === "magic") {
+            if (type === "magic") {
               const amount = magicAttack(d, this.monsterDefender(m), { ratioPct: effect.pct }, this.rng);
               dealt += this.damageMonster(m, p, amount, skill.id);
               continue;
@@ -1268,7 +1269,8 @@ export class World {
         case "dot": {
           const ticks = ticksOf(effect.durationMs);
           // Total avant défense : ATK de statut + ATK d'arme moyenne, ou MATK moyenne, × ratio.
-          const base = effect.type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
+          const type = this.damageType(p, effect.type);
+          const base = type === "magic" ? (d.matkMin + d.matkMax) / 2 : d.atk + d.weaponAtk * 0.9;
           const perTick = (base * effect.pct) / 100 / ticks;
           for (const m of monsters) {
             if (!alive(m)) continue;
@@ -1278,7 +1280,7 @@ export class World {
             m.dots.push({
               skill: skill.id,
               source: p.id,
-              type: effect.type,
+              type,
               perTick,
               ticksLeft: ticks,
               nextTickAt: this.time + EFFECT_TICK_MS / 1000,
@@ -1327,6 +1329,13 @@ export class World {
         }
       }
     }
+  }
+
+  /** Type de dégâts effectif : `auto` = magique si la MATK moyenne dépasse l'ATK (statut + arme). */
+  private damageType(p: Player, type: DamageType): "physical" | "magic" {
+    if (type !== "auto") return type;
+    const d = p.stats.derived;
+    return (d.matkMin + d.matkMax) / 2 > d.atk + d.weaponAtk ? "magic" : "physical";
   }
 
   /** Le joueur engage le monstre (attribution s'il est libre, riposte). */

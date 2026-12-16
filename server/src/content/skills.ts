@@ -8,8 +8,12 @@
 
 import { BUILD_ROLE, type Build, type SkillId, type SkillInfo, type StatKey } from "../../../shared/protocol.ts";
 
-/** Type de dégâts : `physical` (ATK, réduits par DEF, peuvent rater), `magic` (MATK, réduits par MDEF, touchent toujours). */
-export type DamageType = "physical" | "magic";
+/**
+ * Type de dégâts : `physical` (ATK, réduits par DEF, peuvent rater), `magic` (MATK, réduits par MDEF,
+ * touchent toujours). `auto` (attaques normales communes à un rôle, en attendant le lot métiers) :
+ * magique si la MATK moyenne du lanceur dépasse son ATK, sinon physique.
+ */
+export type DamageType = "physical" | "magic" | "auto";
 
 export type SkillEffect =
   /**
@@ -174,7 +178,7 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 1000,
     basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", type: "physical", pct: 100 }],
+    effects: [{ kind: "damage", type: "auto", pct: 100 }],
   },
   {
     id: "frost_volley",
@@ -297,7 +301,7 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 1000,
     basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", type: "magic", pct: 100 }],
+    effects: [{ kind: "damage", type: "auto", pct: 100 }],
   },
   {
     id: "eir_breath",
@@ -367,7 +371,7 @@ const SKILL_SOURCES: SkillSource[] = [
     cooldownMs: 1000,
     basic: true,
     target: "enemy",
-    effects: [{ kind: "damage", type: "physical", pct: 100 }],
+    effects: [{ kind: "damage", type: "auto", pct: 100 }],
   },
   {
     id: "freyja_oath",
@@ -446,7 +450,8 @@ function buffAmount(stat: StatKey, amount: number): string {
 }
 
 function ratio(type: DamageType, pct: number): string {
-  return `${pct} % ${type === "physical" ? "de l'ATK" : "de la MATK"}`;
+  const of = type === "physical" ? "de l'ATK" : type === "magic" ? "de la MATK" : "de l'ATK ou de la MATK (la plus forte)";
+  return `${pct} % ${of}`;
 }
 
 function seconds(ms: number): string {
@@ -471,8 +476,8 @@ export function describeSkill(s: Pick<SkillDef, "target" | "area" | "effects" | 
   const sentences = s.effects.map((e) => {
     switch (e.kind) {
       case "damage": {
-        const kind = e.holy ? "dégâts sacrés" : e.type === "magic" ? "dégâts magiques" : "dégâts physiques";
-        const def = e.type === "magic" ? "la MDEF" : "la DEF";
+        const kind = e.holy ? "dégâts sacrés" : e.type === "magic" ? "dégâts magiques" : e.type === "physical" ? "dégâts physiques" : "dégâts";
+        const def = e.type === "magic" ? "la MDEF" : e.type === "physical" ? "la DEF" : "la défense";
         let txt = `Inflige ${ratio(e.type, e.pct)} en ${kind} à ${zoneEnemies}, réduits par ${def}.`;
         if (e.lifesteal) {
           const who = e.lifesteal.radius ? `vous et les joueurs à ${radius(e.lifesteal.radius)} tuiles de vous` : "vous";

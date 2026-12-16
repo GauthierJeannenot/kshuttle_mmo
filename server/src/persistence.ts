@@ -118,7 +118,7 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
     if (def.kind === "equipment") {
       item.slot = def.slot;
       // Stats d'avant le contrat 2.7 (attack, defense, power, heal) : converties au chargement.
-      item.stats = row.stats ? convertLegacyStats(row.stats) : { ...def.base };
+      item.stats = row.stats ? convertLegacyStats(row.stats, def.slot === "weapon") : { ...def.base };
     }
     if (def.kind === "consumable") item.description = consumableDescription(def);
     if (row.in_storage) {
