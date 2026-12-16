@@ -17,7 +17,7 @@ import type {
   Vec2,
 } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
-import { BONUS_STAT_SCALE, EQUIPMENT_BONUS, isStackable, ITEMS_BY_ID } from "./content/items.ts";
+import { BONUS_STAT_SCALE, consumableDescription, EQUIPMENT_BONUS, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { MAX_LEVEL, POINTS_PER_LEVEL, roleStats, STAT_NAMES, STAT_PER_POINT, xpToNext } from "./content/progression.ts";
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ["weapon", "head", "body", "hands", "feet", "accessory"];
@@ -128,6 +128,10 @@ export function createItem(
   const def = ITEMS_BY_ID.get(defId);
   if (!def) throw new Error(`objet inconnu : ${defId}`);
   const rng = options.rng ?? Math.random;
+  if (def.kind === "consumable") {
+    const base = { uid: newItemUid(), def: def.id, name: def.name, kind: def.kind, rarity: def.rarity, quantity: options.quantity ?? 1 };
+    return { ...base, description: consumableDescription(def) };
+  }
   if (def.kind !== "equipment") {
     return { uid: newItemUid(), def: def.id, name: def.name, kind: def.kind, rarity: def.rarity, quantity: options.quantity ?? 1 };
   }
@@ -169,6 +173,30 @@ export function addItems(c: CharacterData, items: ItemInstance[]): { received: I
     received.push(structuredClone(item));
   }
   return { received, lost };
+}
+
+/** Vrai si `items` tiendraient tous dans l'inventaire (piles existantes ou emplacements libres). */
+export function canHold(c: CharacterData, items: ItemInstance[]): boolean {
+  let free = config.player.inventorySlots - c.inventory.length;
+  const newStacks = new Set<string>();
+  for (const item of items) {
+    if (isStackable(item.kind)) {
+      const key = `${item.def}|${item.rarity}`;
+      if (newStacks.has(key) || c.inventory.some((i) => i.def === item.def && i.rarity === item.rarity)) continue;
+      newStacks.add(key);
+    }
+    free--;
+  }
+  return free >= 0;
+}
+
+/** Retire une unité d'une pile de l'inventaire (la pile disparaît à 0). */
+export function consumeOne(c: CharacterData, uid: string): void {
+  const idx = c.inventory.findIndex((i) => i.uid === uid);
+  const item = c.inventory[idx];
+  if (!item) return;
+  item.quantity--;
+  if (item.quantity <= 0) c.inventory.splice(idx, 1);
 }
 
 export type EquipResult = "ok" | "invalid_item" | "inventory_full";

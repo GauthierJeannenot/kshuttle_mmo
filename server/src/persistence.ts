@@ -10,7 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import type { AutoCombatConfig, EquipSlot, ItemInstance, Rarity, Role, StatName } from "../../shared/protocol.ts";
 import { defaultAutoConfig, emptyStats, EQUIP_SLOTS, type CharacterData } from "./character.ts";
-import { ITEMS_BY_ID } from "./content/items.ts";
+import { consumableDescription, ITEMS_BY_ID } from "./content/items.ts";
 import { STAT_NAMES } from "./content/progression.ts";
 import { migrate } from "./migrations.ts";
 
@@ -92,6 +92,7 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
       item.slot = def.slot;
       item.stats = row.stats ?? { ...def.base };
     }
+    if (def.kind === "consumable") item.description = consumableDescription(def);
     if (row.equipped_slot && def.kind === "equipment" && row.equipped_slot === def.slot) {
       equipment[def.slot] = item;
     } else {

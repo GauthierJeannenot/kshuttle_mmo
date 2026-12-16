@@ -30,6 +30,8 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   unequip: { required: ["t", "slot"], optional: [] },
   assign_points: { required: ["t", "stat", "points"], optional: [] },
   set_role: { required: ["t", "role"], optional: [] },
+  use_item: { required: ["t", "item"], optional: [] },
+  buy: { required: ["t", "item", "quantity"], optional: [] },
   chat: { required: ["t", "channel", "text"], optional: [] },
   ping: { required: ["t", "clientTime"], optional: [] },
 };
@@ -221,6 +223,19 @@ export function parseClientMessage(raw: string): ParseResult {
     case "set_role": {
       if (typeof data.role !== "string" || !ROLES.includes(data.role as Role)) return fail(`role : ${ROLES.join(", ")}`);
       return { ok: true, msg: { t: "set_role", role: data.role as Role } };
+    }
+
+    case "use_item": {
+      if (!isId(data.item)) return fail("item invalide");
+      return { ok: true, msg: { t: "use_item", item: data.item } };
+    }
+
+    case "buy": {
+      if (!isId(data.item)) return fail("item invalide");
+      if (!Number.isInteger(data.quantity) || (data.quantity as number) < 1 || (data.quantity as number) > LIMITS.buyMax) {
+        return fail(`quantity : entier de 1 à ${LIMITS.buyMax}`);
+      }
+      return { ok: true, msg: { t: "buy", item: data.item, quantity: data.quantity as number } };
     }
 
     case "chat": {

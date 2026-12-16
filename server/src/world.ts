@@ -36,14 +36,18 @@ import {
   addItems,
   addXp,
   assignPoints,
+  canHold,
   computeStats,
+  consumeOne,
   createItem,
   equip,
   unequip,
   type CharacterData,
 } from "./character.ts";
 import { config } from "./config.ts";
+import { ITEMS_BY_ID, POTION_COOLDOWN_MS, type ConsumableDef } from "./content/items.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
+import { SHOP_BY_ITEM } from "./content/shop.ts";
 import { MONSTER_TYPES_BY_ID, type MonsterType } from "./content/monsters.ts";
 import { STAT_NAMES, xpFactor, xpToNext } from "./content/progression.ts";
 import { defaultSkillOrder, SKILLS_BY_ID, type SkillDef } from "./content/skills.ts";
@@ -114,6 +118,8 @@ export interface Player {
   /** Fin de recharge par compétence (temps de simulation, s). */
   cooldowns: Map<SkillId, number>;
   globalCooldownUntil: number;
+  /** Fin de la recharge commune des potions (temps de simulation, s). */
+  itemCooldownUntil: number;
 
   /** À renvoyer au joueur : `self` et `inventory`. */
   selfDirty: boolean;
@@ -235,6 +241,7 @@ export class World {
       unreachable: new Map(),
       cooldowns: new Map(),
       globalCooldownUntil: 0,
+      itemCooldownUntil: 0,
       selfDirty: false,
       inventoryDirty: false,
     };
@@ -348,6 +355,7 @@ export class World {
       equipment: structuredClone(d.equipment),
       cooldownsUntil,
       globalCooldownUntil: p.globalCooldownUntil > this.time ? toServerTime(p.globalCooldownUntil) : 0,
+      itemCooldownUntil: p.itemCooldownUntil > this.time ? toServerTime(p.itemCooldownUntil) : 0,
       buffs: p.buffs.map((b) => ({ skill: b.skill, stat: b.stat, amount: b.amount, until: toServerTime(b.until) })),
       inCombat,
     };
@@ -490,6 +498,38 @@ export class World {
     const result = unequip(p.data, slot);
     if (result !== "ok") return result;
     this.refreshStats(p);
+    p.inventoryDirty = true;
+    return "ok";
+  }
+
+  /** Boit un consommable de l'inventaire (une unité). */
+  useItem(playerId: EntityId, uid: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const item = p.data.inventory.find((i) => i.uid === uid);
+    const def = item ? ITEMS_BY_ID.get(item.def) : undefined;
+    if (!item || def?.kind !== "consumable") return "invalid_item";
+    if (def.minLevel > p.data.level) return "not_unlocked";
+    if (this.time < p.itemCooldownUntil) return "cooldown";
+    this.drinkPotion(p, uid, def);
+    return "ok";
+  }
+
+  /** Achat à la boutique : tout ou rien (monnaie et place vérifiées avant). */
+  buy(playerId: EntityId, defId: string, quantity: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    const offer = SHOP_BY_ITEM.get(defId);
+    if (!offer || !Number.isInteger(quantity) || quantity < 1 || quantity > LIMITS.buyMax) return "invalid_item";
+    const cost = offer.price * quantity;
+    if (cost > p.data.currency) return "not_enough_currency";
+    const items = [createItem(offer.item, { quantity, rng: this.rng })];
+    if (!canHold(p.data, items)) return "inventory_full";
+    p.data.currency -= cost;
+    addItems(p.data, items);
+    p.selfDirty = true;
     p.inventoryDirty = true;
     return "ok";
   }
@@ -640,6 +680,8 @@ export class World {
     }
     if (p.hp > maxHp) p.hp = maxHp;
 
+    this.autoPotion(p, maxHp);
+
     if (manualMoved) return;
     if (p.moveToPath) {
       this.followPath(p, p.moveToPath, PLAYER_SPEED, dt);
@@ -647,6 +689,38 @@ export class World {
       return;
     }
     if (p.data.autoCombat.enabled && this.tick >= p.manualUntilTick) this.autoAct(p, dt);
+  }
+
+  /**
+   * Potion automatique : sous `potionBelowPct` des PV, si l'auto-combat est actif et la
+   * recharge prête, boit la potion la plus forte que le joueur possède et peut utiliser.
+   * Seulement quand un monstre s'en prend à lui : hors de danger, la régénération est gratuite.
+   * Elle agit aussi pendant un déplacement manuel (elle ne déplace pas le joueur).
+   */
+  private autoPotion(p: Player, maxHp: number): void {
+    const auto = p.data.autoCombat;
+    const pct = auto.config.potionBelowPct;
+    if (!auto.enabled || pct === null || this.time < p.itemCooldownUntil) return;
+    if ((p.hp / maxHp) * 100 >= pct) return;
+    if (![...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id)) return;
+    let best: { uid: string; def: ConsumableDef } | null = null;
+    for (const item of p.data.inventory) {
+      const def = ITEMS_BY_ID.get(item.def);
+      if (def?.kind !== "consumable" || def.minLevel > p.data.level) continue;
+      if (!best || def.heal > best.def.heal) best = { uid: item.uid, def };
+    }
+    if (best) this.drinkPotion(p, best.uid, best.def);
+  }
+
+  private drinkPotion(p: Player, uid: string, def: ConsumableDef): void {
+    const maxHp = this.effectiveStats(p).maxHp;
+    const amount = Math.min(def.heal, Math.max(0, Math.floor(maxHp - p.hp)));
+    p.hp = Math.min(maxHp, p.hp + amount);
+    p.itemCooldownUntil = this.time + POTION_COOLDOWN_MS / 1000;
+    consumeOne(p.data, uid);
+    p.selfDirty = true;
+    p.inventoryDirty = true;
+    this.events.push({ t: "event", kind: "heal", target: p.id, source: p.id, amount, item: def.id });
   }
 
   private respawnPlayer(p: Player): void {

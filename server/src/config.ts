@@ -68,7 +68,7 @@ export const config = {
     /** Le soutien soigne automatiquement un allié sous cette fraction de ses PV. */
     healBelow: 0.75,
     /**
-     * Repos : sans potion (pas encore en jeu), l'auto-combat n'engage pas de nouvelle cible
+     * Repos entre deux combats (la régénération est gratuite, les potions servent en combat) : l'auto-combat n'engage pas de nouvelle cible
      * sous `restBelow` des PV ; il attend d'être revenu à `restUntil` (sauf s'il est attaqué).
      */
     restBelow: 0.5,
