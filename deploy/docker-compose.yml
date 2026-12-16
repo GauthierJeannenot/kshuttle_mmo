@@ -1,0 +1,75 @@
+# Pile de production de kshuttle_mmo, à lancer depuis la racine du dépôt :
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+# (deploy/deploy.sh le fait pour toi). Voir DEPLOY.md.
+name: kshuttle
+
+services:
+  # Base PostgreSQL : jamais exposée hors du réseau Docker.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mmo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans deploy/.env}
+      POSTGRES_DB: mmo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmo -d mmo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Serveur de jeu (WebSocket), joignable seulement par Caddy.
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: server
+    image: kshuttle-server
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: postgres://mmo:${POSTGRES_PASSWORD}@db:5432/mmo
+      PORT: "8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    # Prêt quand le port WebSocket accepte des connexions (migrations faites).
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    # Laisse au serveur le temps de sauvegarder les personnages à l'arrêt.
+    stop_grace_period: 20s
+
+  # Caddy : HTTPS automatique, client statique, relais /ws vers le serveur.
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+      args:
+        DOMAIN: ${DOMAIN:?DOMAIN manquant dans deploy/.env}
+    image: kshuttle-web
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL manquant dans deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  caddy-data:
+  caddy-config:
