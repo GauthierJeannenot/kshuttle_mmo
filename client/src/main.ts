@@ -28,6 +28,7 @@ import { ForgeWindow } from "./ui/forge";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
+import { BossFrame, bossLines } from "./ui/boss-frame";
 import { PartyPanel } from "./ui/party";
 import { PlayerFrame } from "./ui/player-frame";
 import "./style.css";
@@ -156,6 +157,7 @@ async function start(): Promise<void> {
   );
   const maps = new ZoneMaps(ui, (pos) => session.moveTo(pos));
   const notices = new NoticeArea(ui);
+  const bossFrame = new BossFrame(ui);
   const autoWin = new AutoConfigWindow(ui, (config) => session.setAutoConfig(config));
   const invWin = new InventoryWindow(ui, {
     equip: (uid) => session.equip(uid),
@@ -376,6 +378,8 @@ async function start(): Promise<void> {
       isPartyMember: (id) => state.isPartyMember(id),
       floaters: state.floaters,
       now,
+      isBoss: (e) => e.kind === "monster" && !!e.monsterType && state.monsterTypes.get(e.monsterType)?.mvp === true,
+      tombs: (state.zone?.bosses ?? []).flatMap((b) => (b.tomb && !b.alive ? [b.tomb.pos] : [])),
     });
 
     koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
@@ -429,6 +433,7 @@ async function start(): Promise<void> {
     questTrackerPanel.update(questTracker(me, state.monsterTypes));
     huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
+    bossFrame.update(bossLines(state.zone?.bosses ?? [], entities, state.monsterTypes, serverNow));
     hud.setLatency(state.latency.smoothedRtt);
     chat.update(state.chat);
     requestAnimationFrame(loop);
