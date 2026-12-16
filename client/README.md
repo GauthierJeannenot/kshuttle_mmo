@@ -17,7 +17,15 @@ npm run typecheck  # vérification des types
 npm run build      # vérification des types + build de production
 npm run mock       # serveur factice seul
 npm run smoke      # client sans rendu contre le serveur factice : prédiction puis auto-combat
+npm run e2e        # navigateur sans affichage (Playwright) contre le vrai serveur, voir plus bas
 ```
+
+Test de bout en bout (`e2e/`, `playwright.config.ts`) : un nouveau personnage niveau 1 apparaît
+à Askheimr, prend les quêtes du jour chez Sigrún, et l'automatisation les fait jusqu'au rendu.
+Il faut PostgreSQL (`npm run db:up` dans `server/`, ou `DATABASE_URL`) ; Playwright démarre seul
+le serveur de jeu (port 8091, avec `QUEST_KILLS_OVERRIDE=3` : 3 victoires par quête au lieu du
+calibrage) et Vite (port 5174). La première fois : `npx playwright install chromium`.
+Compter environ 2 minutes.
 
 URL du serveur, par ordre de priorité : paramètre d'adresse `?server=ws://hote:port`, variable
 `VITE_SERVER_URL` (fichiers `.env*`, voir `.env.mock`), sinon `ws://localhost:8080`.
@@ -59,6 +67,7 @@ ni butin pour vous.
   le contrat v2 : auto-combat, compétences, XP, butin, paliers de chasse simplifiés, validation
   stricte, débits et codes de fermeture. Pour les essais seulement.
 - `dev/smoke.ts` : test de fumée réseau sans rendu.
+- `e2e/` : tests de bout en bout dans un vrai navigateur (Playwright).
 - `NOTES-PROTOCOLE.md` : interprétations du contrat et demandes de changement.
 
 ## Principes

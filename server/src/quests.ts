@@ -54,8 +54,21 @@ function parisOffset(ms: number): number {
 /** Victoires demandées si le calibrage ne couvre pas ce monstre à ce niveau. */
 export const QUEST_DEFAULT_KILLS = 30;
 
+/**
+ * Surcharge de test du nombre de victoires (variable d'environnement `QUEST_KILLS_OVERRIDE`, lue au
+ * démarrage dans `main.ts`) : raccourcit les quêtes pour le test de bout en bout, sans toucher au
+ * calibrage du jeu. `null` en jeu normal.
+ */
+let questKillsOverride: number | null = null;
+
+export function setQuestKillsOverride(kills: number | null): void {
+  if (kills !== null && (!Number.isInteger(kills) || kills < 1)) throw new Error(`surcharge de victoires invalide : ${kills}`);
+  questKillsOverride = kills;
+}
+
 /** Victoires demandées pour `type`, quête donnée au niveau `level` (table calibrée au bot). */
 export function questTarget(type: MonsterTypeId, level: number): number {
+  if (questKillsOverride !== null) return questKillsOverride;
   return QUEST_TABLE[level]?.find(([t]) => t === type)?.[1] ?? QUEST_DEFAULT_KILLS;
 }
 

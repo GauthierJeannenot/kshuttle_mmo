@@ -4,12 +4,15 @@
  * Variables d'environnement (lues aussi depuis `server/.env` s'il existe) :
  * - DATABASE_URL (obligatoire) : chaîne de connexion PostgreSQL.
  * - PORT (optionnel) : port WebSocket, 8080 par défaut.
+ * - QUEST_KILLS_OVERRIDE (tests uniquement) : nombre de victoires de toute quête journalière, à la
+ *   place du calibrage. Sert au test de bout en bout ; ne jamais la définir en jeu réel.
  */
 
 import { existsSync } from "node:fs";
 import { config } from "./config.ts";
 import { consoleLogger, GameServer } from "./gateway.ts";
 import { PgCharacterStore } from "./persistence.ts";
+import { setQuestKillsOverride } from "./quests.ts";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
@@ -25,6 +28,16 @@ const port = process.env.PORT ? Number(process.env.PORT) : config.network.defaul
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   consoleLogger.error(`PORT invalide : ${process.env.PORT}`);
   process.exit(1);
+}
+
+if (process.env.QUEST_KILLS_OVERRIDE) {
+  const kills = Number(process.env.QUEST_KILLS_OVERRIDE);
+  if (!Number.isInteger(kills) || kills < 1) {
+    consoleLogger.error(`QUEST_KILLS_OVERRIDE invalide : ${process.env.QUEST_KILLS_OVERRIDE}`);
+    process.exit(1);
+  }
+  setQuestKillsOverride(kills);
+  consoleLogger.warn(`QUEST_KILLS_OVERRIDE=${kills} : quêtes journalières raccourcies (mode test, pas pour le jeu réel)`);
 }
 
 let store: PgCharacterStore;
