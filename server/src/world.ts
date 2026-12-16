@@ -49,6 +49,8 @@ import {
   FORGE_ELEMENT_STONES,
   type Element,
   type Recipe,
+  type StatusAilment,
+  AILMENT_BASE_MS,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import {
@@ -110,10 +112,20 @@ import { LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
 import { MONSTER_TYPES_BY_ID, monsterStats, type MonsterSkill, type MonsterType } from "./content/monsters.ts";
 import { elementModifier, PLAYER_DEF_ELEMENT } from "./combat/element.ts";
+import {
+  ailmentChancePct,
+  ailmentDefElement,
+  ailmentDurationMs,
+  ailmentHpFloor,
+  ailmentTickDamage,
+  ailmentTickMs,
+  BROKEN_BY_DAMAGE,
+  INCAPACITATING,
+  type AilmentTarget,
+} from "./combat/ailments.ts";
 import { xpFactor, xpToNext } from "./content/progression.ts";
 import {
   BOW_RANGE,
-  DISABLING_AILMENTS,
   MELEE_RANGE,
   SKILLS_BY_ID,
   type Ailment,
@@ -136,7 +148,7 @@ import {
   type Defender,
   type PhysicalAttacker,
 } from "./combat/damage.ts";
-import type { PlayerStats, StatBonus } from "./combat/stats.ts";
+import type { PlayerStats, StatBonus, StatModifier } from "./combat/stats.ts";
 import type { WeaponType } from "../../shared/protocol.ts";
 import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
@@ -238,6 +250,19 @@ interface PassiveSet {
   lowHp: Array<Extract<PassiveEffect, { kind: "lowHp" }>>;
 }
 
+/** État actif (contrat 2.12) : fin et prochaine perte de PV (temps de simulation, s), responsable. */
+interface AilmentState {
+  until: number;
+  source: EntityId | null;
+  nextTickAt: number;
+}
+
+/** Confusion : prochain tirage (chaque seconde) et direction imposée jusque-là (`null` = déplacement normal). */
+interface ConfusionState {
+  nextRollAt: number;
+  dir: Vec2 | null;
+}
+
 export interface Player {
   id: EntityId;
   kind: "player";
@@ -325,6 +350,9 @@ export interface Player {
   storageDirty: boolean;
   /** Quêtes automatisées : type de monstre chassé en ce moment (remplace le filtre de l'auto-combat). */
   questHunt: MonsterTypeId | null;
+  /** Effets d'état en cours (contrat 2.12). */
+  ailments: Map<StatusAilment, AilmentState>;
+  confusion: ConfusionState;
 }
 
 export interface Monster {
@@ -359,8 +387,9 @@ export interface Monster {
   hasteSpeedPct: number;
   /** Prochaine tentative possible de chaque compétence de monstre (temps de simulation, s). */
   skillReadyAt: Map<string, number>;
-  /** États infligés par les joueurs (contrat 2.11, complétés par le 2.12) : fin et lanceur. */
-  ailments: Map<Ailment, { until: number; source: EntityId; nextTickAt: number }>;
+  /** Effets d'état en cours (contrat 2.12). */
+  ailments: Map<StatusAilment, AilmentState>;
+  confusion: ConfusionState;
   /** Marque des Nornes : le prochain coup fait double dégâts. */
   marked: boolean;
   /** Déjà volé (Larcin) ou détroussé (Bourse d'autrui). */
@@ -464,6 +493,8 @@ export class World {
       devotion: null,
       mimic: null,
       poisonReactLeft: 0,
+      ailments: new Map(),
+      confusion: { nextRollAt: 0, dir: null },
       huntCenter: { ...pos },
       souls: wornSoulEffects(wornItems(data)),
       casting: null,
@@ -548,6 +579,7 @@ export class World {
       nextSkillRollAt: 0,
       casting: null,
       ailments: new Map(),
+      confusion: { nextRollAt: 0, dir: null },
       marked: false,
       stolen: false,
       mugged: false,
@@ -927,6 +959,7 @@ export class World {
     const def = item ? ITEMS_BY_ID.get(item.def) : undefined;
     if (!item || def?.kind !== "consumable") return "invalid_item";
     if (def.minLevel > p.data.level) return "not_unlocked";
+    if (this.incapacitated(p)) return "incapacitated";
     if (this.time < p.itemCooldownUntil) return "cooldown";
     this.drinkPotion(p, uid, def);
     return "ok";
@@ -1294,6 +1327,7 @@ export class World {
         ...(this.isHidden(p) ? { hidden: true as const } : {}),
         ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
         ...(p.sitting ? { sitting: true as const } : {}),
+        ...this.ailmentsState(p, toServerTime),
       });
     }
     for (const c of this.companions.values()) {
@@ -1352,9 +1386,20 @@ export class World {
         ...(m.debuffs.length > 0
           ? { debuffs: m.debuffs.map((d) => ({ skill: d.skill, stat: d.stat, pct: d.pct, until: toServerTime(d.until) })) }
           : {}),
+        ...this.ailmentsState(m, toServerTime),
       });
     }
     return out;
+  }
+
+  /** États actifs tels qu'envoyés dans l'instantané (absent = aucun). */
+  private ailmentsState(e: Player | Monster, toServerTime: (t: number) => number): Pick<EntityState, "ailments"> {
+    const list: NonNullable<EntityState["ailments"]> = [];
+    for (const [ailment, a] of e.ailments) {
+      if (a.until <= this.time) continue;
+      list.push({ ailment, until: toServerTime(a.until), ...(a.source ? { source: a.source } : {}) });
+    }
+    return list.length > 0 ? { ailments: list } : {};
   }
 
   drainEvents(): GameEvent[] {
@@ -1394,9 +1439,12 @@ export class World {
     if (move) {
       p.ackSeq = move.seq;
       const moving = move.dir.x !== 0 || move.dir.y !== 0;
-      if (moving && p.respawnAt === null && !this.hasFlag(p, "immobile") && !(this.isHidden(p) && !p.hiddenMove)) {
-        p.pos = stepMovement(this.zone.info, p.pos, move.dir);
-        p.facing = Math.atan2(move.dir.y, move.dir.x);
+      const held = this.incapacitated(p) || this.hasAilment(p, "root");
+      if (moving && p.respawnAt === null && !held && !this.hasFlag(p, "immobile") && !(this.isHidden(p) && !p.hiddenMove)) {
+        // Confusion : une seconde sur deux, le pas part au hasard.
+        const dir = this.confusedDir(p) ?? move.dir;
+        p.pos = stepMovement(this.zone.info, p.pos, dir);
+        p.facing = Math.atan2(dir.y, dir.x);
         manualMoved = true;
         // Se déplacer annule l'incantation et relève le joueur.
         this.cancelCast(p);
@@ -1425,11 +1473,13 @@ export class World {
     if (p.buffs.length !== before || lowHp !== p.lowHpActive) this.refreshStats(p);
     this.tickHots(p);
     this.expirePlayerStates(p);
+    this.tickAilments(p);
 
-    // Régénération naturelle de Ragnarok : toutes les 6 s debout, 3 s assis, même en combat.
+    // Régénération naturelle de Ragnarok : toutes les 6 s debout, 3 s assis, même en combat ;
+    // aucune sous poison ou saignement.
     const maxHp = this.maxHpOf(p);
     if (this.time >= p.nextRegenAt) {
-      if (p.hp < maxHp) {
+      if (p.hp < maxHp && !this.hasAilment(p, "poison") && !this.hasAilment(p, "bleeding")) {
         // Souffle de l'ours : régénération en plus, fixe et en part des PV max.
         const skillRegen = p.passives.regenFlat + Math.floor((maxHp * p.passives.regenPermil) / 1000);
         const regen = Math.floor((regenAmount(p.stats.attributes.vit, maxHp) * (100 + p.souls.hpRegenPct)) / 100) + skillRegen;
@@ -1440,6 +1490,10 @@ export class World {
     if (p.hp > maxHp) p.hp = maxHp;
 
     this.autoPotion(p, maxHp);
+    this.autoCure(p);
+
+    // Étourdi, gelé, pétrifié, endormi : rien d'autre (l'auto-combat attend).
+    if (this.incapacitated(p)) return;
 
     // Incantation : rien d'autre tant qu'elle dure ; à son terme, la compétence part.
     if (p.casting) {
@@ -1455,7 +1509,7 @@ export class World {
     if (manualMoved) return;
     if (p.moveToPath) {
       this.standUp(p);
-      if (this.hasFlag(p, "immobile") || (this.isHidden(p) && !p.hiddenMove)) return;
+      if (this.hasFlag(p, "immobile") || this.hasAilment(p, "root") || (this.isHidden(p) && !p.hiddenMove)) return;
       this.followPath(p, p.moveToPath, this.playerSpeed(p), dt);
       if (p.moveToPath.length === 0) p.moveToPath = null;
       return;
@@ -1553,13 +1607,13 @@ export class World {
   private autoPotion(p: Player, maxHp: number): void {
     const auto = p.data.autoCombat;
     const pct = auto.config.potionBelowPct;
-    if ((!auto.enabled && !p.data.quests.auto) || pct === null || this.time < p.itemCooldownUntil) return;
+    if ((!auto.enabled && !p.data.quests.auto) || pct === null || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
     if ((p.hp / maxHp) * 100 >= pct) return;
     if (![...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id)) return;
     let best: { uid: string; def: ConsumableDef } | null = null;
     for (const item of p.data.inventory) {
       const def = ITEMS_BY_ID.get(item.def);
-      if (def?.kind !== "consumable" || def.minLevel > p.data.level) continue;
+      if (def?.kind !== "consumable" || def.minLevel > p.data.level || def.heal <= 0) continue;
       if (!best || def.heal > best.def.heal) best = { uid: item.uid, def };
     }
     if (best) this.drinkPotion(p, best.uid, best.def);
@@ -1575,7 +1629,8 @@ export class World {
     consumeOne(p.data, uid);
     p.selfDirty = true;
     p.inventoryDirty = true;
-    this.events.push({ t: "event", kind: "heal", target: p.id, source: p.id, amount, item: def.id });
+    if (def.cures) this.cureAilments(p, def.cures);
+    if (def.heal > 0) this.events.push({ t: "event", kind: "heal", target: p.id, source: p.id, amount, item: def.id });
   }
 
   private respawnPlayer(p: Player): void {
@@ -1601,6 +1656,7 @@ export class World {
     p.barrier = null;
     p.devotion = null;
     p.mimic = null;
+    this.clearAilments(p);
     this.dismissCompanions(p.id);
     this.refreshStats(p);
     p.moveToPath = null;
@@ -1628,7 +1684,7 @@ export class World {
     if (p.lowHpActive) for (const l of p.passives.lowHp) addBonus(buffs, { [l.stat]: l.amount });
     // Plumes de cygne : +3 ATK chacune.
     if (p.spheres > 0) addBonus(buffs, { atk: 3 * p.spheres });
-    p.stats = computeStats(p.data, buffs);
+    p.stats = computeStats(p.data, buffs, this.ailmentModifiers(p));
     p.souls = wornSoulEffects(wornItems(p.data));
     const maxHp = this.maxHpOf(p);
     if (p.hp > maxHp) p.hp = maxHp;
@@ -1740,6 +1796,8 @@ export class World {
     const level = this.levelOf(p, skill);
     if (level === 0) return "not_unlocked";
     if (skill.target === "passive" || skill.chained) return "invalid_skill";
+    if (this.incapacitated(p)) return "incapacitated";
+    if (!skill.basic && this.hasAilment(p, "silence")) return "silenced";
     if (p.casting || !this.skillReady(p, skill)) return "cooldown";
     const def = skill.levels[level - 1]!;
     const needs = this.needsMet(p, skill, def);
@@ -1842,6 +1900,8 @@ export class World {
       flee: d.flee,
       perfectDodge: d.perfectDodge,
       attributes: p.stats.attributes,
+      ...(this.incapacitated(p) ? { helpless: true } : {}),
+      ...(this.hasAilment(p, "sleep") ? { asleep: true } : {}),
     };
   }
 
@@ -1851,11 +1911,17 @@ export class World {
     const keep = 1 - this.monsterDebuffPct(m, "defense") / 100;
     // Aveuglé : FLEE réduite d'un quart (Ragnarok).
     const blind = this.hasAilment(m, "blind") ? 0.75 : 1;
+    // Empoisonné : DEF dure et douce −25 % ; gelé ou pétrifié : DEF dure ÷ 2, MDEF + 25 %.
+    const poison = this.hasAilment(m, "poison") ? 0.75 : 1;
+    const frozen = this.hasAilment(m, "freeze") || this.hasAilment(m, "stone");
+    const helpless = this.incapacitated(m);
     return {
       kind: "monster",
-      def: Math.floor(st.def * keep),
-      defSoft: Math.floor(st.defSoft * keep),
-      mdef: st.mdef,
+      def: Math.floor(st.def * keep * poison * (frozen ? 0.5 : 1)),
+      defSoft: Math.floor(st.defSoft * keep * poison),
+      mdef: frozen ? Math.min(99, Math.floor((st.mdef * 125) / 100)) : st.mdef,
+      ...(helpless ? { helpless: true } : {}),
+      ...(this.hasAilment(m, "sleep") ? { asleep: true } : {}),
       mdefSoft: st.mdefSoft,
       // Accélération : l'AGI en plus donne autant de FLEE.
       flee: Math.floor((st.flee + (this.time < m.hasteUntil ? m.hasteAgi : 0)) * blind),
@@ -1877,7 +1943,8 @@ export class World {
    * Savoir des wyrms (+ % contre une race).
    */
   private elementPctOn(m: Monster, p: Player | undefined, element: Element): number {
-    const pct = elementModifier(element, m.type.element, m.type.elementLevel);
+    const def = this.monsterDefElement(m);
+    const pct = elementModifier(element, def.element, def.level);
     if (!p || pct <= 0) return pct;
     const race = 100 + (p.souls.damageVsRace[m.type.race] ?? 0);
     const elem = 100 + (p.souls.damageVsElement[m.type.element] ?? 0);
@@ -2020,7 +2087,7 @@ export class World {
         }
         return;
       case "ailment":
-        for (const m of monsters) if (alive(m)) this.inflict(p, m, effect.ailment, effect.chancePct, effect.durationMs);
+        for (const m of monsters) if (alive(m)) this.applyAilment(m, effect.ailment, effect.chancePct, effect.durationMs, p);
         return;
       case "taunt":
         for (const m of monsters) {
@@ -2129,7 +2196,7 @@ export class World {
         }
         return;
       case "cure":
-        // États des joueurs : contrat 2.12.
+        for (const a of allies) this.cureAilments(a, effect.ailments);
         return;
       case "charge":
         if (resolved.kind === "monster") this.chargeTo(p, resolved);
@@ -2353,27 +2420,248 @@ export class World {
     }
     const mastery = p.passives.raceAtk[m.type.race] ?? 0;
     this.damageMonster(m, p, out.amount + mastery, BASIC_ATTACK, out.crit);
+    // Âmes d'arme : chance d'infliger un état en attaquant (contrat 2.12).
+    if (m.respawnAt === null && m.hp > 0) this.soulInflict(p, m, "attack");
   }
 
-  /** Inflige un état : chance réduite par la stat de résistance du monstre ; les boss y sont insensibles. */
-  private inflict(p: Player, m: Monster, ailment: Ailment, chancePct: number, durationMs: number): void {
-    this.engage(m, p);
-    if (m.type.boss) return;
-    const st = monsterStats(m.type);
-    const resist =
-      ailment === "freeze" || ailment === "stone" ? st.mdef : ailment === "sleep" || ailment === "blind" ? st.attributes.int : ailment === "root" ? 0 : st.attributes.vit;
-    const chance = (chancePct * (100 - Math.min(100, resist))) / 100;
-    if (this.rng() * 100 >= chance) return;
-    m.ailments.set(ailment, { until: this.time + durationMs / 1000, source: p.id, nextTickAt: this.time + 1 });
-    if (DISABLING_AILMENTS.includes(ailment)) {
-      m.casting = null;
-      m.path = null;
+  // -------------------------------------------------------------------------
+  // Effets d'état (contrat 2.12)
+  // -------------------------------------------------------------------------
+
+  /** Cible d'un état : attributs totaux, niveau, MDEF, boss, race et élément, résistances des âmes. */
+  private ailmentTarget(e: Player | Monster, ailment: StatusAilment): AilmentTarget {
+    if (e.kind === "player") {
+      return {
+        player: true,
+        level: e.data.level,
+        attributes: e.stats.attributes,
+        mdef: e.stats.derived.mdef,
+        boss: false,
+        race: null,
+        element: null,
+        resistPct: e.souls.resist[ailment] ?? 0,
+      };
+    }
+    const st = monsterStats(e.type);
+    return { player: false, level: e.type.level, attributes: st.attributes, mdef: st.mdef, boss: e.type.boss, race: e.type.race, element: e.type.element };
+  }
+
+  private ailmentSource(src: Player | Monster | null): { level: number; luk: number } {
+    if (!src) return { level: 1, luk: 0 };
+    if (src.kind === "player") return { level: src.data.level, luk: src.stats.attributes.luk };
+    return { level: src.type.level, luk: monsterStats(src.type).attributes.luk };
+  }
+
+  /**
+   * Tente d'infliger un état (`chancePct` = chance de base avant résistance ; `durationMs` = durée de base, défaut
+   * `AILMENT_BASE_MS`). Un état déjà actif ne se recharge pas ; gel et pétrification échouent sur une cible déjà
+   * hors de combat. Renvoie vrai si l'état est posé.
+   */
+  private applyAilment(
+    target: Player | Monster,
+    ailment: StatusAilment,
+    chancePct: number,
+    durationMs: number | null,
+    source: Player | Monster | null,
+  ): boolean {
+    if (source?.kind === "player" && target.kind === "monster") this.engage(target, source);
+    if (target.respawnAt !== null || target.hp <= 0) return false;
+    if (this.hasAilment(target, ailment)) return false;
+    if ((ailment === "freeze" || ailment === "stone") && this.incapacitated(target)) return false;
+    const t = this.ailmentTarget(target, ailment);
+    const src = this.ailmentSource(source);
+    const chance = ailmentChancePct(ailment, chancePct, t, src);
+    if (chance <= 0 || (chance < 100 && this.rng() * 100 >= chance)) return false;
+    const ms = ailmentDurationMs(ailment, durationMs ?? AILMENT_BASE_MS[ailment], t, src);
+    const tick = ailmentTickMs(ailment);
+    target.ailments.set(ailment, {
+      until: this.time + ms / 1000,
+      source: source?.id ?? null,
+      nextTickAt: this.time + (tick > 0 ? tick : 1000) / 1000,
+    });
+    if (INCAPACITATING.includes(ailment)) {
+      if (target.kind === "monster") {
+        target.casting = null;
+        target.path = null;
+      } else {
+        this.cancelCast(target);
+        target.moveToPath = null;
+        target.autoPath = null;
+        target.supportQueue = [];
+      }
+    }
+    if (ailment === "silence" && target.casting) {
+      if (target.kind === "monster") target.casting = null;
+      else this.cancelCast(target);
+    }
+    if (target.kind === "player") this.refreshStats(target);
+    this.events.push({ t: "event", kind: "ailment", target: target.id, ailment, on: true, ...(source ? { source: source.id } : {}) });
+    return true;
+  }
+
+  private hasAilment(e: Player | Monster, ailment: StatusAilment): boolean {
+    const a = e.ailments.get(ailment);
+    return !!a && a.until > this.time;
+  }
+
+  /** Étourdi, gelé, pétrifié ou endormi. */
+  private incapacitated(e: Player | Monster): boolean {
+    return INCAPACITATING.some((a) => this.hasAilment(e, a));
+  }
+
+  /** Retire un état (soin, coup, expiration) et le signale. */
+  private endAilment(e: Player | Monster, ailment: StatusAilment): void {
+    if (!e.ailments.delete(ailment)) return;
+    if (e.kind === "player") this.refreshStats(e);
+    this.events.push({ t: "event", kind: "ailment", target: e.id, ailment, on: false });
+  }
+
+  /** Retire tous les états, sans événement (mort, réapparition, départ). */
+  private clearAilments(e: Player | Monster): void {
+    e.ailments.clear();
+    e.confusion = { nextRollAt: 0, dir: null };
+  }
+
+  /** Soigne ces états ; renvoie vrai si au moins un a été retiré. */
+  private cureAilments(e: Player | Monster, ailments: readonly StatusAilment[]): boolean {
+    let cured = false;
+    for (const a of ailments) {
+      if (!e.ailments.has(a)) continue;
+      this.endAilment(e, a);
+      cured = true;
+    }
+    return cured;
+  }
+
+  /** Gel, pétrification, sommeil : cessent au premier dégât. */
+  private breakOnDamage(e: Player | Monster): void {
+    for (const a of BROKEN_BY_DAMAGE) if (e.ailments.has(a)) this.endAilment(e, a);
+  }
+
+  /**
+   * Expiration des états et pertes de PV (poison, pétrification, saignement), jamais mortelles : le poison et la
+   * pétrification s'arrêtent à 25 % des PV, le saignement à 1 PV. Ces pertes ne cassent ni gel ni sommeil.
+   */
+  private tickAilments(e: Player | Monster): void {
+    for (const [ailment, a] of e.ailments) {
+      if (a.until <= this.time) {
+        this.endAilment(e, ailment);
+        continue;
+      }
+      const tickMs = ailmentTickMs(ailment);
+      if (tickMs === 0) continue;
+      while (this.time >= a.nextTickAt && a.nextTickAt <= a.until) {
+        a.nextTickAt += tickMs / 1000;
+        const maxHp = e.kind === "player" ? this.maxHpOf(e) : e.maxHp;
+        const floor = ailmentHpFloor(ailment, maxHp);
+        const hp = Math.ceil(e.hp);
+        const amount = Math.min(ailmentTickDamage(ailment, maxHp, e.kind === "player", this.rng), hp - floor);
+        if (amount <= 0) continue;
+        if (e.kind === "player") {
+          e.hp -= amount;
+          e.selfDirty = true;
+          this.events.push({ t: "event", kind: "damage", target: e.id, source: a.source ?? e.id, amount, ailment });
+        } else {
+          const source = a.source ? this.players.get(a.source) : undefined;
+          if (source) this.engage(e, source);
+          e.hp -= amount;
+          this.events.push({ t: "event", kind: "damage", target: e.id, source: a.source ?? e.id, amount, ailment });
+        }
+      }
     }
   }
 
-  private hasAilment(m: Monster, ailment: Ailment): boolean {
-    const a = m.ailments.get(ailment);
-    return !!a && a.until > this.time;
+  /**
+   * Confusion : chaque seconde, une chance sur deux que les déplacements partent dans une direction au hasard
+   * pendant la seconde suivante. Renvoie cette direction, ou `null` (déplacement normal).
+   */
+  private confusedDir(e: Player | Monster): Vec2 | null {
+    if (!this.hasAilment(e, "confusion")) return null;
+    if (this.time >= e.confusion.nextRollAt) {
+      e.confusion.nextRollAt = this.time + 1;
+      if (this.rng() < 0.5) {
+        const angle = this.rng() * Math.PI * 2;
+        e.confusion.dir = { x: Math.cos(angle), y: Math.sin(angle) };
+      } else {
+        e.confusion.dir = null;
+      }
+    }
+    return e.confusion.dir;
+  }
+
+  /** Effets d'état sur les stats d'un joueur : poison, malédiction, cécité, gel, pétrification (Ragnarok). */
+  private ailmentModifiers(p: Player): StatModifier[] {
+    const has = (a: StatusAilment) => this.hasAilment(p, a);
+    const out: StatModifier[] = [];
+    if (has("curse")) {
+      out.push({
+        id: "curse",
+        attributes: (attrs) => {
+          attrs.luk = 0;
+        },
+        derived: (d) => {
+          d.atk = Math.floor((d.atk * 75) / 100);
+          d.moveSpeedPct = Math.min(d.moveSpeedPct, -50);
+        },
+      });
+    }
+    if (has("poison")) out.push({ id: "poison", derived: (d) => void (d.defSoft = Math.floor((d.defSoft * 75) / 100)) });
+    if (has("blind")) {
+      out.push({
+        id: "blind",
+        derived: (d) => {
+          d.hit = Math.floor((d.hit * 75) / 100);
+          d.flee = Math.floor((d.flee * 75) / 100);
+        },
+      });
+    }
+    if (has("freeze") || has("stone")) {
+      out.push({
+        id: "frozen",
+        derived: (d) => {
+          d.def = Math.floor(d.def / 2);
+          d.mdef = Math.min(99, Math.floor((d.mdef * 125) / 100));
+        },
+      });
+    }
+    return out;
+  }
+
+  /** Élément de défense d'un joueur : neutre, sauf gel (Eau 1) et pétrification (Terre 1). */
+  private playerDefElement(p: Player): { element: Element; level: 1 | 2 | 3 | 4 } {
+    return ailmentDefElement([...p.ailments.keys()].filter((a) => this.hasAilment(p, a))) ?? PLAYER_DEF_ELEMENT;
+  }
+
+  /** Élément de défense d'un monstre, gel et pétrification compris. */
+  private monsterDefElement(m: Monster): { element: Element; level: 1 | 2 | 3 | 4 } {
+    return ailmentDefElement([...m.ailments.keys()].filter((a) => this.hasAilment(m, a))) ?? { element: m.type.element, level: m.type.elementLevel };
+  }
+
+  /**
+   * Soin automatique des états (contrat 2.12) : auto-combat ou quêtes automatisées actifs, recharge des potions
+   * prête, un état coché dans `cureAilments` : boit la potion la moins chère qui le soigne.
+   */
+  private autoCure(p: Player): void {
+    const auto = p.data.autoCombat;
+    if ((!auto.enabled && !p.data.quests.auto) || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
+    const wanted = auto.config.cureAilments.filter((a) => this.hasAilment(p, a));
+    if (wanted.length === 0) return;
+    let best: { uid: string; def: ConsumableDef } | null = null;
+    for (const item of p.data.inventory) {
+      const def = ITEMS_BY_ID.get(item.def);
+      if (def?.kind !== "consumable" || def.minLevel > p.data.level) continue;
+      if (!def.cures?.some((a) => wanted.includes(a))) continue;
+      if (!best || def.value < best.def.value) best = { uid: item.uid, def };
+    }
+    if (best) this.drinkPotion(p, best.uid, best.def);
+  }
+
+  /** Âmes portées : chance d'infliger un état en attaquant (`attack`) ou à l'attaquant (`hit_taken`). */
+  private soulInflict(p: Player, m: Monster, on: "attack" | "hit_taken"): void {
+    for (const e of p.souls.inflict) {
+      if (e.on !== on || m.respawnAt !== null || m.hp <= 0) continue;
+      this.applyAilment(m, e.ailment, e.chancePct, null, p);
+    }
   }
 
   /** Larcin : un objet du butin du monstre (une seule fois par monstre). */
@@ -2560,21 +2848,7 @@ export class World {
   /** Affaiblissements, états et dégâts sur la durée d'un monstre vivant. */
   private tickMonsterEffects(m: Monster): void {
     if (m.debuffs.length > 0) m.debuffs = m.debuffs.filter((d) => d.until > this.time);
-    for (const [ailment, a] of m.ailments) {
-      if (a.until <= this.time) {
-        m.ailments.delete(ailment);
-        continue;
-      }
-      // Poison, saignement : 1 % des PV max + 2 chaque seconde (jamais mortel pour le poison, comme Ragnarok).
-      if ((ailment === "poison" || ailment === "bleed") && this.time >= a.nextTickAt && m.respawnAt === null) {
-        a.nextTickAt += 1;
-        const source = this.players.get(a.source);
-        if (!source) continue;
-        let amount = Math.floor(m.maxHp / 100) + 2;
-        if (ailment === "poison") amount = Math.min(amount, m.hp - 1);
-        if (amount > 0) this.damageMonster(m, source, amount, ailment === "poison" ? "viper_bite" : "acid_flask");
-      }
-    }
+    if (m.respawnAt === null) this.tickAilments(m);
     if (m.dots.length === 0) return;
     for (const d of m.dots) {
       while (d.ticksLeft > 0 && this.time >= d.nextTickAt && m.respawnAt === null && m.hp > 0) {
@@ -2609,8 +2883,8 @@ export class World {
       m.marked = false;
       amount *= 2;
     }
-    // Un monstre endormi se réveille quand il est frappé.
-    if (amount > 0) m.ailments.delete("sleep");
+    // Gel, pétrification, sommeil : cessent au premier coup.
+    if (amount > 0) this.breakOnDamage(m);
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
     this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
@@ -2623,7 +2897,7 @@ export class World {
     m.hp = 0;
     m.debuffs = [];
     m.dots = [];
-    m.ailments.clear();
+    this.clearAilments(m);
     m.marked = false;
     m.stolen = false;
     m.mugged = false;
@@ -2911,7 +3185,11 @@ export class World {
       return wanted && inCombat && !this.isHidden(p) ? p : null;
     }
     if (kinds.has("devotion")) return party.find((a) => a !== p && a.respawnAt === null && near(a) && !a.devotion) ?? null;
-    if (kinds.has("cure")) return null;
+    if (kinds.has("cure")) {
+      // Soigne un membre proche (soi compris) qui porte un des états de la compétence.
+      const cures = def.effects.flatMap((e) => (e.kind === "cure" ? e.ailments : []));
+      return party.find((a) => a.respawnAt === null && near(a) && cures.some((c) => this.hasAilment(a, c))) ?? null;
+    }
     // Renforts : seulement en combat, sur qui ne l'a pas encore.
     if (!inCombat) return null;
     const lacks = (a: Player) => a.respawnAt === null && !a.buffs.some((b) => b.skill === skill.id && b.until > this.time);
@@ -3001,7 +3279,7 @@ export class World {
 
     // Aucune compétence lancée : s'approcher de la cible jusqu'à la plus courte portée offensive de l'ordre.
     if (!target || p.data.autoCombat.config.hunt.mode === "in_place" && !p.data.quests.auto) return;
-    if (this.hasFlag(p, "immobile") || (this.isHidden(p) && !p.hiddenMove)) return;
+    if (this.hasFlag(p, "immobile") || this.hasAilment(p, "root") || (this.isHidden(p) && !p.hiddenMove)) return;
     const reach = this.autoReach(p, order);
     const engage = Math.max(0.5, reach - config.auto.rangeMargin);
     if (distance(p.pos, target.pos) <= engage) {
@@ -3038,13 +3316,20 @@ export class World {
    * Les points atteints sont retirés du chemin. `stop` interrompt l'avance.
    */
   private followPath(
-    e: { pos: Vec2; facing: number },
+    e: Player | Monster,
     path: Vec2[],
     speed: number,
     dt: number,
     stop?: () => boolean,
     radius?: number,
   ): void {
+    // Confusion : le pas part au hasard ; le chemin reprend ensuite depuis là (ou sera recalculé).
+    const confused = this.confusedDir(e);
+    if (confused) {
+      e.facing = Math.atan2(confused.y, confused.x);
+      e.pos = stepMovement(this.zone.info, e.pos, confused, dt, speed, radius);
+      return;
+    }
     let budget = speed * dt;
     while (path.length > 0 && budget > 1e-9) {
       if (stop?.()) return;
@@ -3085,6 +3370,7 @@ export class World {
 
   private respawnMonster(m: Monster): void {
     this.clearMonsterState(m);
+    this.clearAilments(m);
     m.hp = m.maxHp;
     m.pos = { ...m.spawn };
     m.respawnAt = null;
@@ -3098,7 +3384,9 @@ export class World {
   /** Vitesse de déplacement, accélération et ralentissements compris (tuiles/s). */
   private monsterSpeed(m: Monster): number {
     const base = this.time < m.hasteUntil ? m.type.speed * (1 + m.hasteSpeedPct / 100) : m.type.speed;
-    return base * (1 - this.monsterDebuffPct(m, "speed") / 100);
+    // Malédiction : demi-vitesse au plus (Ragnarok).
+    const curse = this.hasAilment(m, "curse") ? 0.5 : 1;
+    return base * curse * (1 - this.monsterDebuffPct(m, "speed") / 100);
   }
 
   /** Insectes et démons voient les joueurs cachés (Ragnarok), les boss aussi. */
@@ -3153,7 +3441,7 @@ export class World {
     this.tickMonsterEffects(m);
     if (m.respawnAt !== null) return;
     // Étourdi, gelé, pétrifié, endormi : n'agit plus.
-    if (DISABLING_AILMENTS.some((a) => this.hasAilment(m, a))) return;
+    if (this.incapacitated(m)) return;
     const rooted = this.hasAilment(m, "root");
     const silenced = this.hasAilment(m, "silence");
 
@@ -3222,9 +3510,10 @@ export class World {
         m.wanderDir = { x: Math.cos(angle), y: Math.sin(angle) };
       }
     }
-    if (m.wanderDir.x !== 0 || m.wanderDir.y !== 0) {
-      m.facing = Math.atan2(m.wanderDir.y, m.wanderDir.x);
-      m.pos = stepMovement(this.zone.info, m.pos, m.wanderDir, dt, m.type.speed * 0.5, radius);
+    const wander = this.confusedDir(m) ?? m.wanderDir;
+    if (wander.x !== 0 || wander.y !== 0) {
+      m.facing = Math.atan2(wander.y, wander.x);
+      m.pos = stepMovement(this.zone.info, m.pos, wander, dt, m.type.speed * 0.5 * (this.hasAilment(m, "curse") ? 0.5 : 1), radius);
     }
   }
 
@@ -3314,14 +3603,16 @@ export class World {
       return;
     }
     const attackElement = skill?.element ?? "neutral";
-    let elementPct = elementModifier(attackElement, PLAYER_DEF_ELEMENT.element, PLAYER_DEF_ELEMENT.level);
+    const defElement = this.playerDefElement(p);
+    let elementPct = elementModifier(attackElement, defElement.element, defElement.level);
     if (elementPct <= 0) return;
     // Âmes portées : dégâts reçus réduits selon la race du monstre et l'élément de la frappe.
     const fromRace = Math.min(100, (p.souls.reduceFromRace[m.type.race] ?? 0) + (p.passives.raceDamage[m.type.race] ?? 0));
     const fromElement = Math.min(100, (p.souls.reduceFromElement[attackElement] ?? 0) + (p.passives.elementResist[attackElement] ?? 0));
     elementPct = Math.floor((((elementPct * (100 - fromRace)) / 100) * (100 - fromElement)) / 100);
     const st = monsterStats(m.type);
-    const keep = 1 - this.monsterDebuffPct(m, "attack") / 100;
+    // Maudit : ATK −25 % (Ragnarok).
+    const keep = (1 - this.monsterDebuffPct(m, "attack") / 100) * (this.hasAilment(m, "curse") ? 0.75 : 1);
     // Aveuglé : HIT réduit d'un quart (Ragnarok).
     const blind = this.hasAilment(m, "blind") ? 0.75 : 1;
     const attacker: PhysicalAttacker = {
@@ -3376,6 +3667,11 @@ export class World {
     victim.hp -= amount;
     victim.lastDamagedAt = this.time;
     this.events.push({ t: "event", kind: "damage", target: victim.id, source: m.id, amount });
+    // Effets d'état (contrat 2.12) : le coup réveille et dégèle ; la compétence peut infliger un état ;
+    // les âmes du joueur frappé peuvent en infliger un au monstre.
+    if (amount > 0) this.breakOnDamage(victim);
+    if (skill?.ailment && victim.hp > 0) this.applyAilment(victim, skill.ailment.id, skill.ailment.chancePct, null, m);
+    if (melee && victim.hp > 0) this.soulInflict(victim, m, "hit_taken");
     // Bouclier de Svalinn : renvoie une part des dégâts de mêlée.
     if (melee && victim.stats.derived.reflectPct > 0 && m.hp > 0) {
       const back = Math.max(1, Math.floor((amount * victim.stats.derived.reflectPct) / 100));

@@ -3,9 +3,10 @@
  * « Ordre des compétences » (glisser-déposer ou flèches) et « Monstres ».
  * Chaque modification part aussitôt au serveur (`auto_config`).
  */
-import { AUTO_SKILL_SLOTS, SUPPORT_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
 import { cloneConfig, moveSkill, reorderSkill, skillOrderView, toggleSkillInOrder, toggleTargetType } from "../game/autocombat";
 import type { MonsterTypeInfo } from "../game/state";
+import { AILMENT_NAME } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
@@ -86,6 +87,18 @@ export class AutoConfigWindow {
     restOn.addEventListener("change", () => this.send((c) => (c.restBelowPct = restOn.checked ? Number(restPct.value) || 50 : null)));
     restPct.addEventListener("change", () => this.send((c) => (c.restBelowPct = Number(restPct.value) || 50)));
 
+    // Soin automatique des états (contrat 2.12) : une case par état soignable.
+    const cures = CURABLE_AILMENTS.map((a) => {
+      const box = el("input", { type: "checkbox", checked: (config.cureAilments ?? []).includes(a) });
+      box.addEventListener("change", () =>
+        this.send((c) => {
+          const rest = (c.cureAilments ?? []).filter((x) => x !== a);
+          c.cureAilments = box.checked ? [...rest, a] : rest;
+        }),
+      );
+      return el("label", { className: "potion" }, box, ` ${AILMENT_NAME[a]}`);
+    });
+
     return el(
       "div",
       {},
@@ -105,6 +118,9 @@ export class AutoConfigWindow {
       support.rows > 0 ? support.list : el("p", { className: "hint" }, "Aucun renfort appris."),
       el("label", { className: "potion" }, potionOn, " Potion automatique sous ", potionPct, " % de PV"),
       el("label", { className: "potion", title: "Hors combat, le personnage s'assoit (régénération doublée) jusqu'à retrouver tous ses PV." }, restOn, " S'asseoir hors combat sous ", restPct, " % de PV"),
+      el("h4", {}, "Soigner seul ces états"),
+      el("p", { className: "hint" }, "En auto, boit la potion d'état la moins chère du sac qui soigne un état coché (boutique : herbes, infusions, eau d'Urd, élixir)."),
+      el("div", { className: "cure-list" }, ...cures),
     );
   }
 

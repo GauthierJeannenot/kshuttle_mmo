@@ -25,7 +25,7 @@ import type {
   StatKey,
   Vec2,
 } from "../../shared/protocol.ts";
-import { AUTO_SKILL_SLOTS, BASIC_ATTACK, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
+import { AUTO_SKILL_SLOTS, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
@@ -164,7 +164,7 @@ export function normalizeBars(
 export const DEFAULT_REST_BELOW_PCT = 50;
 
 export function defaultAutoConfig(): AutoCombatConfig {
-  return { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" } };
+  return { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: DEFAULT_REST_BELOW_PCT, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS] };
 }
 
 /** Points d'attributs non dépensés de la classe active. */

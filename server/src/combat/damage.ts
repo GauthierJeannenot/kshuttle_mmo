@@ -43,6 +43,10 @@ export interface Defender {
   /** En dixièmes de % ; joueurs seulement. */
   perfectDodge: number;
   attributes: Attributes;
+  /** Étourdi, gelé, pétrifié ou endormi (contrat 2.12) : touché à coup sûr, sans esquive parfaite. */
+  helpless?: boolean;
+  /** Endormi : chance de critique contre lui doublée (Ragnarok). */
+  asleep?: boolean;
 }
 
 /** DEF douce tirée au coup : joueur `fixe + aléa(0 .. VIT²/150 − VIT×0,3 − 1)`, monstre `VIT + aléa(0 .. (VIT/20)² − 1)`. */
@@ -100,16 +104,16 @@ export type AttackOutcome = { result: "miss"; perfect: boolean } | { result: "hi
 /** Attaque physique (attaque normale ou compétence). */
 export function physicalAttack(a: PhysicalAttacker, d: Defender, opts: AttackOptions, rng: Rng): AttackOutcome {
   let crit = !!opts.forceCrit;
-  if (!crit && !opts.basic && opts.canMiss && rng() * 100 >= hitChance(a.hit + (opts.hitBonus ?? 0), opts.flee ?? d.flee)) {
+  if (!crit && !opts.basic && opts.canMiss && !d.helpless && rng() * 100 >= hitChance(a.hit + (opts.hitBonus ?? 0), opts.flee ?? d.flee)) {
     return { result: "miss", perfect: false };
   }
   if (!crit && opts.basic) {
-    if (d.kind === "player" && rng() * 1000 < d.perfectDodge) return { result: "miss", perfect: true };
+    if (d.kind === "player" && !d.helpless && rng() * 1000 < d.perfectDodge) return { result: "miss", perfect: true };
     if (a.kind === "player") {
-      const chance = a.crit - d.attributes.luk * 2;
+      const chance = (a.crit - d.attributes.luk * 2) * (d.asleep ? 2 : 1);
       crit = rng() * 1000 < chance;
     }
-    if (!crit && rng() * 100 >= hitChance(a.hit, opts.flee ?? d.flee)) return { result: "miss", perfect: false };
+    if (!crit && !d.helpless && rng() * 100 >= hitChance(a.hit, opts.flee ?? d.flee)) return { result: "miss", perfect: false };
   }
 
   let raw: number;

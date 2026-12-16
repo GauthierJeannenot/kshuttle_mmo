@@ -11,7 +11,8 @@ import {
   toggleTargetType,
 } from "../src/game/autocombat";
 
-const config = { skillOrder: ["a", "b", "c"], supportOrder: [], targets: "all" as const, potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" as const } };
+import type { StatusAilment } from "../../shared/protocol";
+const config = { skillOrder: ["a", "b", "c"], supportOrder: [], targets: "all" as const, potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" as const }, cureAilments: [] as StatusAilment[] };
 
 describe("ordre des compétences", () => {
   it("glisser-déposer : déplace un élément d'un indice à un autre", () => {
