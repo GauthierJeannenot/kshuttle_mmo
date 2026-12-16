@@ -1,6 +1,6 @@
 /** Cadre du joueur : nom, rôle, niveau, PV, XP, monnaies, points à répartir. */
-import type { EntityState, SelfState } from "../../../shared/protocol";
-import { ROLE_LABELS } from "../game/labels";
+import type { EntityState, SelfState, SkillInfo } from "../../../shared/protocol";
+import { ROLE_LABELS, STAT_LABELS } from "../game/labels";
 import { el } from "./dom";
 import { Memo } from "./window";
 
@@ -13,6 +13,7 @@ export class PlayerFrame {
   private readonly xpText: HTMLSpanElement;
   private readonly money: HTMLDivElement;
   private readonly points: HTMLButtonElement;
+  private readonly buffs: HTMLDivElement;
   private readonly memo = new Memo();
 
   constructor(parent: HTMLElement, onOpenCharacter: () => void) {
@@ -23,6 +24,7 @@ export class PlayerFrame {
     this.xpFill = el("div", { className: "bar-fill xp" });
     this.xpText = el("span", { className: "bar-text" });
     this.money = el("div", { className: "pf-money" });
+    this.buffs = el("div", { className: "pf-buffs" });
     this.points = el("button", { type: "button", className: "pf-points", title: "Répartir (C)" });
     this.points.addEventListener("click", onOpenCharacter);
     parent.appendChild(
@@ -33,11 +35,25 @@ export class PlayerFrame {
         el("div", { className: "bar", title: "Points de vie" }, this.hpFill, this.hpText),
         el("div", { className: "bar bar-xp", title: "Expérience" }, this.xpFill, this.xpText),
         this.money,
+        this.buffs,
       ),
     );
   }
 
-  update(me: SelfState | null, entity: EntityState | undefined, name: string): void {
+  /** Renforts actifs avec leur temps restant (`serverNow` = horloge serveur estimée). */
+  private updateBuffs(me: SelfState | null, skills: readonly SkillInfo[], serverNow: number | null): void {
+    const active = me && serverNow !== null ? me.buffs.filter((b) => b.until > serverNow) : [];
+    this.buffs.replaceChildren(
+      ...active.map((b) => {
+        const name = skills.find((s) => s.id === b.skill)?.name ?? b.skill;
+        const left = Math.ceil((b.until - serverNow!) / 1000);
+        return el("span", { className: "buff", title: `${name} : +${b.amount} ${STAT_LABELS[b.stat]}` }, `+${b.amount} ${STAT_LABELS[b.stat]} · ${left} s`);
+      }),
+    );
+  }
+
+  update(me: SelfState | null, entity: EntityState | undefined, name: string, skills: readonly SkillInfo[] = [], serverNow: number | null = null): void {
+    this.updateBuffs(me, skills, serverNow);
     const hp = entity?.hp ?? 0;
     const maxHp = entity?.maxHp ?? me?.stats.maxHp ?? 0;
     const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.role, hp, maxHp, name]);

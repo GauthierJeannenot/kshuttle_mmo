@@ -1,4 +1,4 @@
-# Notes sur le protocole (chantier serveur, contrat v2)
+# Notes sur le protocole (chantier serveur, contrat 2.1)
 
 `shared/protocol.ts` et `shared/simulation.ts` n'ont pas été modifiés. Ce document liste ce
 que le serveur a dû interpréter faute de précision dans le contrat v2, et les changements
@@ -36,10 +36,15 @@ demandés à la session de pilotage.
 | Sujet | Choix du serveur |
 |---|---|
 | Compétences et rôle | Le personnage n'utilise que les compétences du rôle de son préréglage actif, débloquées par son niveau. Autre rôle, niveau insuffisant ou compétence inconnue : `not_unlocked`. |
-| Recharges | Recharge par compétence (`cooldownMs`) plus une recharge globale de 0,5 s entre deux compétences : `cooldown`. `cooldownsUntil` est en temps serveur (`Date.now()`). `self` est renvoyé à chaque compétence lancée (recharge modifiée). |
+| Recharges | Recharge par compétence (`cooldownMs`) plus la recharge globale `GLOBAL_COOLDOWN_MS` : `cooldown`. `cooldownsUntil`, `globalCooldownUntil` (0 si aucune) et `buffs[].until` sont en temps serveur (`Date.now()`). `self` est renvoyé à chaque compétence lancée (recharge modifiée). |
 | Cibles | `enemy` : un monstre vivant (pas de PvP), sinon `invalid_target`. `ally` : un joueur vivant ; `target: null` = soi. `self` : `target` ignoré. Portée entre centres, sans ligne de vue : `out_of_range`. |
 | Formules | Dégâts = `base + attack × a + power × p`, puis `× 50 / (50 + défense)`, au moins 1. Soin = `base + heal × h`. Renfort : bonus temporaire d'une stat, compté dans `SelfState.stats`. |
-| `use_skill` manuel | Exécuté à réception (pas au tick suivant), avant l'auto qui reprend au tick suivant. Hors de portée : refusé, le serveur ne s'approche pas tout seul. |
+| `use_skill` manuel | Exécuté à réception (pas au tick suivant), avant l'auto qui reprend au tick suivant. Hors de portée : refusé, le serveur ne s'approche pas tout seul. Rôle et niveau sont vérifiés avant la cible (`not_unlocked` d'abord). `enemy` avec `target: null` : la cible de l'auto-combat (même hors de portée, donc `out_of_range` possible), à défaut le monstre autorisé par le filtre, libre et le plus proche à portée. |
+| En combat (`inCombat`) | Vrai moins de 5 s après avoir infligé ou reçu des dégâts (un soin ne compte pas). `self` est renvoyé quand la valeur change, et quand la cible de l'auto-combat change. |
+| `set_role` | Refusé en combat (`in_combat`). Même rôle : accepté sans effet. Sinon : stats recalculées, renforts actifs retirés, cible de l'auto oubliée ; recharges et configuration d'auto gardées (l'ordre est filtré par rôle). |
+| `evading` | Envoyé à `true` seulement pendant le retour d'un monstre, absent sinon. |
+| `monsterTypes` | Un type par lettre d'apparition du plan, dans l'ordre du plan ; `minLevel` = `maxLevel` = niveau du type (un type n'a qu'un niveau pour l'instant). |
+| `description` | Générée depuis l'effet de la compétence (`content/skills.ts`), chiffres compris. |
 | `focus` | Cible prioritaire de l'auto, même attribuée à un autre joueur ou hors du filtre de types. Monstre inconnu ou mort : `invalid_target`. Effacé à la mort du monstre. |
 | Choix de cible (auto) | 1) le focus ; 2) la cible en cours si elle reste valable ; 3) un monstre qui attaque le joueur (légitime défense, hors filtre) ; 4) le monstre autorisé le plus proche, libre ou attribué au joueur, et accessible (un monstre inaccessible est écarté 5 s). |
 | Ordre des compétences | `skillOrder` filtré aux compétences utilisables (rôle actif, niveau) ; s'il est vide après filtrage, ordre par défaut du rôle (déblocage décroissant). Les compétences absentes de la liste ne sont pas utilisées. Identifiants inconnus acceptés (ignorés). |
@@ -58,31 +63,37 @@ demandés à la session de pilotage.
 | `level_up` | Diffusé à la zone, une fois par niveau gagné. PV rendus, 3 points d'attributs par niveau. |
 | `assign_points` | 1 point = +8 PV max, ou +1 en attaque, défense, puissance ou soin. `not_enough_points` si insuffisant. |
 | Inventaire | `inventory` = objets **non équipés** ; les objets portés sont dans `SelfState.equipment`. 100 entrées. Composants et âmes s'empilent par définition (l'uid de la pile reste stable). |
-| `loot` | Envoyé au seul attributaire ; pour une pile, l'objet porte l'uid de la pile et la quantité **reçue**. Suivi d'un `inventory` complet au même tick. Inventaire plein : un objet non empilable est perdu, sans message. |
-| `equip` / `unequip` | `equip` d'un objet de l'inventaire ; l'objet déjà porté y retourne. `unequip` refusé si l'emplacement est vide ou l'inventaire plein. Refus : `invalid_item`. Pas de niveau requis. Renvoie `self` et `inventory`. |
+| `loot` | Envoyé au seul attributaire ; pour une pile, l'objet porte l'uid de la pile et la quantité **reçue**. Suivi d'un `inventory` complet au même tick. Inventaire plein : un objet non empilable est perdu et listé dans `loot.lost` (le `loot` part même si rien n'a été reçu). |
+| `equip` / `unequip` | `equip` d'un objet de l'inventaire ; l'objet déjà porté y retourne. `unequip` refusé si l'emplacement est vide ou l'inventaire plein. Refus : `invalid_item` (emplacement vide, objet invalide) ou `inventory_full`. Pas de niveau requis. Renvoie `self` et `inventory`. |
 | Rareté | Équipement commun (1 bonus) ou peu commun (2 bonus plus gros). Les âmes sont `rare` ou `epic`, sans effet pour l'instant. |
-| Rôle | Les nouveaux personnages sont `striker` : le contrat ne permet pas encore d'en changer (voir demande 1). |
+| Rôle | Les nouveaux personnages sont `striker`, puis changent par `set_role` (sauvegardé). |
 | Identifiants | Joueur : `p<id du personnage en base>`, stable. Monstre : `m<n>`, stable jusqu'au redémarrage (le même monstre réapparaît sous le même id). Objet : UUID. |
+
+### Zones et portes
+
+| Sujet | Choix du serveur |
+|---|---|
+| Zones | Une simulation par zone dans le même processus, toutes au même pas (compteurs de ticks égaux). Instantanés, événements et chat `zone` ne concernent que la zone du joueur ; `global` touche tout le monde. |
+| Portes | Tuiles de sol marquées d'un chiffre au bord des cartes. Entrer sur une porte (pas y rester) envoie `zone_change` puis `self`, et place le joueur à côté de la porte d'arrivée. Un joueur K.O. ne passe pas. La file des `move`, `ackSeq` et les recharges suivent le joueur. |
+| Affichage des portes | Faute de champ dédié, chaque porte est une entité `kind: "npc"` immobile (`id` `gate<n>`, nom « Vers *zone* », `hp` = `maxHp` = 1, niveau 0) dans les instantanés. |
+| Connexion | Le personnage revient dans la zone sauvegardée ; zone inconnue : zone de départ. |
+| Mort | Réapparition au point d'apparition de la zone où l'on est mort. |
 
 ## 2. Demandes de changement du contrat
 
-1. **Choisir son rôle / préréglage** : aucun message ne permet de changer de rôle. Proposition :
-   `{ t: "set_role"; role: Role }` pour ce jalon (refusé en combat), puis de vrais préréglages
-   (compétences, équipement, attributs) au jalon suivant.
-2. **Types de monstres de la zone** : pour l'onglet « monstres présents sur la carte » de
-   l'auto-combat, le client doit déduire la liste des instantanés (seulement ceux visibles en
-   vie). Proposition : `ZoneInfo.monsterTypes: { id: MonsterTypeId; name: string; level: number }[]`.
-3. **Monstre qui rentre** : ajouter `EntityState.evading?: boolean` pour que le client sache
-   qu'il est inattaquable (sinon `rejected invalid_target` sans explication visible).
-4. **Inventaire plein** : ajouter `RejectReason` `"inventory_full"` (pour `unequip`) et un moyen
-   de signaler un butin perdu (par ex. `loot.lost?: ItemInstance[]`).
-5. **Potions** : `potionBelowPct` n'a d'effet qu'avec des consommables ; il faudra `use_item`,
+Satisfaites par le contrat 2.1 et intégrées : changement de rôle (`set_role`), types de monstres
+de la zone, monstre qui rentre (`evading`), inventaire plein (`inventory_full`, `loot.lost`),
+renforts visibles (`buffs`), description des compétences.
+
+Toujours ouvertes :
+
+0. **Portes** : un champ `ZoneInfo.exits: { id; pos; to: ZoneId; toName: string }[]` (ou
+   `EntityKind` `"gate"`) éviterait de faire passer les portes pour des PNJ.
+
+1. **Potions** : `potionBelowPct` n'a d'effet qu'avec des consommables ; il faudra `use_item`,
    la boutique et des potions dans le contenu.
-6. **Renforts visibles** : `SelfState.stats` inclut les renforts, mais le client ne sait pas
-   lesquels ni jusqu'à quand. Proposition : `SelfState.buffs: { skill: SkillId; stat: StatName; amount: number; until: number }[]`.
-7. **Description des compétences** : `SkillInfo` n'a ni description ni effet chiffré ; le client
-   ne peut pas afficher « inflige X dégâts ». Proposition : `description: string`.
-8. **Fréquence de `self`** : renvoyé à chaque compétence lancée à cause de `cooldownsUntil`.
-   Suffisant à 30 joueurs ; plus tard, un message léger `{ t: "cooldown"; skill; until }`.
-9. **Instantanés complets** : chaque `snapshot` contient toutes les entités de la zone (~25
+2. **Fréquence de `self`** : renvoyé à chaque compétence lancée, à chaque entrée ou sortie de
+   combat et à chaque changement de cible de l'auto. Suffisant à 30 joueurs ; plus tard, un
+   message léger `{ t: "cooldown"; skill; until }` ou des deltas de `self`.
+3. **Instantanés complets** : chaque `snapshot` contient toutes les entités de la zone (~25
    monstres + joueurs). Suffisant pour l'instant ; un jour, deltas ou filtrage par distance.

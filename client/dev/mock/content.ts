@@ -35,7 +35,8 @@ export function makeZone(): ZoneInfo {
   for (let x = 8; x < 17; x++) tiles[8]![x] = 1;
   for (let y = 8; y < 15; y++) tiles[y]![8] = 1;
   for (let y = 18; y < 30; y++) tiles[y]![30] = 1;
-  return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles };
+  const monsterTypes = MONSTER_TYPES.map((t) => ({ id: t.id, name: t.name, minLevel: t.minLevel, maxLevel: t.maxLevel }));
+  return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles, monsterTypes };
 }
 
 export const SPAWN = { x: 24.5, y: 18.5 };
@@ -115,7 +116,7 @@ export interface SkillEffect {
   area?: number;
 }
 
-export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = [
+const SKILL_SOURCES: (Omit<SkillInfo, "description"> & { effect: SkillEffect })[] = [
   // Gardien
   { id: "guard_strike", name: "Coup de hache", role: "guardian", unlockLevel: 1, range: 1.6, cooldownMs: 900, target: "enemy", effect: { damage: 1, scales: "attack" } },
   { id: "guard_bash", name: "Coup de bouclier", role: "guardian", unlockLevel: 1, range: 1.6, cooldownMs: 5000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
@@ -132,6 +133,16 @@ export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = [
   { id: "support_mend", name: "Sève guérisseuse", role: "support", unlockLevel: 1, range: 5, cooldownMs: 3500, target: "ally", effect: { heal: 3 } },
   { id: "support_ward", name: "Bénédiction d'Eir", role: "support", unlockLevel: 4, range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
 ];
+
+/** Description chiffrée générée depuis l'effet (contrat 2.1). */
+function describe(e: SkillEffect): string {
+  const parts: string[] = [];
+  if (e.damage) parts.push(`Inflige ${Math.round(e.damage * 100)} % ${e.scales === "power" ? "de la puissance" : "de l'attaque"}${e.area ? ` autour de la cible (rayon ${e.area})` : ""}.`);
+  if (e.heal) parts.push(`Rend ${e.heal} × le soin en PV.`);
+  return parts.join(" ");
+}
+
+export const SKILLS: (SkillInfo & { effect: SkillEffect })[] = SKILL_SOURCES.map((s) => ({ ...s, description: describe(s.effect) }));
 
 export function skillInfo(s: (typeof SKILLS)[number]): SkillInfo {
   const { effect: _effect, ...info } = s;

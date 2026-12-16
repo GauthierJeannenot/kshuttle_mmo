@@ -13,6 +13,8 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   unreachable: "Destination inaccessible",
   invalid_item: "Objet invalide",
   not_enough_points: "Pas assez de points",
+  inventory_full: "Inventaire plein",
+  in_combat: "Impossible en combat",
 };
 
 export const STAT_LABELS: Record<StatName, string> = {

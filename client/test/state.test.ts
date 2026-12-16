@@ -39,13 +39,36 @@ describe("welcome et instantanés", () => {
     expect(s.latest.get("me")!.pos).toEqual({ x: 3, y: 4 });
   });
 
-  it("retient les types de monstres vus dans la zone, avec leurs niveaux", () => {
+  it("types de monstres : ceux de la zone (contrat 2.1), même s'ils n'ont pas encore été vus", () => {
     const { s } = ready();
-    s.handle(snapshot(1, [monster("a", 5, 5, "imp", { level: 2 }), monster("b", 6, 6, "imp", { level: 4 }), monster("c", 7, 7, "wolf")]), 0);
-    expect([...s.monsterTypes.keys()].sort()).toEqual(["imp", "wolf"]);
-    expect(s.monsterTypes.get("imp")).toMatchObject({ minLevel: 2, maxLevel: 4, name: "Monstre imp" });
-    s.handle({ t: "zone_change", zone: { ...openZone(10, 10), id: "autre" } }, 0);
+    expect([...s.monsterTypes.keys()]).toEqual(["imp"]);
+    expect(s.monsterTypes.get("imp")).toEqual({ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2 });
+    s.handle(snapshot(1, [monster("c", 7, 7, "wolf")]), 0);
+    expect([...s.monsterTypes.keys()]).toEqual(["imp"]);
+    s.handle({ t: "zone_change", zone: { ...openZone(10, 10), id: "autre", monsterTypes: [] } }, 0);
     expect(s.monsterTypes.size).toBe(0);
+  });
+
+  it("welcome : valeur des points et taille de l'inventaire", () => {
+    const { s } = ready();
+    expect(s.pointValues.maxHp).toBe(8);
+    expect(s.inventorySize).toBe(100);
+  });
+
+  it("monstre qui rentre (evading) et cible de l'auto-combat", () => {
+    const { s } = ready();
+    s.handle(snapshot(1, [monster("a", 5, 5, "imp", { evading: true }), monster("b", 6, 6)]), 0);
+    expect(s.isEvading("a")).toBe(true);
+    expect(s.isEvading("b")).toBe(false);
+    expect(s.autoTarget).toBeNull();
+    s.handle({ t: "self", self: selfState({ autoCombat: { ...selfState().autoCombat, enabled: true, target: "b" } }) }, 0);
+    expect(s.autoTarget).toBe("b");
+  });
+
+  it("butin perdu (inventaire plein) : notification", () => {
+    const { s } = ready();
+    s.handle({ t: "loot", items: [], from: "m1", lost: [item("x", { name: "Capuche" })] }, 0);
+    expect(s.notices.map((n) => n.text)).toEqual(["Inventaire plein, perdu : Capuche"]);
   });
 
   it("monstre attribué à un autre joueur", () => {
@@ -102,7 +125,7 @@ describe("nouveaux messages du contrat v2", () => {
     const { s } = ready();
     s.auto.requestEnabled(true, 0);
     expect(s.auto.enabled).toBe(true);
-    s.handle({ t: "self", self: selfState({ level: 2, autoCombat: { enabled: true, config: selfState().autoCombat.config } }) }, 10);
+    s.handle({ t: "self", self: selfState({ level: 2, autoCombat: { enabled: true, config: selfState().autoCombat.config, target: null } }) }, 10);
     expect(s.me?.level).toBe(2);
     expect(s.auto.hasPending).toBe(false);
     expect(s.auto.enabled).toBe(true);

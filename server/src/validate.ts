@@ -9,7 +9,7 @@
  * objet possédé...) est vérifié par la simulation, qui répond `rejected`.
  */
 
-import { LIMITS, type AutoCombatConfig, type ClientMessage, type EquipSlot, type StatName, type Vec2 } from "../../shared/protocol.ts";
+import { LIMITS, type AutoCombatConfig, type ClientMessage, type EquipSlot, type Role, type StatName, type Vec2 } from "../../shared/protocol.ts";
 import { EQUIP_SLOTS } from "./character.ts";
 import { STAT_NAMES } from "./content/progression.ts";
 
@@ -29,9 +29,12 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   equip: { required: ["t", "item"], optional: [] },
   unequip: { required: ["t", "slot"], optional: [] },
   assign_points: { required: ["t", "stat", "points"], optional: [] },
+  set_role: { required: ["t", "role"], optional: [] },
   chat: { required: ["t", "channel", "text"], optional: [] },
   ping: { required: ["t", "clientTime"], optional: [] },
 };
+
+const ROLES: readonly Role[] = ["guardian", "striker", "support"];
 
 /** Longueur maximale d'un identifiant (entité, compétence, objet, type de monstre). */
 const MAX_ID_LENGTH = 64;
@@ -213,6 +216,11 @@ export function parseClientMessage(raw: string): ParseResult {
         return fail(`points : entier de 1 à ${MAX_POINTS}`);
       }
       return { ok: true, msg: { t: "assign_points", stat: data.stat as StatName, points: data.points as number } };
+    }
+
+    case "set_role": {
+      if (typeof data.role !== "string" || !ROLES.includes(data.role as Role)) return fail(`role : ${ROLES.join(", ")}`);
+      return { ok: true, msg: { t: "set_role", role: data.role as Role } };
     }
 
     case "chat": {

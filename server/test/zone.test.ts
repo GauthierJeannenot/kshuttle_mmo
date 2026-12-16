@@ -6,7 +6,7 @@ import { LOOT_TABLES } from "../src/content/loot.ts";
 import { ITEMS_BY_ID } from "../src/content/items.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { findPath } from "../src/pathfinding.ts";
-import { createDefaultZone, zoneFromDef, zoneFromMap } from "../src/zone.ts";
+import { checkGateLinks, createAllZones, createDefaultZone, gateAt, zoneFromDef, zoneFromMap } from "../src/zone.ts";
 
 describe("zones et contenu", () => {
   it("chaque zone est rectangulaire, close, et ses points d'apparition sont libres et accessibles", () => {
@@ -59,5 +59,43 @@ describe("zones et contenu", () => {
     assert.throws(() => zoneFromMap("x", "X", ["###", "#P", "###"]));
     assert.throws(() => zoneFromMap("x", "X", ["###", "#.#", "###"]));
     assert.throws(() => zoneFromMap("x", "X", ["###", "#P#", "#q#", "###"], { q: "type_inconnu" }));
+  });
+});
+
+describe("portes entre zones", () => {
+  it("chaîne Járnviðr ↔ Hrímheiðr ↔ Niðafjöll, chaque porte a sa porte d'arrivée", () => {
+    const zones = createAllZones();
+    assert.deepEqual(zones.map((z) => z.info.id), ["jarnvidr", "hrimheidr", "nidafjoll"]);
+    const link = (from: string) => zones.find((z) => z.info.id === from)!.gates.map((g) => g.to).sort();
+    assert.deepEqual(link("jarnvidr"), ["hrimheidr"]);
+    assert.deepEqual(link("hrimheidr"), ["jarnvidr", "nidafjoll"]);
+    assert.deepEqual(link("nidafjoll"), ["hrimheidr"]);
+    for (const z of zones) {
+      for (const g of z.gates) {
+        assert.ok(!collides(z.info, g.landing), `${z.info.id} : arrivée de la porte ${g.id} bloquée`);
+        assert.equal(gateAt(z, g.landing), undefined, "on n'arrive pas sur une porte");
+        assert.ok(findPath(z.info, z.playerSpawn, g.landing), `${z.info.id} : porte ${g.id} inaccessible`);
+      }
+    }
+  });
+
+  it("niveaux des zones et de leurs monstres", () => {
+    for (const [id, lo, hi] of [["hrimheidr", 10, 20], ["nidafjoll", 20, 30]] as const) {
+      const def = ZONES.find((z) => z.id === id)!;
+      assert.deepEqual(def.levels, [lo, hi]);
+      const types = [...new Set(zoneFromDef(def).monsterSpawns.map((s) => s.type))];
+      assert.equal(types.length, 3);
+      for (const t of types) {
+        const l = MONSTER_TYPES_BY_ID.get(t)!.level;
+        assert.ok(l > lo && l < hi, `${t} niveau ${l}`);
+      }
+    }
+  });
+
+  it("refuse une porte sans destination ou vers une porte absente", () => {
+    assert.throws(() => zoneFromMap("x", "X", ["####", "#P.1", "####"]));
+    const a = zoneFromMap("a", "A", ["####", "#P.1", "####"], {}, { "1": { to: "b", arrival: "2" } });
+    const b = zoneFromMap("b", "B", ["####", "1.P#", "####"], {}, { "1": { to: "a", arrival: "1" } });
+    assert.throws(() => checkGateLinks([a, b]));
   });
 });

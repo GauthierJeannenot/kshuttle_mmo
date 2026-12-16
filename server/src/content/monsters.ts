@@ -69,6 +69,94 @@ export const MONSTER_TYPES: MonsterType[] = [
     attackCooldown: 1.4,
     respawnDelay: 14,
   },
+
+  // --- Hrímheiðr, la Lande de givre (niveaux 10 à 20) ---------------------
+  {
+    // Feu-follet des tourbières gelées : fragile, il frappe de loin d'un éclat de froid.
+    id: "myrljos",
+    name: "Mýrljós",
+    level: 12,
+    maxHp: 840,
+    attack: 53,
+    defense: 8,
+    xp: 95,
+    speed: 1.6,
+    attackRange: 4,
+    attackCooldown: 1.8,
+    respawnDelay: 12,
+  },
+  {
+    // Mort qui garde son tertre de pierres : lent et très résistant.
+    id: "cairn_haugbui",
+    name: "Haugbúi du cairn",
+    level: 15,
+    maxHp: 1960,
+    attack: 70,
+    defense: 16,
+    xp: 165,
+    speed: 1.2,
+    attackRange: 1.4,
+    attackCooldown: 2.1,
+    respawnDelay: 14,
+  },
+  {
+    // Enfant du givre né des vents de la lande : rapide et brutal.
+    id: "hrimkind",
+    name: "Hrímkind",
+    level: 18,
+    maxHp: 1600,
+    attack: 92,
+    defense: 14,
+    xp: 225,
+    speed: 2.4,
+    attackRange: 1.3,
+    attackCooldown: 1.3,
+    respawnDelay: 14,
+  },
+
+  // --- Niðafjöll, les Monts sombres (niveaux 20 à 30) ---------------------
+  {
+    // Nain chassé des forges, armuré de fer noir.
+    id: "fallen_dvergr",
+    name: "Dvergr déchu",
+    level: 22,
+    maxHp: 2730,
+    attack: 104,
+    defense: 24,
+    xp: 180,
+    speed: 1.6,
+    attackRange: 1.3,
+    attackCooldown: 1.5,
+    respawnDelay: 14,
+  },
+  {
+    // Troll des cavernes : une montagne de PV, des coups lents qui font mal.
+    id: "cave_troll",
+    name: "Troll des cavernes",
+    level: 25,
+    maxHp: 4940,
+    attack: 161,
+    defense: 20,
+    xp: 250,
+    speed: 1.3,
+    attackRange: 1.6,
+    attackCooldown: 2.4,
+    respawnDelay: 16,
+  },
+  {
+    // Jeune dragon des profondeurs : il crache un souffle brûlant à quelques pas.
+    id: "abyss_wyrmling",
+    name: "Wyrmeau des abîmes",
+    level: 28,
+    maxHp: 3900,
+    attack: 134,
+    defense: 26,
+    xp: 320,
+    speed: 1.9,
+    attackRange: 3,
+    attackCooldown: 1.8,
+    respawnDelay: 18,
+  },
 ];
 
 export const MONSTER_TYPES_BY_ID: ReadonlyMap<MonsterTypeId, MonsterType> = new Map(

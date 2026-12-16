@@ -51,8 +51,23 @@ describe("passerelle WebSocket", () => {
     assert.equal(welcome.self.level, 1);
     assert.equal(welcome.self.role, "striker");
     assert.ok(welcome.self.xpToNext > 0);
-    assert.deepEqual(welcome.self.autoCombat, { enabled: false, config: { skillOrder: [], targets: "all", potionBelowPct: null } });
+    assert.deepEqual(welcome.self.autoCombat, {
+      enabled: false,
+      config: { skillOrder: [], targets: "all", potionBelowPct: null },
+      target: null,
+    });
     assert.deepEqual(welcome.inventory, []);
+    // Contrat 2.1 : types de monstres, valeur des points, taille d'inventaire, descriptions.
+    assert.ok(welcome.zone.monsterTypes.length >= 3);
+    for (const t of welcome.zone.monsterTypes) assert.ok(t.name && t.minLevel <= t.maxLevel);
+    assert.equal(welcome.pointValues.maxHp, 8);
+    assert.equal(welcome.pointValues.attack, 1);
+    assert.equal(welcome.inventorySize, 100);
+    assert.ok(welcome.skills.every((s) => s.description.length > 0));
+    assert.deepEqual(welcome.self.assigned, { maxHp: 0, attack: 0, defense: 0, power: 0, heal: 0 });
+    assert.deepEqual(welcome.self.buffs, []);
+    assert.equal(welcome.self.inCombat, false);
+    assert.equal(welcome.self.globalCooldownUntil, 0);
   });
 
   it("refuse une mauvaise version de protocole et ferme (4001)", async () => {
@@ -122,6 +137,16 @@ describe("passerelle WebSocket", () => {
     c.send({ t: "focus", target: "m999" });
     const r4 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "focus");
     assert.equal(r4.reason, "invalid_target");
+  });
+
+  it("set_role : change le rôle et renvoie self ; rôle inconnu = bad_message", async () => {
+    const { c } = await join("Sigrun");
+    c.send({ t: "set_role", role: "support" });
+    const self = await c.waitFor((m): m is Extract<ServerMessage, { t: "self" }> => m.t === "self" && m.self.role === "support");
+    assert.equal(self.self.role, "support");
+    const before = c.received.length;
+    c.sendRaw(JSON.stringify({ t: "set_role", role: "pirate" }));
+    assert.equal((await c.waitFor(is("error"), { fromIndex: before })).code, "bad_message");
   });
 
   it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {
@@ -235,6 +260,60 @@ describe("intégration : auto-combat", () => {
       assert.ok(saved.data.inventory.length > 0);
     } finally {
       c.close();
+      await server.stop();
+    }
+  });
+});
+
+describe("intégration : portes entre zones", () => {
+  it("entrer dans une porte fait changer de zone ; chat de zone et instantanés suivent ; la zone est sauvegardée", async () => {
+    // Deux salles reliées : la porte 1 de A mène à la porte 1 de B, et inversement.
+    const a = zoneFromMap("a", "Salle A", ["#####", "#P..1", "#####"], {}, { "1": { to: "b", arrival: "1" } });
+    const b = zoneFromMap("b", "Salle B", ["#####", "1..P#", "#####"], {}, { "1": { to: "a", arrival: "1" } });
+    const store = new MemoryCharacterStore();
+    const server = new GameServer({ port: 0, store, logger: silentLogger, zones: [a, b], manualTicks: true });
+    const port = await server.start();
+    const walker = await TestClient.connect(port);
+    const stayer = await TestClient.connect(port);
+    try {
+      walker.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Walker" });
+      const welcome = await walker.waitFor(is("welcome"));
+      stayer.send({ t: "hello", protocol: PROTOCOL_VERSION, name: "Stayer" });
+      await stayer.waitFor(is("welcome"));
+      assert.equal(welcome.zone.id, "a");
+      // Vers l'est jusqu'à la porte (x = 4).
+      // Par petits paquets, pour rester sous la limite de débit.
+      for (let seq = 1; seq <= 24; seq += 4) {
+        for (let k = 0; k < 4; k++) walker.send({ t: "move", seq: seq + k, dir: { x: 1, y: 0 } });
+        await new Promise((r) => setTimeout(r, 30));
+        for (let i = 0; i < 4; i++) server.runTick();
+        if (walker.received.some((m) => m.t === "zone_change")) break;
+      }
+      const change = await walker.waitFor(is("zone_change"));
+      assert.equal(change.zone.id, "b");
+      // Arrivée à côté de la porte 1 de B (x = 1.5), pas dessus (sinon on repartirait aussitôt) ;
+      // les `move` encore en file continuent vers l'est.
+      const before = walker.received.length;
+      for (let i = 0; i < 2; i++) server.runTick();
+      const snap = await walker.waitFor(is("snapshot"), { fromIndex: before });
+      const me = snap.entities.find((e) => e.id === welcome.you)!;
+      assert.equal(me.pos.y, 1.5);
+      assert.ok(me.pos.x >= 1.5 && me.pos.x < 2.5, `x = ${me.pos.x}`);
+      assert.ok(snap.entities.some((e) => e.kind === "npc" && e.name === "Vers Salle A"), "la porte est visible");
+      assert.ok(!snap.entities.some((e) => e.name === "Stayer"), "l'autre zone n'est pas dans l'instantané");
+      // Le chat de zone ne traverse pas les zones ; le global, si.
+      stayer.send({ t: "chat", channel: "zone", text: "ici A" });
+      stayer.send({ t: "chat", channel: "global", text: "à tous" });
+      await stayer.waitFor((m): m is Extract<ServerMessage, { t: "chat" }> => m.t === "chat" && m.channel === "global");
+      await walker.waitFor((m): m is Extract<ServerMessage, { t: "chat" }> => m.t === "chat" && m.channel === "global");
+      assert.ok(!walker.received.some((m) => m.t === "chat" && m.channel === "zone"));
+      walker.close();
+      await walker.waitClose();
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(store.byId(Number(welcome.you.slice(1)))!.data.zone, "b");
+    } finally {
+      walker.close();
+      stayer.close();
       await server.stop();
     }
   });

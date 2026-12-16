@@ -38,8 +38,8 @@ export const config = {
     regenDelay: 3,
     /** Régénération hors combat : fraction des PV max par seconde. */
     regenPerSecond: 0.06,
-    /** Recharge globale entre deux compétences, en secondes. */
-    globalCooldown: 0.5,
+    /** Le joueur reste « en combat » (bloque `set_role`) ce temps après avoir frappé ou été frappé, en secondes. */
+    combatWindow: 5,
     /**
      * File de `move` vide sans `move` nul reçu (paquet perdu, onglet en arrière-plan) :
      * l'auto-combat reprend après ce nombre de ticks.

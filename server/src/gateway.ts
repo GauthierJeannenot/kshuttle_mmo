@@ -13,16 +13,17 @@ import {
   type ClientMessage,
   type RejectReason,
   type ServerMessage,
+  type ZoneId,
 } from "../../shared/protocol.ts";
 import { newCharacterData } from "./character.ts";
 import { config } from "./config.ts";
-import { DEFAULT_ROLE } from "./content/progression.ts";
+import { DEFAULT_ROLE, STAT_PER_POINT } from "./content/progression.ts";
 import { skillInfos } from "./content/skills.ts";
 import type { CharacterRecord, CharacterStore } from "./persistence.ts";
 import { TokenBucket } from "./rateLimit.ts";
 import { parseClientMessage } from "./validate.ts";
-import { World, type Player } from "./world.ts";
-import { createDefaultZone, type Zone } from "./zone.ts";
+import { World, type Player, type ZoneTransfer } from "./world.ts";
+import { checkGateLinks, createAllZones, type Zone } from "./zone.ts";
 
 /** Au-delà de ce volume en attente d'envoi, un client lent ne reçoit plus d'instantanés. */
 const MAX_BUFFERED_BYTES = 1 << 20;
@@ -41,6 +42,8 @@ interface Session {
   helloTimer: NodeJS.Timeout | null;
   player: Player | null;
   character: CharacterRecord | null;
+  /** Zone (simulation) où se trouve le joueur. */
+  world: World | null;
 }
 
 export interface Logger {
@@ -60,6 +63,9 @@ export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
 export interface GameServerOptions {
   port: number;
   store: CharacterStore;
+  /** Zones du serveur, la zone de départ en premier (par défaut : toutes les zones du jeu). */
+  zones?: Zone[];
+  /** Raccourci des tests : une seule zone. */
   zone?: Zone;
   logger?: Logger;
   /** Options transmises à la simulation (aléa déterministe, monstres...). */
@@ -70,6 +76,9 @@ export interface GameServerOptions {
 }
 
 export class GameServer {
+  /** Une simulation par zone. */
+  readonly worlds = new Map<ZoneId, World>();
+  /** Zone de départ des nouveaux personnages. */
   readonly world: World;
   private readonly store: CharacterStore;
   private readonly logger: Logger;
@@ -91,10 +100,12 @@ export class GameServer {
     this.store = options.store;
     this.logger = options.logger ?? consoleLogger;
     this.manualTicks = options.manualTicks ?? false;
-    this.world = new World(options.zone ?? createDefaultZone(), {
-      rng: options.rng,
-      spawnMonsters: options.spawnMonsters,
-    });
+    const zones = options.zones ?? (options.zone ? [options.zone] : createAllZones());
+    checkGateLinks(zones);
+    for (const zone of zones) {
+      this.worlds.set(zone.info.id, new World(zone, { rng: options.rng, spawnMonsters: options.spawnMonsters }));
+    }
+    this.world = this.worlds.get(zones[0]!.info.id)!;
   }
 
   /** Démarre l'écoute et la boucle de simulation. Renvoie le port effectif. */
@@ -116,7 +127,7 @@ export class GameServer {
 
     const address = wss.address();
     const port = typeof address === "object" && address ? address.port : this.port;
-    this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s, zone ${this.world.zone.info.name})`);
+    this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s, zones ${[...this.worlds.values()].map((w) => w.zone.info.name).join(", ")})`);
     return port;
   }
 
@@ -174,28 +185,69 @@ export class GameServer {
 
   /** Un tick de simulation, suivi de la diffusion des événements et, si c'est le moment, d'un instantané. */
   runTick(): void {
-    this.world.step();
-    for (const ev of this.world.drainEvents()) this.broadcastZone(ev);
+    // Toutes les zones avancent au même pas : leurs compteurs de ticks restent égaux.
+    for (const world of this.worlds.values()) {
+      world.step();
+      for (const ev of world.drainEvents()) this.broadcastZone(world, ev);
+      for (const { to, msg } of world.drainOutbox()) {
+        const s = this.byPlayer.get(to);
+        if (s) this.send(s, msg);
+      }
+    }
+    for (const world of this.worlds.values()) {
+      for (const t of world.drainTransfers()) this.transfer(world, t);
+    }
     this.flushPlayerUpdates();
 
     const ticksPerSnapshot = Math.max(1, Math.round(SERVER_TICK_HZ / SNAPSHOT_HZ));
     if (this.world.tick % ticksPerSnapshot === 0) {
-      const entities = this.world.snapshot();
       const serverTime = Date.now();
-      for (const s of this.sessions) {
-        if (s.state !== "playing" || !s.player) continue;
-        if (s.ws.bufferedAmount > MAX_BUFFERED_BYTES) continue;
-        this.send(s, { t: "snapshot", tick: this.world.tick, serverTime, ackSeq: s.player.ackSeq, entities });
+      for (const world of this.worlds.values()) {
+        const members = this.sessionsIn(world);
+        if (members.length === 0) continue;
+        const entities = world.snapshot();
+        for (const s of members) {
+          if (s.ws.bufferedAmount > MAX_BUFFERED_BYTES) continue;
+          this.send(s, { t: "snapshot", tick: world.tick, serverTime, ackSeq: s.player!.ackSeq, entities });
+        }
       }
     }
   }
 
+  /** Fait passer un joueur d'une zone à l'autre par une porte. */
+  private transfer(from: World, t: ZoneTransfer): void {
+    const s = this.byPlayer.get(t.playerId);
+    const to = this.worlds.get(t.gate.to);
+    const old = from.getPlayer(t.playerId);
+    if (!s || !to || !old || s.world !== from) return;
+    const arrival = to.zone.gates.find((g) => g.id === t.gate.arrival);
+    if (!arrival) return;
+    const data = from.syncData(old);
+    from.removePlayer(old.id);
+    data.zone = to.zone.info.id;
+    data.pos = { ...arrival.landing };
+    const player = to.addPlayer({ characterId: old.characterId, name: old.name, data });
+    // La numérotation des `move` continue : le client ne la remet pas à zéro.
+    player.receivedSeq = old.receivedSeq;
+    player.ackSeq = old.ackSeq;
+    player.cooldowns = old.cooldowns;
+    player.globalCooldownUntil = old.globalCooldownUntil - from.time + to.time;
+    for (const [skill, until] of player.cooldowns) player.cooldowns.set(skill, until - from.time + to.time);
+    s.world = to;
+    s.player = player;
+    this.byPlayer.set(player.id, s);
+    this.send(s, { t: "zone_change", zone: to.zone.info });
+    player.selfDirty = true;
+    this.logger.info(`${old.name} (${old.id}) passe de ${from.zone.info.id} à ${to.zone.info.id}`);
+  }
+
+  /** Sessions en jeu dans une zone. */
+  private sessionsIn(world: World): Session[] {
+    return [...this.byPlayer.values()].filter((s) => s.world === world && s.state === "playing");
+  }
+
   /** Messages privés (butin) puis `inventory` et `self` des joueurs modifiés. */
   private flushPlayerUpdates(): void {
-    for (const { to, msg } of this.world.drainOutbox()) {
-      const s = this.byPlayer.get(to);
-      if (s) this.send(s, msg);
-    }
     const now = Date.now();
     for (const s of this.byPlayer.values()) {
       const p = s.player!;
@@ -205,7 +257,7 @@ export class GameServer {
       }
       if (p.selfDirty) {
         p.selfDirty = false;
-        this.send(s, { t: "self", self: this.world.selfState(p, now) });
+        this.send(s, { t: "self", self: s.world!.selfState(p, now) });
       }
     }
   }
@@ -226,6 +278,7 @@ export class GameServer {
       helloTimer: null,
       player: null,
       character: null,
+      world: null,
     };
     this.sessions.add(session);
 
@@ -323,13 +376,16 @@ export class GameServer {
     // récent que la base), l'ancienne est fermée avec 4003.
     const previous = this.byCharacter.get(record.id);
     if (previous?.player) {
-      record = { ...record, data: this.world.syncData(previous.player) };
+      record = { ...record, data: previous.world!.syncData(previous.player) };
       this.endSession(previous, false);
       previous.ws.close(CLOSE_CODES.connectedElsewhere, "connecté ailleurs");
     }
 
-    const player = this.world.addPlayer({ characterId: record.id, name: record.name, data: record.data });
+    // Zone sauvegardée ; zone inconnue (retirée depuis) : zone de départ.
+    const world = this.worlds.get(record.data.zone) ?? this.world;
+    const player = world.addPlayer({ characterId: record.id, name: record.name, data: record.data });
     s.player = player;
+    s.world = world;
     s.character = record;
     s.state = "playing";
     this.byCharacter.set(record.id, s);
@@ -340,17 +396,19 @@ export class GameServer {
       protocol: PROTOCOL_VERSION,
       you: player.id,
       token: token!,
-      zone: zone.info,
+      zone: world.zone.info,
       skills: skillInfos(),
-      self: this.world.selfState(player, Date.now()),
+      self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,
+      pointValues: { ...STAT_PER_POINT },
+      inventorySize: config.player.inventorySlots,
     });
-    this.logger.info(`${record.name} (${player.id}) entre dans la zone ${zone.info.id}`);
+    this.logger.info(`${record.name} (${player.id}) entre dans la zone ${world.zone.info.id}`);
   }
 
   private handleGameMessage(s: Session, msg: ClientMessage): void {
     const player = s.player!;
-    const w = this.world;
+    const w = s.world!;
     const reply = (action: ClientMessage["t"], result: "ok" | RejectReason) => {
       if (result !== "ok") this.send(s, { t: "rejected", action, reason: result });
     };
@@ -385,13 +443,16 @@ export class GameServer {
       case "assign_points":
         reply("assign_points", w.assignPoints(player.id, msg.stat, msg.points));
         return;
+      case "set_role":
+        reply("set_role", w.setRole(player.id, msg.role));
+        return;
       case "chat":
         if (!s.chatBucket.take()) {
           this.sendError(s, "rate_limited", "chat : trop de messages", s.chatBucket.retryAfterMs());
           return;
         }
         if (msg.channel === "global") this.broadcastAll({ t: "chat", channel: "global", from: player.name, text: msg.text });
-        else this.broadcastZone({ t: "chat", channel: "zone", from: player.name, text: msg.text });
+        else this.broadcastZone(w, { t: "chat", channel: "zone", from: player.name, text: msg.text });
         return;
       case "ping":
         this.send(s, { t: "pong", clientTime: msg.clientTime, serverTime: Date.now() });
@@ -409,7 +470,7 @@ export class GameServer {
     if (player && character) {
       if (this.byCharacter.get(character.id) === s) this.byCharacter.delete(character.id);
       if (this.byPlayer.get(player.id) === s) this.byPlayer.delete(player.id);
-      this.world.removePlayer(player.id);
+      s.world?.removePlayer(player.id);
       if (save) {
         void this.store
           .save(character.id, structuredClone(player.data))
@@ -421,7 +482,7 @@ export class GameServer {
 
   private async saveAll(): Promise<void> {
     const saves = [...this.byCharacter.values()].map((s) =>
-      this.store.save(s.character!.id, structuredClone(this.world.syncData(s.player!))),
+      this.store.save(s.character!.id, structuredClone(s.world!.syncData(s.player!))),
     );
     const results = await Promise.allSettled(saves);
     for (const r of results) {
@@ -446,9 +507,12 @@ export class GameServer {
     this.send(s, retryAfterMs === undefined ? { t: "error", code, message } : { t: "error", code, message, retryAfterMs });
   }
 
-  /** Diffusion aux joueurs de la zone (une seule zone par serveur pour l'instant). */
-  private broadcastZone(msg: ServerMessage): void {
-    this.broadcastAll(msg);
+  /** Diffusion aux joueurs d'une zone. */
+  private broadcastZone(world: World, msg: ServerMessage): void {
+    const data = JSON.stringify(msg);
+    for (const s of this.sessionsIn(world)) {
+      if (s.ws.readyState === WebSocket.OPEN) s.ws.send(data);
+    }
   }
 
   /** Diffusion à tous les joueurs en jeu, toutes zones confondues. */

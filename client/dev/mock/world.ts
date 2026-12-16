@@ -6,6 +6,7 @@
  * Le monde n'émet que des messages du contrat, via `out` (un destinataire ou toute la zone).
  */
 import {
+  GLOBAL_COOLDOWN_MS,
   LIMITS,
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
@@ -51,7 +52,12 @@ const MONSTER_ATTACK_MS = 1600;
 const LEASH_DISTANCE = 11;
 const AUTO_SEARCH_RADIUS = 18;
 const REGEN_DELAY_MS = 5000;
-const POINT_VALUE: Record<StatName, number> = { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 };
+/** Taille de l'inventaire publiée dans `welcome`. */
+export const INVENTORY_SIZE = 60;
+/** Fenêtre « en combat » après la dernière frappe donnée ou reçue (bloque `set_role`). */
+const COMBAT_WINDOW_MS = 5000;
+
+export const POINT_VALUE: Record<StatName, number> = { maxHp: 8, attack: 1, defense: 1, power: 1, heal: 1 };
 
 type SkillDef = (typeof SKILLS)[number];
 
@@ -89,6 +95,10 @@ export interface Character extends Entity {
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   inventory: ItemInstance[];
   cooldownsUntil: Record<string, number>;
+  /** Fin de la recharge globale, en temps serveur. */
+  globalCooldownUntil: number;
+  /** Dernière frappe donnée à un monstre (temps simulé). */
+  lastAttackAt: number;
   potionReadyAt: number;
   focus: EntityId | null;
   autoTarget: EntityId | null;
@@ -152,6 +162,8 @@ export class MockWorld {
         makeEquipment(EQUIPMENT.find((e) => e.slot === "weapon")!, "common"),
       ],
       cooldownsUntil: {},
+      globalCooldownUntil: 0,
+      lastAttackAt: -Infinity,
       potionReadyAt: 0,
       focus: null,
       autoTarget: null,
@@ -217,10 +229,15 @@ export class MockWorld {
       huntCurrency: c.huntCurrency,
       role: c.role,
       stats: this.stats(c),
+      assigned: { ...c.assigned },
       unspentPoints: c.unspentPoints,
-      autoCombat: { enabled: c.auto.enabled, config: structuredClone(c.auto.config) },
+      autoCombat: { enabled: c.auto.enabled, config: structuredClone(c.auto.config), target: c.auto.enabled ? c.autoTarget : null },
       equipment: structuredClone(c.equipment),
       cooldownsUntil: { ...c.cooldownsUntil },
+      globalCooldownUntil: c.globalCooldownUntil > this.wall() ? c.globalCooldownUntil : 0,
+      // Le factice n'a pas de renforts.
+      buffs: [],
+      inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
     };
   }
 
@@ -290,6 +307,7 @@ export class MockWorld {
       case "unequip": {
         const item = c.equipment[msg.slot];
         if (!item) return this.reject(c, msg.t, "invalid_item");
+        if (c.inventory.length >= INVENTORY_SIZE) return this.reject(c, msg.t, "inventory_full");
         delete c.equipment[msg.slot];
         c.inventory.push(item);
         this.refreshMaxHp(c);
@@ -302,6 +320,15 @@ export class MockWorld {
         }
         c.unspentPoints -= msg.points;
         c.assigned[msg.stat] += msg.points;
+        this.refreshMaxHp(c);
+        break;
+      }
+      case "set_role": {
+        if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
+        c.role = msg.role;
+        c.autoTarget = null;
+        // L'ordre d'auto-combat suit le rôle actif.
+        c.auto.config.skillOrder = defaultSkillOrder(msg.role);
         this.refreshMaxHp(c);
         break;
       }
@@ -362,6 +389,7 @@ export class MockWorld {
       if (e.kind === "monster") {
         s.monsterType = (e as Monster).type.id;
         s.taggedBy = e.taggedBy ?? null;
+        if ((e as Monster).returning) s.evading = true;
       }
       if (e.kind === "player") s.role = (e as Character).role;
       return s;
@@ -414,7 +442,7 @@ export class MockWorld {
   // --- Combat automatique ---------------------------------------------------------
 
   private allowedTarget(c: Character, m: Monster | undefined): m is Monster {
-    if (!m || m.kind !== "monster" || this.isDead(m)) return false;
+    if (!m || m.kind !== "monster" || this.isDead(m) || m.returning) return false;
     if (m.taggedBy && m.taggedBy !== c.id) return false;
     const t = c.auto.config.targets;
     return t === "all" || t.includes(m.type.id);
@@ -503,24 +531,45 @@ export class MockWorld {
     if (!s || s.role !== c.role) return this.reject(c, "use_skill", "invalid_target");
     if (this.isDead(c)) return this.reject(c, "use_skill", "dead");
     if (s.unlockLevel > c.level) return this.reject(c, "use_skill", "not_unlocked");
-    if ((c.cooldownsUntil[s.id] ?? 0) > this.wall()) return this.reject(c, "use_skill", "cooldown");
+    if ((c.cooldownsUntil[s.id] ?? 0) > this.wall() || c.globalCooldownUntil > this.wall()) return this.reject(c, "use_skill", "cooldown");
     let target: Entity | undefined;
     if (s.target === "self") target = c;
     else if (s.target === "ally") target = targetId ? this.entities.get(targetId) : c;
+    else if (targetId) target = this.entities.get(targetId);
     else {
-      // Comme le vrai serveur (boucle-serveur) : une compétence offensive exige une cible.
-      target = targetId ? this.entities.get(targetId) : undefined;
+      // Contrat 2.1 : cible de l'auto-combat, à défaut le monstre autorisé le plus proche à portée.
+      const auto = c.autoTarget ? this.entities.get(c.autoTarget) : undefined;
+      target = auto && !this.isDead(auto) ? auto : this.nearestAllowed(c, s.range);
     }
     if (!target || this.isDead(target)) return this.reject(c, "use_skill", "invalid_target");
+    if (target.kind === "monster" && (target as Monster).returning) return this.reject(c, "use_skill", "invalid_target");
     if (s.target === "enemy" && target.kind !== "monster") return this.reject(c, "use_skill", "invalid_target");
     if (s.target === "ally" && target.kind !== "player") return this.reject(c, "use_skill", "invalid_target");
     if (target !== c && dist(c.pos, target.pos) > s.range + 0.05) return this.reject(c, "use_skill", "out_of_range");
     this.castSkill(c, s, target);
   }
 
+  /** Monstre vivant, autorisé par la sélection et libre, le plus proche à portée. */
+  private nearestAllowed(c: Character, range: number): Monster | undefined {
+    let best: Monster | undefined;
+    let bestDist = Infinity;
+    for (const e of this.entities.values()) {
+      if (e.kind !== "monster" || this.isDead(e)) continue;
+      const m = e as Monster;
+      if (m.returning || !this.allowedTarget(c, m) || (m.taggedBy && m.taggedBy !== c.id)) continue;
+      const d = dist(c.pos, m.pos);
+      if (d <= range && d < bestDist) {
+        best = m;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
   private castSkill(c: Character, s: SkillDef, target: Entity): void {
     // Recharges publiées en temps serveur (horloge murale), comparées au même temps ici.
     c.cooldownsUntil[s.id] = this.wall() + s.cooldownMs;
+    c.globalCooldownUntil = this.wall() + GLOBAL_COOLDOWN_MS;
     if (target !== c) c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
     this.out("zone", { t: "event", kind: "skill", source: c.id, target: target.id, skill: s.id });
     const stats = this.stats(c);
@@ -554,6 +603,7 @@ export class MockWorld {
     m.returning = false;
     m.hp = Math.max(0, m.hp - amount);
     m.lastHitAt = this.time;
+    c.lastAttackAt = this.time;
     this.out("zone", { t: "event", kind: "damage", target: m.id, source: c.id, amount, skill });
     if (m.hp === 0) this.killMonster(m, c);
   }

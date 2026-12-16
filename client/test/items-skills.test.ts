@@ -59,6 +59,13 @@ describe("barre de compétences", () => {
     expect(cooldownRemaining({ bash: 10_000 }, "bash", 12_000)).toBe(0);
   });
 
+  it("recharge globale : affichée sur les compétences prêtes, sans masquer une recharge plus longue", () => {
+    const slots = skillBar(SKILLS, "guardian", 2, { bash: 10_000 }, 7_500, 7_750);
+    expect(slots.map((s) => s.cooldownMs)).toEqual([250, 2500, 250]);
+    expect(slots[0]!.cooldownFraction).toBeCloseTo(0.5);
+    expect(slots[1]!.cooldownFraction).toBeCloseTo(0.5);
+  });
+
   it("texte de recharge", () => {
     expect(formatCooldown(0)).toBe("");
     expect(formatCooldown(2100)).toBe("3");

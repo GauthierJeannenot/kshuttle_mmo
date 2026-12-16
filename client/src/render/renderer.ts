@@ -15,6 +15,8 @@ export interface RenderView {
   entities: EntityState[];
   you: EntityId | null;
   target: EntityId | null;
+  /** Monstre que l'auto-combat attaque ou rejoint (anneau discret). */
+  autoTarget: EntityId | null;
   /** Monstre survolé (focus temporaire de l'auto-combat). */
   hovered: EntityId | null;
   /** Destination d'un `move_to` en cours. */
@@ -37,6 +39,9 @@ const COLORS = {
   monster: 0xd9544f,
   /** Monstre attribué à un autre joueur : terne, pour ne pas inviter à le frapper. */
   taggedOther: 0x8f7fa8,
+  /** Monstre qui rentre à son point d'apparition : inattaquable. */
+  evading: 0x9aa3b5,
+  autoTarget: 0xff8a3d,
   npc: 0x6cc28a,
   dead: 0x666666,
   target: 0xffe066,
@@ -68,6 +73,7 @@ export class Renderer {
   private readonly entities = new Map<EntityId, EntityVisual>();
   private readonly floaterEls = new Map<number, HTMLDivElement>();
   private readonly targetRing: THREE.Mesh;
+  private readonly autoRing: THREE.Mesh;
   private readonly hoverRing: THREE.Mesh;
   private readonly destination: THREE.Mesh;
   private readonly raycaster = new THREE.Raycaster();
@@ -107,6 +113,14 @@ export class Renderer {
     this.targetRing.position.y = 0.02;
     this.targetRing.visible = false;
     this.scene.add(this.targetRing);
+
+    this.autoRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.5, 0.56, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: COLORS.autoTarget, transparent: true, opacity: 0.85 }),
+    );
+    this.autoRing.position.y = 0.025;
+    this.autoRing.visible = false;
+    this.scene.add(this.autoRing);
 
     this.hoverRing = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.47, 32).rotateX(-Math.PI / 2),
@@ -198,6 +212,9 @@ export class Renderer {
     const target = view.target ? view.entities.find((e) => e.id === view.target) : undefined;
     this.targetRing.visible = !!target;
     if (target) this.targetRing.position.set(target.pos.x, 0.02, target.pos.y);
+    const auto = view.autoTarget && !view.isDead(view.autoTarget) ? view.entities.find((e) => e.id === view.autoTarget) : undefined;
+    this.autoRing.visible = !!auto;
+    if (auto) this.autoRing.position.set(auto.pos.x, 0.025, auto.pos.y);
     const hovered = view.hovered && view.hovered !== view.target ? view.entities.find((e) => e.id === view.hovered) : undefined;
     this.hoverRing.visible = !!hovered;
     if (hovered) this.hoverRing.position.set(hovered.pos.x, 0.03, hovered.pos.y);
@@ -270,10 +287,12 @@ export class Renderer {
     }
     const dead = view.isDead(e.id);
     const tagger = view.taggedByOther(e);
-    const base = e.id === view.you ? COLORS.self : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
+    const evading = e.evading === true;
+    const base = e.id === view.you ? COLORS.self : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
     v.label.classList.toggle("tagged-other", tagger !== null);
-    v.tagEl.textContent = tagger !== null ? `à ${tagger}` : "";
+    v.label.classList.toggle("evading", evading);
+    v.tagEl.textContent = evading ? "rentre chez lui" : tagger !== null ? `à ${tagger}` : "";
     v.group.position.set(e.pos.x, 0, e.pos.y);
     // facing en radians dans le plan monde : (cos f, sin f) → rotation.y = -f.
     v.group.rotation.set(0, -e.facing, dead ? Math.PI / 2.4 : 0);

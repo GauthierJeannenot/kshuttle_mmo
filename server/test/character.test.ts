@@ -103,7 +103,8 @@ describe("objets et équipement", () => {
   it("composants et âmes s'empilent, l'équipement non", () => {
     const c = fresh();
     addItems(c, [createItem("glowmoss_tuft", { quantity: 2 })]);
-    const got = addItems(c, [createItem("glowmoss_tuft", { quantity: 3 }), createItem("moss_hood"), createItem("moss_hood")]);
+    const { received: got, lost } = addItems(c, [createItem("glowmoss_tuft", { quantity: 3 }), createItem("moss_hood"), createItem("moss_hood")]);
+    assert.deepEqual(lost, []);
     assert.equal(c.inventory.length, 3);
     assert.equal(c.inventory[0]!.quantity, 5);
     assert.equal(got[0]!.uid, c.inventory[0]!.uid, "le butin empilé porte l'uid de la pile");
@@ -114,8 +115,9 @@ describe("objets et équipement", () => {
     const c = fresh();
     addItems(c, [createItem("glowmoss_tuft")]);
     for (let i = 1; i < config.player.inventorySlots; i++) c.inventory.push(createItem("moss_hood"));
-    assert.deepEqual(addItems(c, [createItem("moss_hood")]), []);
-    assert.equal(addItems(c, [createItem("glowmoss_tuft")]).length, 1);
+    const hood = createItem("moss_hood");
+    assert.deepEqual(addItems(c, [hood]), { received: [], lost: [hood] });
+    assert.deepEqual(addItems(c, [createItem("glowmoss_tuft")]).received.length, 1);
     assert.equal(c.inventory[0]!.quantity, 2);
   });
 
@@ -143,5 +145,15 @@ describe("objets et équipement", () => {
     assert.equal(equip(c, mat.uid), "invalid_item");
     assert.equal(equip(c, "inconnu"), "invalid_item");
     assert.equal(unequip(c, "head"), "invalid_item");
+  });
+
+  it("déséquiper avec un inventaire plein : inventory_full", () => {
+    const c = fresh();
+    const hood = createItem("moss_hood");
+    addItems(c, [hood]);
+    assert.equal(equip(c, hood.uid), "ok");
+    for (let i = 0; i < config.player.inventorySlots; i++) c.inventory.push(createItem("moss_hood"));
+    assert.equal(unequip(c, "head"), "inventory_full");
+    assert.equal(c.equipment.head!.uid, hood.uid);
   });
 });

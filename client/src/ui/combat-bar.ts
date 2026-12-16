@@ -1,12 +1,12 @@
 /**
  * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 6, et sélection des monstres
- * de l'auto-combat en un clic (puces des types vus dans la zone).
+ * de l'auto-combat en un clic (puces des types de la zone).
  */
 import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
 import { isTargetSelected } from "../game/autocombat";
 import type { SkillSlot } from "../game/skills";
 import { formatCooldown } from "../game/skills";
-import type { MonsterTypeInfo } from "../game/state";
+import type { MonsterTypeInfo } from "../../../shared/protocol";
 import { el } from "./dom";
 import { Memo } from "./window";
 
@@ -93,7 +93,7 @@ export class CombatBar {
         {
           type: "button",
           className: `skill-slot${s.locked ? " locked" : ""}`,
-          title: `${s.skill.name} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${s.skill.range > 0 ? ` · portée ${s.skill.range}` : ""} · recharge ${s.skill.cooldownMs / 1000} s${s.locked ? ` · niveau ${s.skill.unlockLevel} requis` : ""}`,
+          title: `${s.skill.name} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${s.skill.range > 0 ? ` · portée ${s.skill.range}` : ""} · recharge ${s.skill.cooldownMs / 1000} s${s.locked ? ` · niveau ${s.skill.unlockLevel} requis` : ""}\n${s.skill.description}`,
         },
         el("span", { className: "slot-key" }, String(s.key)),
         el("span", { className: "slot-name" }, s.skill.name),
@@ -109,7 +109,7 @@ export class CombatBar {
 
   private updateChips(config: AutoCombatConfig, types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
     const known = [...types.values()].sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
-    // Types choisis mais pas vus dans la zone : affichés quand même pour pouvoir les retirer.
+    // Types choisis mais absents de la zone : affichés quand même pour pouvoir les retirer.
     const extra = config.targets === "all" ? [] : config.targets.filter((t) => !types.has(t));
     const sig = JSON.stringify([config.targets, known.map((k) => [k.id, k.minLevel, k.maxLevel]), extra]);
     if (!this.chipsMemo.changed(sig)) return;

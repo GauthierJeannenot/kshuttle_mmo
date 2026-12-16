@@ -8,10 +8,12 @@ import type {
   EntityState,
   ItemInstance,
   MonsterTypeId,
+  MonsterTypeInfo,
   RejectReason,
   SelfState,
   ServerMessage,
   SkillInfo,
+  StatName,
   Vec2,
   ZoneInfo,
 } from "../../../shared/protocol";
@@ -81,13 +83,7 @@ export interface GameStateHooks {
   onError?: (error: ServerError) => void;
 }
 
-export interface MonsterTypeInfo {
-  id: MonsterTypeId;
-  /** Nom affiché (celui de la première entité vue de ce type). */
-  name: string;
-  minLevel: number;
-  maxLevel: number;
-}
+export type { MonsterTypeInfo };
 
 export class GameState {
   you: EntityId | null = null;
@@ -113,10 +109,14 @@ export class GameState {
   /** État propre au joueur (`welcome` puis `self`). */
   me: SelfState | null = null;
   inventory: ItemInstance[] = [];
+  /** Taille de l'inventaire, en emplacements (`welcome`). */
+  inventorySize = 0;
+  /** Valeur d'un point d'attribut par statistique (`welcome`). */
+  pointValues: Partial<Record<StatName, number>> = {};
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
   readonly newItems = new Set<string>();
   readonly auto = new AutoCombatModel();
-  /** Types de monstres vus dans la zone courante. */
+  /** Types de monstres de la zone courante (`ZoneInfo.monsterTypes`). */
   readonly monsterTypes = new Map<MonsterTypeId, MonsterTypeInfo>();
   /** Destination d'un `move_to` en cours (marqueur sur la carte). */
   moveTarget: Vec2 | null = null;
@@ -138,6 +138,8 @@ export class GameState {
         this.skills = msg.skills;
         this.applySelf(msg.self);
         this.inventory = msg.inventory;
+        this.inventorySize = msg.inventorySize;
+        this.pointValues = msg.pointValues;
         this.newItems.clear();
         this.auto.clearPending();
         this.enterZone(msg.zone);
@@ -159,7 +161,7 @@ export class GameState {
         for (const uid of this.newItems) if (!msg.items.some((i) => i.uid === uid)) this.newItems.delete(uid);
         break;
       case "loot":
-        this.onLoot(msg.items, now);
+        this.onLoot(msg.items, now, msg.lost);
         break;
       case "rejected":
         this.onRejected(msg.action, msg.reason, now);
@@ -283,6 +285,7 @@ export class GameState {
     this.target = null;
     this.moveTarget = null;
     this.monsterTypes.clear();
+    for (const t of zone.monsterTypes) this.monsterTypes.set(t.id, { ...t });
     this.predictor.reset(null);
     this.lastSelfRender = null;
     this.selfOffset = { x: 0, y: 0 };
@@ -297,9 +300,6 @@ export class GameState {
     this.clock.observe(msg.tick * TICK_MS, now);
     this.wallClock.onSnapshot(msg.serverTime, now);
 
-    for (const e of msg.entities) {
-      if (e.kind === "monster" && e.monsterType) this.recordMonsterType(e.monsterType, e);
-    }
     for (const id of this.dead) {
       const e = this.latest.get(id);
       if (e && e.hp > 0) this.dead.delete(id);
@@ -315,20 +315,20 @@ export class GameState {
     }
   }
 
-  private recordMonsterType(type: MonsterTypeId, e: EntityState): void {
-    const known = this.monsterTypes.get(type);
-    if (!known) {
-      this.monsterTypes.set(type, { id: type, name: e.name, minLevel: e.level, maxLevel: e.level });
-    } else {
-      known.minLevel = Math.min(known.minLevel, e.level);
-      known.maxLevel = Math.max(known.maxLevel, e.level);
-    }
+  private onLoot(items: ItemInstance[], now: number, lost: ItemInstance[] = []): void {
+    const names = (list: ItemInstance[]) => list.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ");
+    if (items.length > 0) this.notify("loot", `Butin : ${names(items)}`, now, items);
+    if (lost.length > 0) this.notify("rejected", `Inventaire plein, perdu : ${names(lost)}`, now, lost);
   }
 
-  private onLoot(items: ItemInstance[], now: number): void {
-    if (items.length === 0) return;
-    const text = items.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ");
-    this.notify("loot", `Butin : ${text}`, now, items);
+  /** Monstre qui rentre à son point d'apparition : inattaquable. */
+  isEvading(id: EntityId): boolean {
+    return this.latest.get(id)?.evading === true;
+  }
+
+  /** Monstre que l'auto-combat attaque ou rejoint (`SelfState.autoCombat.target`). */
+  get autoTarget(): EntityId | null {
+    return this.me?.autoCombat.target ?? null;
   }
 
   private onRejected(action: ClientMessage["t"], reason: RejectReason, now: number): void {
