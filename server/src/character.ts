@@ -199,10 +199,13 @@ export function newCharacterData(zone: string, pos: Vec2, job: BaseClass): Chara
   return data;
 }
 
-/** Arme de départ de chaque classe de départ (la plus simple de son type). */
+/**
+ * Arme de départ de chaque classe : l'arme de début de Ragnarok de son type (Sword, Bow, Rod, Mace, Knife,
+ * Axe), niveau requis ramené à 1.
+ */
 export const STARTER_WEAPON: Record<BaseClass, ItemDefId> = {
   guardian: "ash_blade",
-  archer: "ash_bow",
+  archer: "yew_bow",
   mage: "seidr_wand",
   support: "oak_cudgel",
   thief: "birch_knife",
