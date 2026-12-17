@@ -37,6 +37,7 @@ import {
   AFFIXES,
   AUTO_SKILL_SLOTS,
   SUPPORT_SKILL_SLOTS,
+  EFFECT_TICK_MS,
   EVOLUTION_BASE,
   isEvolution,
   JOB_WEAPONS,
@@ -168,6 +169,8 @@ export interface Character extends Entity {
   /** Dernière frappe donnée à un monstre (temps simulé). */
   lastAttackAt: number;
   potionReadyAt: number;
+  /** Soin de potion en cours (temps simulé, ms) : une seule potion de PV à la fois, soin étalé. */
+  potionHeal: { until: number; nextAt: number; perTick: number; carry: number; ticksLeft: number } | null;
   focus: EntityId | null;
   autoTarget: EntityId | null;
   path: Vec2[] | null;
@@ -261,6 +264,7 @@ export class MockWorld {
       globalCooldownUntil: 0,
       lastAttackAt: -Infinity,
       potionReadyAt: 0,
+      potionHeal: null,
       focus: null,
       autoTarget: null,
       path: null,
@@ -403,7 +407,7 @@ export class MockWorld {
       globalCooldownUntil: c.globalCooldownUntil > this.wall() ? c.globalCooldownUntil : 0,
       itemCooldownUntil: c.potionReadyAt > this.time ? this.wallBase + c.potionReadyAt : 0,
       buffs: c.buffs.filter((b) => b.until > this.wall()),
-      hots: [],
+      hots: c.potionHeal ? [{ item: POTION.def, source: c.id, until: this.wallBase + c.potionHeal.until }] : [],
       inCombat: this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS,
       hunts: structuredClone(c.hunts),
       quests: structuredClone(c.quests),
@@ -566,7 +570,7 @@ export class MockWorld {
         const potion = c.inventory.find((i) => i.uid === msg.item);
         if (!potion || potion.kind !== "consumable") return this.reject(c, msg.t, "invalid_item");
         if (this.isDead(c)) return this.reject(c, msg.t, "dead");
-        if (this.time < c.potionReadyAt) return this.reject(c, msg.t, "cooldown");
+        if (this.time < c.potionReadyAt || c.potionHeal) return this.reject(c, msg.t, "cooldown");
         this.drinkPotion(c, potion);
         break;
       }
@@ -896,6 +900,7 @@ export class MockWorld {
     }
     if ((c.auto.enabled || c.questAuto) && !manual && !c.path && !c.cast) this.autoCombat(c);
     this.regen(c);
+    this.tickPotionHeal(c);
   }
 
   private moveEntity(e: Entity, dir: Vec2, speed: number): void {
@@ -1018,7 +1023,7 @@ export class MockWorld {
 
   private autoPotion(c: Character): void {
     const pct = c.auto.config.potionBelowPct;
-    if (pct === null || this.time < c.potionReadyAt || (c.hp / c.maxHp) * 100 >= pct) return;
+    if (pct === null || this.time < c.potionReadyAt || c.potionHeal || (c.hp / c.maxHp) * 100 >= pct) return;
     const potion = c.inventory.find((i) => i.def === POTION.def);
     if (potion) this.drinkPotion(c, potion);
   }
@@ -1028,7 +1033,29 @@ export class MockWorld {
     if (potion.quantity <= 0) c.inventory.splice(c.inventory.indexOf(potion), 1);
     this.dirtyInventory.add(c.id);
     c.potionReadyAt = this.time + POTION.cooldownMs;
-    this.healEntity(c, c, Math.round(c.maxHp * POTION.healPct), POTION.def);
+    // Soin étalé sur POTION.healMs, un soin par EFFECT_TICK_MS, comme le vrai serveur (contrat 2.15).
+    const ticks = Math.round(POTION.healMs / EFFECT_TICK_MS);
+    const total = Math.round(c.maxHp * POTION.healPct);
+    c.potionHeal = { until: this.time + POTION.healMs, nextAt: this.time + EFFECT_TICK_MS, perTick: total / ticks, carry: 0, ticksLeft: ticks };
+  }
+
+  /** Soin de potion en cours : un intervalle écoulé = un soin ; la mort l'arrête. */
+  private tickPotionHeal(c: Character): void {
+    const h = c.potionHeal;
+    if (!h) return;
+    if (this.isDead(c)) {
+      c.potionHeal = null;
+      return;
+    }
+    while (h.ticksLeft > 0 && this.time >= h.nextAt) {
+      h.ticksLeft--;
+      h.nextAt += EFFECT_TICK_MS;
+      const due = h.perTick + h.carry;
+      const amount = h.ticksLeft === 0 ? Math.round(due) : Math.floor(due);
+      h.carry = due - amount;
+      if (amount > 0) this.healEntity(c, c, amount, POTION.def);
+    }
+    if (h.ticksLeft === 0) c.potionHeal = null;
   }
 
   private inCombat(c: Character): boolean {

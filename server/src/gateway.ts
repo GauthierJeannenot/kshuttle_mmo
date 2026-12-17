@@ -302,6 +302,11 @@ export class GameServer {
     player.cooldowns = old.cooldowns;
     player.globalCooldownUntil = old.globalCooldownUntil - from.time + to.time;
     for (const [skill, until] of player.cooldowns) player.cooldowns.set(skill, until - from.time + to.time);
+    // La recharge des potions et leurs soins en cours suivent le joueur (les soins de compétences s'arrêtent).
+    player.itemCooldownUntil = old.itemCooldownUntil - from.time + to.time;
+    player.hots = old.hots
+      .filter((h) => h.item)
+      .map((h) => ({ ...h, nextTickAt: h.nextTickAt - from.time + to.time, until: h.until - from.time + to.time }));
     s.world = to;
     s.player = player;
     this.byPlayer.set(player.id, s);

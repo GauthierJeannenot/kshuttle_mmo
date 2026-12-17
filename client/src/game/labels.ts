@@ -53,7 +53,7 @@ export const ATTRIBUTE_LABELS: Record<Attribute, string> = {
 export const ATTRIBUTE_HINTS: Record<Attribute, string> = {
   str: "Force : ATK en mêlée (et un peu à l'arc).",
   agi: "Agilité : esquive (FLEE) et vitesse d'attaque (ASPD).",
-  vit: "Vitalité : PV max, DEF et MDEF douces, régénération, soins reçus.",
+  vit: "Vitalité : PV max, DEF et MDEF douces, régénération, soins reçus, potions (+2 % par point).",
   int: "Intelligence : MATK, MDEF douce, soins donnés.",
   dex: "Dextérité : précision (HIT), ATK à l'arc, dégâts minimums, ASPD, incantation plus rapide.",
   luk: "Chance : coups critiques, esquive parfaite, un peu d'ATK.",
