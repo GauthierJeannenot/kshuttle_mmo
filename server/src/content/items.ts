@@ -103,8 +103,6 @@ export const POTION_COOLDOWN_MS = 10_000;
  */
 export const POTION_HEAL_MS = 60_000;
 
-/** Lancer de potion : soin immédiat, sur la base d'avant le soin étalé (soin de la potion × ce facteur). */
-export const POTION_TOSS_FACTOR = 0.25;
 
 /** Texte d'aide d'un consommable, affiché dans la boutique et l'inventaire. */
 export function consumableDescription(def: ConsumableDef): string {
@@ -129,8 +127,8 @@ export function tierZone(tier: number): 1 | 2 | 3 {
 }
 
 const ALL: readonly Job[] = JOBS;
-/** Armures lourdes : lignée du gardien, Valkyrie, lignée du marchand. */
-const PLATE: readonly Job[] = ["guardian", "bulwark", "thunder", "valkyrie", "merchant", "smith", "alchemist"];
+/** Armures lourdes : lignée du gardien, Valkyrie. */
+const PLATE: readonly Job[] = ["guardian", "bulwark", "thunder", "valkyrie"];
 /** Lanceurs de sorts : lignées du mage et du soutien. */
 const CASTERS: readonly Job[] = ["mage", "runecaster", "vitki", "support", "volva", "valkyrie"];
 /** Armures légères : lignées de l'archer et du voleur. */

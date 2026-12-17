@@ -149,6 +149,38 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
     }
   });
 
+  it("classe retirée (marchand, contrat 2.16) : le personnage repart en gardien, objets et niveau gardés", async () => {
+    const store = await PgCharacterStore.connect(url!);
+    try {
+      const data = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian");
+      const axe = createItem("hand_axe");
+      data.inventory.push(axe);
+      const { record, token } = await store.create("Marchand", data);
+      const pool = new pg.Pool({ connectionString: url! });
+      await pool.query(
+        `UPDATE characters SET level = 12, currency = 345, role = 'merchant', build = 'smith',
+           jobs = '{"merchant": {"level": 41, "xp": 0}, "smith": {"level": 7, "xp": 12}}'::jsonb,
+           skills = '{"base": {"pack_mule": 3}, "evolution": {"weapon_lore": 2}}'::jsonb,
+           presets = '{"smith": {"attributes": {"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1}, "skillOrder": ["gold_strike"], "equipment": {}}}'::jsonb,
+           auto_config = jsonb_set(auto_config, '{skillOrder}', '["gold_strike"]'::jsonb)
+         WHERE id = $1`,
+        [record.id],
+      );
+      await pool.end();
+      const found = (await store.findByToken(token))!.data;
+      assert.equal(found.job, "guardian");
+      assert.deepEqual(found.jobs, { guardian: { level: 1, xp: 0 } });
+      assert.deepEqual(found.skills, { base: {}, evolution: {} });
+      assert.deepEqual(found.autoCombat.config.skillOrder, []);
+      assert.deepEqual(Object.keys(found.presets), []);
+      assert.equal(found.level, 12);
+      assert.equal(found.currency, 345);
+      assert.ok(found.inventory.some((i) => i.uid === axe.uid), "objets gardés");
+    } finally {
+      await store.close();
+    }
+  });
+
   it("comptes : identité, session, personnage unique, jeton de jeu, déconnexion", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {

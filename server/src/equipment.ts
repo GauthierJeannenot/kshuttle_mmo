@@ -278,9 +278,9 @@ export function soulFits(soul: SoulDef, def: EquipmentDef): boolean {
  * + bonus` ; bonus = {40, 20, 10} selon le niveau d'arme, ou {40, 20, 10, 0} selon le palier d'une armure ;
  * −25 avec une pierre élémentaire, −15 par éclat d'étoile. `skillPct` : compétences de fabrication (contrat 2.11).
  */
-export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0, element = false, skillPct = 0): number {
+export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0, element = false): number {
   const bonus = def.weapon ? [0, 40, 20, 10][def.weapon.level]! : [0, 40, 20, 10, 0][def.tier]!;
-  return 25 + 0.2 * level + 0.1 * (dex + luk) + bonus - 15 * stars - (element ? 25 : 0) + skillPct;
+  return 25 + 0.2 * level + 0.1 * (dex + luk) + bonus - 15 * stars - (element ? 25 : 0);
 }
 
 /** Chance réelle d'une tentative (dé de 1 à 10 compris), bornée à 1–100. */
@@ -292,10 +292,9 @@ export function rollCraftChance(
   stars: number,
   element: boolean,
   rng: Rng,
-  skillPct = 0,
 ): number {
   const die = 1 + Math.floor(rng() * 10);
-  return Math.min(100, Math.max(1, Math.round(craftBaseChance(def, level, dex, luk, stars, element, skillPct) + die)));
+  return Math.min(100, Math.max(1, Math.round(craftBaseChance(def, level, dex, luk, stars, element) + die)));
 }
 
 /**

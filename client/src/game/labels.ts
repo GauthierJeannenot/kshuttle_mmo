@@ -221,9 +221,6 @@ export const JOB_LABELS: Record<Job, string> = {
   thief: "Voleur",
   shadowblade: "Ombrelame",
   vargr: "Vargr",
-  merchant: "Marchand",
-  smith: "Forgeron",
-  alchemist: "Alchimiste",
 };
 
 /** Résumé d'une ligne de chaque classe, pour le panneau personnage et la création. */
@@ -243,13 +240,10 @@ export const JOB_HINTS: Record<Job, string> = {
   thief: "Dague : esquive, poison, vol, se dissimule.",
   shadowblade: "Katar ou deux dagues : coups critiques, poison mortel, frappes dans l'ombre.",
   vargr: "Dague, épée ou arc : brise armes et armures, pillage, copie des coups.",
-  merchant: "Hache ou masse : coups de pièces, sac à dos, meilleurs prix.",
-  smith: "Forge : coups d'armes lourdes, renforts de force, meilleure fabrication.",
-  alchemist: "Potions et créatures : bombes, golem d'argile, plante carnivore.",
 };
 
 /** Classes de départ, dans l'ordre d'affichage (création, panneau personnage). */
-export const BASE_CLASS_ORDER: BaseClass[] = ["guardian", "archer", "mage", "support", "thief", "merchant"];
+export const BASE_CLASS_ORDER: BaseClass[] = ["guardian", "archer", "mage", "support", "thief"];
 
 /** Les deux évolutions de chaque classe de départ. */
 export const CLASS_EVOLUTIONS: Record<BaseClass, [Evolution, Evolution]> = {
@@ -258,7 +252,6 @@ export const CLASS_EVOLUTIONS: Record<BaseClass, [Evolution, Evolution]> = {
   mage: ["runecaster", "vitki"],
   support: ["volva", "valkyrie"],
   thief: ["shadowblade", "vargr"],
-  merchant: ["smith", "alchemist"],
 };
 
 /** Style de jeu de chaque classe de départ, affiché sur l'écran de création. */
@@ -268,7 +261,6 @@ export const CLASS_STYLES: Record<BaseClass, string> = {
   mage: "Magie",
   support: "Soins · renforts",
   thief: "Mêlée · esquive",
-  merchant: "Mêlée · commerce",
 };
 
 /**
@@ -281,7 +273,6 @@ export const STARTER_WEAPON_LABELS: Record<BaseClass, string> = {
   mage: "Baguette de seiðr",
   support: "Gourdin de chêne",
   thief: "Couteau de bouleau",
-  merchant: "Hache de main",
 };
 
 /** « Rempart (Gardien) » pour une évolution, « Gardien » pour une classe de départ. */

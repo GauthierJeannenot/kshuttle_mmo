@@ -14,7 +14,6 @@ import {
   baseClassOf,
   isEvolution,
   type Attribute,
-  type CompanionType,
   type Element,
   type Job,
   type Race,
@@ -49,9 +48,7 @@ export type DamageFormula =
   /** Lance de Gunnr : ATK × 8 + 250 + 150 × niveau, ignore la DEF. */
   | "asura"
   /** Charge : 100 % + 100 % par tranche de 3 tuiles parcourues. */
-  | "charge"
-  /** Coup de besace : 150 % + 100 % × remplissage de l'inventaire. */
-  | "satchel";
+  | "charge";
 
 export interface DamageEffect {
   kind: "damage";
@@ -140,7 +137,6 @@ export type SkillEffect =
   | BuffEffect
   /** Repousse le monstre de `tiles` tuiles (arrêté par les obstacles). */
   | { kind: "knockback"; tiles: number }
-  | { kind: "summon"; companion: CompanionType; durationMs: number }
   /** Larcin : chance de voler un objet du butin du monstre, une fois par monstre. */
   | { kind: "steal"; chancePct: number }
   /** Bourse d'autrui : vole des pièces, une fois par monstre. */
@@ -159,9 +155,7 @@ export type SkillEffect =
   /** Retire ces états de l'allié (contrat 2.12). */
   | { kind: "cure"; ailments: Ailment[] }
   /** Fonce jusqu'à la cible. */
-  | { kind: "charge" }
-  /** Lancer de potion : la potion la plus faible de l'inventaire soigne l'allié, `pct` % de son effet. */
-  | { kind: "potion"; pct: number };
+  | { kind: "charge" };
 
 export type PassiveEffect =
   /** Stat en plus, éventuellement seulement avec certains types d'arme. */
@@ -195,20 +189,11 @@ export type PassiveEffect =
       chain?: SkillId;
       steal?: boolean;
     }
-  | { kind: "currencyPct"; pct: number }
   | { kind: "shopPct"; pct: number }
   /** Une compétence plus forte et plus précise. */
   | { kind: "skillBoost"; skill: SkillId; pct: number; hitPct: number }
-  /** Fabrication : chance de réussite en plus (`armor` : seulement armures, `weapon` : seulement armes). */
-  | { kind: "craftPct"; pct: number; only?: "weapon" | "armor" }
-  | { kind: "inventory"; slots: number }
-  | { kind: "potionPct"; pct: number }
   /** Dégâts du corbeau en plus (utilisé par la formule `raven`). */
   | { kind: "ravenAtk"; flat: number }
-  /** Dégâts des compagnons en plus, en %. */
-  | { kind: "companionPct"; pct: number }
-  /** Chance de tirer une deuxième fois le butin en composants, en %. */
-  | { kind: "lootPct"; pct: number }
   /** Portée en plus avec ces armes (attaque normale et compétences à l'arc). */
   | { kind: "range"; tiles: number; weapons: WeaponType[] }
   /** Corbeau compagnon (ornement), requis par l'Assaut de Huginn. */
@@ -230,10 +215,6 @@ export interface SkillNeeds {
   targetHpBelowPct?: number;
   /** % des PV actuels du lanceur coûtés. */
   hpCostPct?: number;
-  /** Pièces coûtées. */
-  currency?: number;
-  /** Une potion dans l'inventaire (Lancer de potion). */
-  potion?: boolean;
   /** Corbeau requis (Lien de Huginn). */
   raven?: boolean;
 }
@@ -391,11 +372,6 @@ export const AILMENT_NAME: Record<Ailment, string> = {
   root: "entraves",
 };
 
-const COMPANION_LABEL: Record<CompanionType, string> = {
-  clay_golem: "un golem d'argile",
-  carnivorous_sprout: "une plante carnivore",
-};
-
 function num(n: number): string {
   return String(Math.round(n * 100) / 100).replace(".", ",");
 }
@@ -437,8 +413,6 @@ function formulaText(f: DamageFormula, lv: number): string {
       return `ATK × 8 + ${250 + 150 * lv} dégâts, sans DEF`;
     case "charge":
       return "100 % de l'ATK, +100 % par tranche de 3 tuiles parcourues,";
-    case "satchel":
-      return "150 % de l'ATK, +100 % selon le remplissage de l'inventaire,";
   }
 }
 
@@ -542,8 +516,6 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
     }
     case "knockback":
       return `Repousse de ${e.tiles} tuiles.`;
-    case "summon":
-      return `Invoque ${COMPANION_LABEL[e.companion]} qui combat à vos côtés (${seconds(e.durationMs)}).`;
     case "steal":
       return `${e.chancePct} % de chance (+ DEX) de voler un objet du butin du monstre, une fois par monstre.`;
     case "mug":
@@ -568,8 +540,6 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
       return `Soigne l'allié : ${e.ailments.map((a) => AILMENT_NAME[a]).join(", ")}.`;
     case "charge":
       return "Fonce jusqu'à la cible.";
-    case "potion":
-      return `Lance la potion la plus faible de l'inventaire : soigne l'allié de ${e.pct} % de son effet.`;
   }
 }
 
@@ -600,24 +570,12 @@ function describePassive(e: PassiveEffect, lv: number): string {
       const chain = e.chain ? " Peut enchaîner sur la compétence suivante." : "";
       return `Attaque normale${cond} : ${chance} de chance qu'elle ${what}.${chain}`;
     }
-    case "currencyPct":
-      return `+${e.pct} % de pièces au recyclage (Ragnarok : vente aux marchands).`;
     case "shopPct":
       return `Boutique ${e.pct} % moins chère.`;
     case "skillBoost":
       return `La compétence liée fait +${e.pct} % de dégâts et +${e.hitPct} % de chance de toucher.`;
-    case "craftPct":
-      return `Fabrication${e.only === "weapon" ? " d'armes" : e.only === "armor" ? " d'armures" : ""} : +${e.pct} % de réussite.`;
-    case "inventory":
-      return `+${e.slots} emplacements d'inventaire.`;
-    case "potionPct":
-      return `Potions +${e.pct} % plus efficaces.`;
     case "ravenAtk":
       return `Corbeau : +${e.flat} dégâts par coup.`;
-    case "companionPct":
-      return `Compagnons : +${e.pct} % de dégâts.`;
-    case "lootPct":
-      return `${e.pct} % de chance de tirer une seconde fois les composants du butin.`;
     case "range":
       return `+${num(e.tiles)} tuiles de portée avec ${weapons(e.weapons)}.`;
     case "raven":
@@ -641,8 +599,6 @@ function describeNeeds(n: SkillNeeds): string[] {
   if (n.buff) out.push("Exige le Serment de Freyja.");
   if (n.targetHpBelowPct) out.push(`Cible sous ${n.targetHpBelowPct} % de ses PV.`);
   if (n.hpCostPct) out.push(`Coûte ${n.hpCostPct} % des PV actuels.`);
-  if (n.currency) out.push(`Coûte ${n.currency} pièces.`);
-  if (n.potion) out.push("Exige une potion.");
   if (n.raven) out.push("Exige le Lien de Huginn.");
   return out;
 }
@@ -703,9 +659,9 @@ function buildSkill(s: SkillSource): SkillDef {
 
 /** Effets d'un renfort : posent quelque chose de durable sur soi ou un allié. */
 const SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set(["buff", "barrier", "devotion"]);
-/** Effets qui excluent la liste de soutien : soins, résurrection, dégâts, invocation, cachette… */
+/** Effets qui excluent la liste de soutien : soins, résurrection, dégâts, cachette… */
 const NOT_SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set([
-  "heal", "resurrect", "potion", "cure", "damage", "dot", "summon", "hide", "spheres", "charge", "taunt",
+  "heal", "resurrect", "cure", "damage", "dot", "hide", "spheres", "charge", "taunt",
 ]);
 
 /** Postures de combat (riposte, prochaine incantation, immobile) : restent sur la barre, au bon moment. */

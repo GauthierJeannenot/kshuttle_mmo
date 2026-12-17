@@ -185,10 +185,8 @@ const SKILL_SOURCES: MockSkill[] = [
   { id: "support_mend", name: "Sève guérisseuse", tree: "support", range: 5, cooldownMs: 3500, castMs: 1000, target: "ally", effect: { heal: 3 } },
   { id: "support_ward", name: "Bénédiction d'Eir", tree: "volva", range: 0, cooldownMs: 12000, target: "self", effect: { heal: 5 } },
   { id: "support_skogul", name: "Frappe de Skögul", tree: "valkyrie", range: 1.6, cooldownMs: 1000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
-  // Voleur, Marchand
+  // Voleur
   { id: "thief_bite", name: "Morsure de vipère", tree: "thief", range: 1.6, cooldownMs: 1500, target: "enemy", effect: { damage: 1.4, scales: "attack" } },
-  { id: "merchant_coin", name: "Coup de pièces", tree: "merchant", range: 1.6, cooldownMs: 3000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
-  { id: "merchant_mule", name: "Dos de mule", tree: "merchant", range: 0, cooldownMs: 0, target: "passive", effect: {} },
 ];
 
 /** Description chiffrée générée depuis l'effet, au niveau `lv`. */
@@ -270,11 +268,11 @@ export interface EquipmentDef {
 const ALL: Job[] = [...JOBS];
 
 export const EQUIPMENT: EquipmentDef[] = [
-  { def: "eq_ash_sword", name: "Épée de frêne", locations: ["weapon"], jobs: ["guardian", "bulwark", "thunder", "valkyrie", "thief", "vargr", "merchant"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "sword_1h", level: 1, atk: 25 }, slots: 3, value: 50 },
-  { def: "eq_ash_axe", name: "Hache de frêne", locations: ["weapon"], jobs: ["guardian", "thunder", "merchant", "smith"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "axe_2h", level: 1, atk: 60 }, slots: 2, value: 80 },
+  { def: "eq_ash_sword", name: "Épée de frêne", locations: ["weapon"], jobs: ["guardian", "bulwark", "thunder", "valkyrie", "thief", "vargr"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "sword_1h", level: 1, atk: 25 }, slots: 3, value: 50 },
+  { def: "eq_ash_axe", name: "Hache de frêne", locations: ["weapon"], jobs: ["guardian", "thunder"], minLevel: 1, tier: 1, bonus: {}, weapon: { type: "axe_2h", level: 1, atk: 60 }, slots: 2, value: 80 },
   { def: "eq_yew_bow", name: "Arc d'if", locations: ["weapon"], jobs: ["archer", "hunter", "skald", "thief", "vargr"], minLevel: 1, tier: 1, bonus: { dex: 1 }, weapon: { type: "bow", level: 1, atk: 20 }, slots: 2, value: 60 },
   { def: "eq_rowan_staff", name: "Bâton de sorbier", locations: ["weapon"], jobs: ["mage", "runecaster", "vitki", "support", "volva"], minLevel: 1, tier: 1, bonus: { matkPct: 15 }, weapon: { type: "staff", level: 1, atk: 15 }, slots: 3, value: 40 },
-  { def: "eq_linden_buckler", name: "Rondache de tilleul", locations: ["shield"], jobs: ["guardian", "bulwark", "valkyrie", "volva", "support", "thief", "merchant"], minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 30 },
+  { def: "eq_linden_buckler", name: "Rondache de tilleul", locations: ["shield"], jobs: ["guardian", "bulwark", "valkyrie", "volva", "support", "thief"], minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 30 },
   { def: "eq_hide_cap", name: "Casque de cuir", locations: ["head_top"], jobs: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 2, slots: 1, value: 40 },
   { def: "eq_bone_mask", name: "Masque d'os", locations: ["head_mid", "head_low"], jobs: ALL, minLevel: 1, tier: 1, bonus: { int: 1 }, slots: 0, value: 30 },
   { def: "eq_ring_mail", name: "Broigne d'anneaux", locations: ["armor"], jobs: ALL, minLevel: 1, tier: 1, bonus: {}, def_: 4, slots: 1, value: 90 },

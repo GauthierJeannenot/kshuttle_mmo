@@ -30,13 +30,8 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
     "nidafjoll/runecaster": 260,
     // Objets de Ragnarok (contrat 2.9) : moins de PV qu'avec nos anciens objets inventés (mesuré : 70 et 92).
     "nidafjoll/hunter": 90,
-    // Métiers (contrat 2.11, mesuré graine 7) : forgeron sans soin, Vitki et Alchimiste fragiles face aux Dvergar.
-    "hrimheidr/smith": 15,
+    // Métiers (contrat 2.11, mesuré graine 7) : Vitki fragile face aux Dvergar.
     "nidafjoll/vitki": 110,
-    "nidafjoll/alchemist": 60,
-    // Barre de 5 et liste de soutien (mesuré : 11 et 36 morts).
-    "hrimheidr/alchemist": 15,
-    "nidafjoll/smith": 45,
   };
   /** Temps imparti allongé (contrat 2.9) : la Völva a moins de MATK avec les bâtons de Ragnarok (mesuré : 55 min). */
   const minutesAllowance: Record<string, number> = {

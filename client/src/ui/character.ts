@@ -1,5 +1,5 @@
 /**
- * Panneau personnage (touche C), façon fenêtre de statut de Ragnarok : classes (contrat 2.11 : six classes de
+ * Panneau personnage (touche C), façon fenêtre de statut de Ragnarok : classes (contrat 2.11, 2.16 : cinq classes de
  * départ, deux évolutions chacune, `set_job` et `evolve`), six attributs de la classe active avec leur coût
  * croissant (`raise_attribute`) et stats dérivées.
  */

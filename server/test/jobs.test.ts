@@ -1,5 +1,5 @@
 /**
- * Métiers (contrat 2.11) : 6 classes de départ et 12 évolutions, niveau de métier, arbres de compétences
+ * Métiers (contrat 2.11, marchand retiré en 2.16) : 5 classes de départ et 10 évolutions, niveau de métier, arbres de compétences
  * séparés, apprentissage, préréglages par classe, et effets des compétences dans la simulation.
  */
 
@@ -65,10 +65,10 @@ function jobUp(c: CharacterData, level: number) {
 }
 
 describe("catalogue des compétences", () => {
-  it("18 classes, chacune avec son arbre ; prérequis du même arbre ou de la classe de départ", () => {
-    assert.equal(JOBS.length, 18);
-    assert.equal(BASE_CLASSES.length, 6);
-    assert.equal(EVOLUTIONS.length, 12);
+  it("15 classes, chacune avec son arbre ; prérequis du même arbre ou de la classe de départ", () => {
+    assert.equal(JOBS.length, 15);
+    assert.equal(BASE_CLASSES.length, 5);
+    assert.equal(EVOLUTIONS.length, 10);
     for (const job of JOBS) {
       const tree = treeSkills(job);
       assert.ok(tree.length >= 5, job);
@@ -190,18 +190,18 @@ describe("préréglages par classe", () => {
     const c = fresh("guardian");
     c.equipment.weapon = undefined;
     const blade = createItem("ash_blade");
-    const axe = createItem("hand_axe");
-    c.inventory.push(blade, axe);
+    const spear = createItem("ironwood_spear");
+    c.inventory.push(blade, spear);
     assert.equal(equip(c, blade.uid), "ok");
-    switchJob(c, "merchant");
+    switchJob(c, "bulwark");
     assert.equal(c.equipment.weapon, undefined);
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.deepEqual(wornByInactive(c, blade.uid), ["guardian"]);
-    assert.equal(equip(c, blade.uid), "ok", "le marchand porte aussi l'épée");
-    assert.equal(equip(c, axe.uid), "ok");
+    assert.equal(equip(c, blade.uid), "ok", "le Rempart porte aussi l'épée");
+    assert.equal(equip(c, spear.uid), "ok");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.equal(unequip(c, "weapon"), "ok");
-    assert.ok(c.inventory.some((i) => i.uid === axe.uid));
+    assert.ok(c.inventory.some((i) => i.uid === spear.uid));
     switchJob(c, "guardian");
     assert.equal(c.equipment.weapon?.uid, blade.uid);
   });
@@ -223,7 +223,7 @@ describe("persistance des métiers", () => {
     equip(c, blade.uid);
     jobUp(c, 5);
     learnSkill(c, "shield_bash");
-    switchJob(c, "merchant");
+    switchJob(c, "archer");
     syncActivePreset(c);
     const back = rowsToItems(itemsToRows(c));
     assert.deepEqual(back.wardrobe.map((i) => i.uid), [blade.uid]);
@@ -312,15 +312,15 @@ describe("effets des compétences", () => {
   });
 
   it("dégâts sur la durée : un coup par intervalle", () => {
-    const { world, p, monsters } = setup("alchemist", { fire_bomb: 1 }, 10);
+    const { world, p, monsters } = setup("runecaster", { rune_storm: 1 }, 10);
     const m = monsters[0]!;
     m.pos = { x: 3.5, y: 1.5 };
     m.hp = m.maxHp = 100_000;
-    assert.equal(world.useSkill(p.id, "fire_bomb", m.id), "ok");
+    assert.equal(world.useSkill(p.id, "rune_storm", m.id), "ok");
     finishCast(world, p);
     world.drainEvents();
     ticks(world, TICKS_PER_EFFECT * 4 + 2);
-    const dots = world.drainEvents().filter((e) => e.kind === "damage" && e.target === m.id && e.skill === "fire_bomb");
+    const dots = world.drainEvents().filter((e) => e.kind === "damage" && e.target === m.id && e.skill === "rune_storm");
     assert.ok(dots.length >= 3, `${dots.length} coups`);
     assert.equal(m.taggedBy, p.id);
   });
@@ -351,16 +351,6 @@ describe("effets des compétences", () => {
     assert.equal(world.setJob(p.id, "archer"), "ok");
     assert.equal(p.buffs.length, 0);
     assert.equal(world.selfState(p, 0).job, "archer");
-  });
-
-  it("compagnon : le golem d'argile apparaît sur la carte, rattaché à son maître", () => {
-    const { world, p } = setup("alchemist", { mokkurkalfi_call: 1 });
-    assert.equal(world.useSkill(p.id, "mokkurkalfi_call", null), "ok");
-    finishCast(world, p);
-    const golem = world.snapshot().find((e) => e.kind === "companion");
-    assert.ok(golem, "golem visible");
-    assert.equal(golem.owner, p.id);
-    assert.equal(golem.companionType, "clay_golem");
   });
 
   it("le gardien en auto va au contact et utilise sa compétence apprise", () => {

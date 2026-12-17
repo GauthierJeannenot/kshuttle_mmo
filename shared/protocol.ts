@@ -1,5 +1,10 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.15 (`PROTOCOL_VERSION` 17).
+ * Contrat de protocole client <-> serveur — version 2.16 (`PROTOCOL_VERSION` 18).
+ *
+ * Nouveautés de la 2.16 : la classe marchand et ses évolutions (forgeron, alchimiste) sont retirées :
+ * cinq classes de départ et dix évolutions. Les compagnons (`EntityKind` `"companion"`, `owner`,
+ * `companionType`, `CompanionType`), propres à l'alchimiste, disparaissent avec elle. Les haches à une
+ * main (`axe_1h`) passent au gardien et au Fils du tonnerre.
  *
  * Nouveautés de la 2.15 : les potions de PV soignent sur la durée (une minute, un `event` `heal` avec `item`
  * tous les `EFFECT_TICK_MS`) au lieu d'un coup, +2 % par point de VIT comme dans Ragnarok. Le soin en cours apparaît dans `SelfState.hots` :
@@ -108,7 +113,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 17;
+export const PROTOCOL_VERSION = 18;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -438,23 +443,23 @@ export interface Vec2 {
 }
 
 /** `gate` : porte vers une autre zone (y entrer fait changer de zone). */
-/** `companion` : créature invoquée par un joueur (`owner`), qui le suit et combat avec lui. */
-export type EntityKind = "player" | "monster" | "npc" | "gate" | "companion";
+export type EntityKind = "player" | "monster" | "npc" | "gate";
 
 /** Rôle d'un PNJ : `storage` = gardien du coffre ; `quests` = donneur des quêtes journalières. */
 export type NpcRole = "storage" | "quests";
 
 /**
- * Classes de départ (Ragnarok 3), affichées Gardien, Archer, Mage, Soutien, Voleur, Marchand.
+ * Classes de départ (inspirées de Ragnarok 3, sans le marchand retiré en 2.16), affichées Gardien, Archer,
+ * Mage, Soutien, Voleur.
  * Choisie à la création (`hello.job`) ; chacune évolue vers deux classes (`EVOLUTION_BASE`).
  */
-export type BaseClass = "guardian" | "archer" | "mage" | "support" | "thief" | "merchant";
-export const BASE_CLASSES: readonly BaseClass[] = ["guardian", "archer", "mage", "support", "thief", "merchant"];
+export type BaseClass = "guardian" | "archer" | "mage" | "support" | "thief";
+export const BASE_CLASSES: readonly BaseClass[] = ["guardian", "archer", "mage", "support", "thief"];
 
 /**
  * Évolutions : `bulwark` Rempart, `thunder` Fils du tonnerre (gardien) ; `hunter` Chasseur d'Ullr, `skald` Skald
  * (archer) ; `runecaster` Runiste, `vitki` Vitki (mage) ; `volva` Völva, `valkyrie` Valkyrie (soutien) ;
- * `shadowblade` Ombrelame, `vargr` Vargr (voleur) ; `smith` Forgeron, `alchemist` Alchimiste (marchand).
+ * `shadowblade` Ombrelame, `vargr` Vargr (voleur).
  */
 export type Evolution =
   | "bulwark"
@@ -466,9 +471,7 @@ export type Evolution =
   | "volva"
   | "valkyrie"
   | "shadowblade"
-  | "vargr"
-  | "smith"
-  | "alchemist";
+  | "vargr";
 
 /** Classe de départ de chaque évolution. */
 export const EVOLUTION_BASE: Record<Evolution, BaseClass> = {
@@ -482,8 +485,6 @@ export const EVOLUTION_BASE: Record<Evolution, BaseClass> = {
   valkyrie: "support",
   shadowblade: "thief",
   vargr: "thief",
-  smith: "merchant",
-  alchemist: "merchant",
 };
 export const EVOLUTIONS: readonly Evolution[] = Object.keys(EVOLUTION_BASE) as Evolution[];
 
@@ -546,9 +547,6 @@ export const SUPPORT_SKILL_SLOTS = 5;
  * l'auto-combat quand aucune compétence de l'ordre n'est prête. Elle n'occupe pas d'emplacement.
  */
 export const BASIC_ATTACK: SkillId = "attack";
-
-/** Types de compagnon (`EntityState.companionType`) : golem d'argile et plante carnivore de l'Alchimiste. */
-export type CompanionType = "clay_golem" | "carnivorous_sprout";
 
 /**
  * Effets d'état (contrat 2.12), repris de Ragnarok pre-renewal. Chances et durées réduites par les attributs de la
@@ -644,9 +642,6 @@ export interface EntityState {
   job?: Job;
   /** Joueurs seulement : plumes de cygne de la Valkyrie (absent = aucune). */
   spheres?: number;
-  /** Compagnons seulement : joueur qui l'a invoqué, et type. */
-  owner?: EntityId;
-  companionType?: CompanionType;
   /**
    * Monstres seulement : affaiblissements en cours (absent = aucun). Une compétence relancée sur
    * le même monstre remplace son affaiblissement précédent.
@@ -888,9 +883,9 @@ export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow", "katar"];
 
 /** Types d'armes que chaque classe peut porter (les objets précisent en plus leurs classes, `EquipInfo.jobs`). */
 export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
-  guardian: ["sword_1h", "spear_1h", "mace", "axe_2h"],
+  guardian: ["sword_1h", "spear_1h", "mace", "axe_1h", "axe_2h"],
   bulwark: ["sword_1h", "spear_1h"],
-  thunder: ["mace", "axe_2h"],
+  thunder: ["mace", "axe_1h", "axe_2h"],
   archer: ["bow"],
   hunter: ["bow"],
   skald: ["bow", "instrument"],
@@ -903,9 +898,6 @@ export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
   thief: ["dagger", "sword_1h", "bow"],
   shadowblade: ["katar", "dagger"],
   vargr: ["dagger", "sword_1h", "bow"],
-  merchant: ["axe_1h", "axe_2h", "mace", "dagger", "sword_1h"],
-  smith: ["axe_1h", "axe_2h", "mace"],
-  alchemist: ["axe_1h", "mace", "dagger"],
 };
 
 /**

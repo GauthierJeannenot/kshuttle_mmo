@@ -382,9 +382,12 @@ const CHARACTER_COLUMNS =
 function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   const items = rowsToItems(itemRows);
   let jobs = parseJobs(row.jobs);
+  // Classe inconnue (marchand, forgeron, alchimiste retirés au contrat 2.16) : le personnage repart en gardien
+  // au métier 1 ; niveau, attributs, objets et monnaie gardés, l'équipement qu'il ne peut plus porter va au sac.
   let job: Job = isJob(row.build) ? row.build : DEFAULT_JOB;
   let presetsRaw = row.presets;
-  if (Object.keys(jobs).length === 0) {
+  const legacy = !row.jobs || typeof row.jobs !== "object" || Object.keys(row.jobs).length === 0;
+  if (legacy) {
     // Personnage d'avant le contrat 2.11 : son build devient l'évolution du même nom, débloquée au métier 1,
     // et sa classe de départ est au métier maximal. Attributs et équipement gardés, compétences à apprendre.
     jobs = { [baseClassOf(job)]: { level: MAX_JOB_LEVEL, xp: 0 }, [job]: { level: 1, xp: 0 } };

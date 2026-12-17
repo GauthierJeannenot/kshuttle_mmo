@@ -91,9 +91,6 @@ export const BOT_BUILDS: Record<Job, Partial<Record<Attribute, number>>> = {
   thief: { agi: 3, str: 2, dex: 1 },
   shadowblade: { agi: 3, str: 2, luk: 1 },
   vargr: { str: 3, agi: 2, dex: 1 },
-  merchant: { str: 3, vit: 2, dex: 1 },
-  smith: { str: 3, vit: 2, dex: 1 },
-  alchemist: { str: 2, vit: 2, int: 1, dex: 1 },
 };
 
 /** Type d'arme que porte le bot d'une classe (celle de son équipement de palier 1). */

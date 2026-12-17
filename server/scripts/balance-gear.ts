@@ -27,9 +27,6 @@ const FAMILY: Record<Job, Family> = {
   thief: "dagger",
   vargr: "dagger",
   shadowblade: "katar",
-  merchant: "axe",
-  smith: "axe",
-  alchemist: "axe",
 };
 
 function tier(lists: Record<Family, ItemDefId[]>): GearTier {

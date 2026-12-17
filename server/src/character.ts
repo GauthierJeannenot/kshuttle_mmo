@@ -200,8 +200,8 @@ export function newCharacterData(zone: string, pos: Vec2, job: BaseClass): Chara
 }
 
 /**
- * Arme de départ de chaque classe : l'arme de début de Ragnarok de son type (Sword, Bow, Rod, Mace, Knife,
- * Axe), niveau requis ramené à 1.
+ * Arme de départ de chaque classe : l'arme de début de Ragnarok de son type (Sword, Bow, Rod, Mace, Knife),
+ * niveau requis ramené à 1.
  */
 export const STARTER_WEAPON: Record<BaseClass, ItemDefId> = {
   guardian: "ash_blade",
@@ -209,7 +209,6 @@ export const STARTER_WEAPON: Record<BaseClass, ItemDefId> = {
   mage: "seidr_wand",
   support: "oak_cudgel",
   thief: "birch_knife",
-  merchant: "hand_axe",
 };
 
 /** Potions basiques offertes à la création (Gorgée d'hydromel, 100 PV, niveau 1). */
@@ -743,11 +742,9 @@ export function addJobXp(c: CharacterData, amount: number): number[] {
   return reached;
 }
 
-/** Taille de l'inventaire : celle du jeu, plus Dos de mule. */
-export function inventorySlotsOf(c: Pick<CharacterData, "skills">): number {
-  let n = config.player.inventorySlots;
-  for (const p of passivesOf(c)) if (p.kind === "inventory") n += p.slots;
-  return n;
+/** Taille de l'inventaire. */
+export function inventorySlotsOf(_c: Pick<CharacterData, "skills">): number {
+  return config.player.inventorySlots;
 }
 
 /** Classe de départ de la classe active. */

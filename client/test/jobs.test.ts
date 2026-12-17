@@ -6,10 +6,10 @@ import { missingRequirements } from "../src/ui/skill-tree";
 import { selfState, SKILLS } from "./helpers";
 
 describe("métiers (contrat 2.11)", () => {
-  it("libellés et résumés pour les 18 classes, 6 classes de départ à 2 évolutions", () => {
+  it("libellés et résumés pour les 15 classes, 5 classes de départ à 2 évolutions (marchand retiré, 2.16)", () => {
     for (const j of JOBS) expect(JOB_LABELS[j] && JOB_HINTS[j]).toBeTruthy();
     expect([...BASE_CLASS_ORDER].sort()).toEqual([...BASE_CLASSES].sort());
-    expect(Object.values(CLASS_EVOLUTIONS).flat()).toHaveLength(12);
+    expect(Object.values(CLASS_EVOLUTIONS).flat()).toHaveLength(10);
     expect(jobTitle("bulwark")).toBe("Rempart (Gardien)");
     expect(jobTitle("guardian")).toBe("Gardien");
   });

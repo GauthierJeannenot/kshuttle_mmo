@@ -28,7 +28,6 @@ import {
   type NpcRole,
   type ItemDefId,
   type AutoCombatConfig,
-  type CompanionType,
   type Evolution,
   type Job,
   type SkillTree,
@@ -111,7 +110,7 @@ import {
 } from "./equipment.ts";
 import { RECIPES, RECIPES_BY_ID } from "./content/recipes.ts";
 import { config } from "./config.ts";
-import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, POTION_HEAL_MS, POTION_TOSS_FACTOR, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
+import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, POTION_HEAL_MS, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
 import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES, MVP_LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
@@ -224,20 +223,6 @@ interface Buff {
   song?: boolean;
 }
 
-/** Compagnon invoqué (golem d'argile, plante carnivore) ; `until` en temps de simulation (s). */
-export interface Companion {
-  id: EntityId;
-  kind: "companion";
-  type: CompanionType;
-  owner: EntityId;
-  pos: Vec2;
-  facing: number;
-  until: number;
-  nextAttackAt: number;
-  /** Niveau de la compétence d'invocation. */
-  level: number;
-}
-
 /** Effets passifs de la classe active, regroupés (recalculés par `refreshStats`). */
 interface PassiveSet {
   all: PassiveEffect[];
@@ -250,14 +235,9 @@ interface PassiveSet {
   regenPermil: number;
   rangeBonus: Array<{ tiles: number; weapons: WeaponType[] }>;
   shopPct: number;
-  currencyPct: number;
-  potionPct: number;
-  lootPct: number;
   ravenAtk: number;
-  companionPct: number;
   raven: boolean;
   mimic: boolean;
-  craftPct: { weapon: number; armor: number };
   skillBoost: Map<SkillId, { pct: number; hitPct: number }>;
   lowHp: Array<Extract<PassiveEffect, { kind: "lowHp" }>>;
 }
@@ -471,8 +451,6 @@ export class World {
 
   private readonly players = new Map<EntityId, Player>();
   private readonly monsters = new Map<EntityId, Monster>();
-  private readonly companions = new Map<EntityId, Companion>();
-  private nextCompanionId = 1;
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
   private announcements: Announcement[] = [];
@@ -585,7 +563,6 @@ export class World {
     if (!p) return undefined;
     this.syncData(p);
     this.players.delete(id);
-    this.dismissCompanions(id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
       if (m.aggroTarget === id) this.loseTarget(m);
@@ -983,7 +960,6 @@ export class World {
     p.mimic = null;
     p.autoTarget = null;
     p.autoPath = null;
-    this.dismissCompanions(p.id);
     this.refreshStats(p);
     p.inventoryDirty = true;
   }
@@ -1044,7 +1020,6 @@ export class World {
     // Ce qui venait des compétences retirées s'arrête.
     p.buffs = p.buffs.filter((b) => b.source !== p.id || this.levelOf(p, SKILLS_BY_ID.get(b.skill)!) > 0);
     if (this.levelOf(p, SKILLS_BY_ID.get("swan_feathers")!) === 0) p.spheres = 0;
-    this.dismissCompanions(p.id);
     this.refreshStats(p);
     return "ok";
   }
@@ -1115,7 +1090,7 @@ export class World {
     return RECIPES.map((r) => {
       const def = equipmentDef(r.item)!;
       const a = p?.stats.attributes;
-      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1, 0, false, p ? this.craftBonus(p, def) : 0);
+      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1, 0, false);
       return {
         id: r.id,
         item: createItem(r.item, { slotted: r.slotted, uid: `recipe:${r.id}` }),
@@ -1126,11 +1101,6 @@ export class World {
         baseChance: Math.round(chance),
       };
     });
-  }
-
-  /** Compétences de fabrication (Science des armes, Forge d'Eitri, Fonte du minerai), en %. */
-  private craftBonus(p: Player, def: { weapon?: unknown }): number {
-    return def.weapon ? p.passives.craftPct.weapon : p.passives.craftPct.armor;
   }
 
   /** Composants et monnaie présents ? */
@@ -1171,7 +1141,7 @@ export class World {
     if (!canHold(p.data, [createItem(def.id)])) return "inventory_full";
     this.payCost(p, materials, recipe.currency);
     const a = p.stats.attributes;
-    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, !!element, this.rng, this.craftBonus(p, def));
+    const chance = rollCraftChance(def, p.data.level, a.dex, a.luk, stars, !!element, this.rng);
     if (this.rng() * 100 >= chance) {
       this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
       return "ok";
@@ -1268,8 +1238,7 @@ export class World {
     const idx = p.data.inventory.findIndex((i) => i.uid === uid);
     const item = p.data.inventory[idx];
     if (!item || !Number.isInteger(quantity) || quantity < 1 || quantity > item.quantity) return "invalid_item";
-    // Bagou : le recyclage rapporte plus (Overcharge de Ragnarok).
-    const currency = Math.floor((salvageValue(item, quantity) * (100 + p.passives.currencyPct)) / 100);
+    const currency = salvageValue(item, quantity);
     item.quantity -= quantity;
     if (item.quantity <= 0) p.data.inventory.splice(idx, 1);
     p.data.currency += currency;
@@ -1429,7 +1398,6 @@ export class World {
       }
       this.updateMonster(m, dt);
     }
-    for (const c of [...this.companions.values()]) this.updateCompanion(c);
     // `self` porte `inCombat` et la cible de l'auto-combat : le renvoyer quand ils changent.
     for (const p of this.players.values()) {
       if (p.autoTarget !== p.sentAutoTarget || this.isInCombat(p) !== p.sentInCombat) p.selfDirty = true;
@@ -1456,20 +1424,6 @@ export class World {
         ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
         ...(p.sitting ? { sitting: true as const } : {}),
         ...this.ailmentsState(p, toServerTime),
-      });
-    }
-    for (const c of this.companions.values()) {
-      out.push({
-        id: c.id,
-        kind: "companion",
-        name: c.type === "clay_golem" ? "Golem d'argile" : "Plante carnivore",
-        pos: { x: round3(c.pos.x), y: round3(c.pos.y) },
-        facing: round3(c.facing),
-        hp: 1,
-        maxHp: 1,
-        level: 0,
-        owner: c.owner,
-        companionType: c.type,
       });
     }
     for (const g of this.zone.gates) {
@@ -1809,10 +1763,9 @@ export class World {
    * `EFFECT_TICK_MS`.
    */
   private drinkPotion(p: Player, uid: string, def: ConsumableDef): void {
-    // Comme dans Ragnarok, chaque point de VIT rend les potions 2 % plus efficaces ; Science des potions et
-    // Distillation s'y ajoutent.
+    // Comme dans Ragnarok, chaque point de VIT rend les potions 2 % plus efficaces.
     const vitPct = 2 * p.stats.attributes.vit;
-    const heal = Math.floor((def.heal * (100 + vitPct) * (100 + p.passives.potionPct)) / 10_000);
+    const heal = Math.floor((def.heal * (100 + vitPct)) / 100);
     p.itemCooldownUntil = this.time + POTION_COOLDOWN_MS / 1000;
     consumeOne(p.data, uid);
     p.selfDirty = true;
@@ -1857,7 +1810,6 @@ export class World {
     p.devotion = null;
     p.mimic = null;
     this.clearAilments(p);
-    this.dismissCompanions(p.id);
     this.refreshStats(p);
     p.moveToPath = null;
     p.autoPath = null;
@@ -1988,8 +1940,6 @@ export class World {
     if (typeof n.spheres === "number" && p.spheres < n.spheres) return "conditions";
     if (n.buff && !p.buffs.some((b) => b.skill === n.buff && b.until > this.time)) return "conditions";
     if (n.raven && !p.passives.raven) return "conditions";
-    if (n.potion && !this.weakestPotion(p)) return "conditions";
-    if (n.currency && p.data.currency < n.currency) return "not_enough_currency";
     // Immobile (Égide de Hildr) : ni attaque ni compétence offensive ; caché sans bouger : seulement ce qui s'y prête.
     if (skill.target === "enemy" && this.hasFlag(p, "immobile")) return "conditions";
     if (this.isHidden(p) && !p.hiddenMove && !n.hidden && skill.id !== "back_stab") return "conditions";
@@ -2177,17 +2127,6 @@ export class World {
     return this.time < m.guardUntil && this.rng() * 100 < m.guardBlockPct;
   }
 
-  /** Potion la plus faible de l'inventaire que le joueur peut boire (Lancer de potion). */
-  private weakestPotion(p: Player): { uid: string; def: ConsumableDef } | null {
-    let best: { uid: string; def: ConsumableDef } | null = null;
-    for (const item of p.data.inventory) {
-      const def = ITEMS_BY_ID.get(item.def);
-      if (def?.kind !== "consumable" || def.minLevel > p.data.level) continue;
-      if (!best || def.heal < best.def.heal) best = { uid: item.uid, def };
-    }
-    return best;
-  }
-
   /**
    * Effet d'une compétence (après l'incantation éventuelle). `proc` : déclenchée par une autre (attaque normale,
    * enchaînement) : ni recharge ni délai, ni coût en pièces.
@@ -2207,9 +2146,6 @@ export class World {
     // Coûts.
     const n = def.needs;
     if (n.hpCostPct) p.hp = Math.max(1, p.hp - Math.floor((p.hp * n.hpCostPct) / 100));
-    if (n.currency && !proc) {
-      p.data.currency -= n.currency;
-    }
     let spheresUsed = 0;
     if (n.spheres === "all") spheresUsed = p.spheres;
     else if (n.spheres) spheresUsed = n.spheres;
@@ -2343,9 +2279,6 @@ export class World {
       case "knockback":
         for (const m of monsters) if (alive(m) && !m.type.boss) this.knockback(m, p.pos, effect.tiles);
         return;
-      case "summon":
-        this.summon(p, effect.companion, effect.durationMs, level);
-        return;
       case "steal":
         for (const m of monsters) if (alive(m)) this.steal(p, m, effect.chancePct);
         return;
@@ -2426,16 +2359,6 @@ export class World {
       case "charge":
         if (resolved.kind === "monster") this.chargeTo(p, resolved);
         return;
-      case "potion": {
-        const potion = this.weakestPotion(p);
-        if (!potion) return;
-        consumeOne(p.data, potion.uid);
-        p.inventoryDirty = true;
-        // Lancée, la potion soigne d'un coup, sur la base d'avant le soin étalé.
-        const amount = Math.floor((potion.def.heal * POTION_TOSS_FACTOR * (effect.pct + p.passives.potionPct)) / 100);
-        for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
-        return;
-      }
     }
   }
 
@@ -2486,7 +2409,6 @@ export class World {
     let pct = e.pct ?? 100;
     if (e.strVsRaces?.races.includes(m.type.race)) pct += e.strVsRaces.pctPerStr * p.stats.attributes.str;
     if (e.formula === "charge") pct = 100 + 100 * Math.floor(ctx.chargeFrom / 3);
-    if (e.formula === "satchel") pct = 150 + Math.floor((100 * p.data.inventory.length) / Math.max(1, inventorySlotsOf(p.data)));
     const boost = p.passives.skillBoost.get(skill.id);
     if (boost) pct = Math.floor((pct * (100 + boost.pct)) / 100);
     const element = e.element ?? skill.element ?? (e.type === "physical" ? this.weaponElement(p) : "neutral");
@@ -2930,83 +2852,6 @@ export class World {
     p.autoPath = null;
   }
 
-  // -------------------------------------------------------------------------
-  // Compagnons
-  // -------------------------------------------------------------------------
-
-  /** Invoque un compagnon (un seul de chaque type par joueur : le nouveau remplace l'ancien). */
-  private summon(p: Player, type: CompanionType, durationMs: number, level: number): void {
-    for (const c of this.companions.values()) if (c.owner === p.id && c.type === type) this.companions.delete(c.id);
-    const id = `c${this.nextCompanionId++}`;
-    this.companions.set(id, {
-      id,
-      kind: "companion",
-      type,
-      owner: p.id,
-      pos: { x: p.pos.x + 0.6, y: p.pos.y + 0.6 },
-      facing: p.facing,
-      until: this.time + durationMs / 1000,
-      nextAttackAt: this.time + 1,
-      level,
-    });
-    if (!this.isValidPosition(this.companions.get(id)!.pos)) this.companions.get(id)!.pos = { ...p.pos };
-  }
-
-  private dismissCompanions(owner: EntityId): void {
-    for (const c of [...this.companions.values()]) if (c.owner === owner) this.companions.delete(c.id);
-  }
-
-  /**
-   * Golem : suit son maître et frappe sa cible (ou ce qui l'attaque), toutes les 1,5 s : 10 + 3 × niveau.
-   * Plante : immobile, frappe le monstre libre le plus proche à 3 tuiles toutes les 2 s : (50 + 10 × niveau) % de
-   * l'ATK du maître. Les monstres ne visent pas les compagnons.
-   */
-  private updateCompanion(c: Companion): void {
-    const owner = this.players.get(c.owner);
-    if (!owner || owner.respawnAt !== null || this.time >= c.until) {
-      this.companions.delete(c.id);
-      return;
-    }
-    const golem = c.type === "clay_golem";
-    const reach = golem ? MELEE_RANGE : 3;
-    let target: Monster | undefined;
-    if (golem) {
-      const wanted = owner.focus ?? owner.autoTarget;
-      target = wanted ? this.monsters.get(wanted) : undefined;
-      if (!this.isAlive(target)) target = [...this.monsters.values()].find((m) => this.isAlive(m) && m.aggroTarget === owner.id);
-    } else {
-      let best = Infinity;
-      for (const m of this.monsters.values()) {
-        if (!this.isAlive(m) || !this.freeFor(m, owner) || (this.isBossKind(m) && owner.data.autoCombat.config.bosses === "avoid")) continue;
-        const d = distance(c.pos, m.pos);
-        if (d <= reach && d < best && (m.taggedBy !== null || m.aggroTarget !== null)) {
-          best = d;
-          target = m;
-        }
-      }
-    }
-    if (golem) {
-      const goal = target && this.isAlive(target) ? target.pos : owner.pos;
-      const stopAt = target ? reach - 0.2 : 1.2;
-      const d = distance(c.pos, goal);
-      if (d > stopAt) {
-        const dir = { x: (goal.x - c.pos.x) / d, y: (goal.y - c.pos.y) / d };
-        c.pos = stepMovement(this.zone.info, c.pos, dir, TICK_SECONDS, PLAYER_SPEED, config.monster.radius);
-        c.facing = Math.atan2(dir.y, dir.x);
-      }
-      // Trop loin (porte, chemin bloqué) : il rejoint son maître.
-      if (distance(c.pos, owner.pos) > 12) c.pos = { ...owner.pos };
-    }
-    if (!target || !this.isAlive(target) || distance(c.pos, target.pos) > reach || this.time < c.nextAttackAt) return;
-    c.nextAttackAt = this.time + (golem ? 1.5 : 2);
-    c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
-    const base = golem
-      ? 10 + 3 * owner.data.level
-      : ((owner.stats.derived.atk + owner.stats.derived.weaponAtk) * (50 + 10 * c.level)) / 100;
-    const amount = Math.max(1, Math.floor((base * (100 + owner.passives.companionPct)) / 100));
-    this.damageMonster(target, owner, amount, golem ? "mokkurkalfi_call" : "carnivorous_sprout");
-  }
-
   /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
   private engage(m: Monster, p: Player): void {
     // Boss et serviteurs (contrat 2.13) : jamais attribués, chacun peut frapper ; l'escorte défend son boss.
@@ -3204,10 +3049,6 @@ export class World {
     // Butin : chaque objet va à un membre proche tiré au sort.
     const byRecipient = new Map<Player, ItemInstance[]>();
     const loot = this.rollLoot(m.type.id);
-    // Flair du nain : chance de tirer une seconde fois les composants.
-    if (owner.passives.lootPct > 0 && this.rng() * 100 < owner.passives.lootPct) {
-      loot.push(...this.rollLoot(m.type.id).filter((i) => i.kind === "material"));
-    }
     for (const item of loot) {
       const p = n === 1 ? owner : sharers[Math.floor(this.rng() * n)]!;
       const list = byRecipient.get(p) ?? [];
@@ -3542,7 +3383,7 @@ export class World {
     const party = (this.partyOf(p.id) ?? [p.id]).map((id) => this.players.get(id)).filter((a): a is Player => !!a);
     const near = (a: Player) => a === p || distance(p.pos, a.pos) <= range;
     if (kinds.has("resurrect")) return party.find((a) => a.respawnAt !== null && near(a)) ?? null;
-    if (kinds.has("heal") || kinds.has("potion") || (kinds.has("hot") && !kinds.has("buff"))) {
+    if (kinds.has("heal") || (kinds.has("hot") && !kinds.has("buff"))) {
       const hasHot = (a: Player) => kinds.has("hot") && a.hots.some((h) => h.skill === skill.id);
       if (skill.target === "self" && !def.area) return p.hp / this.maxHpOf(p) < config.auto.healBelow && !hasHot(p) ? p : null;
       if (skill.target === "self") return this.woundedAlly(p, def.area!.radius, hasHot) ? p : null;
@@ -3552,10 +3393,6 @@ export class World {
     if (kinds.has("spheres")) {
       const max = def.effects.find((e) => e.kind === "spheres")!;
       return max.kind === "spheres" && p.spheres < max.max ? p : null;
-    }
-    if (kinds.has("summon")) {
-      const e = def.effects.find((x) => x.kind === "summon")!;
-      return e.kind === "summon" && ![...this.companions.values()].some((c) => c.owner === p.id && c.type === e.companion) ? p : null;
     }
     if (kinds.has("hide")) {
       const wanted = order.some((s) => s !== skill && s.levels[Math.max(0, this.levelOf(p, s) - 1)]!.needs.hidden && this.skillReady(p, s));
@@ -4216,14 +4053,9 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
     regenPermil: 0,
     rangeBonus: [],
     shopPct: 0,
-    currencyPct: 0,
-    potionPct: 0,
-    lootPct: 0,
     ravenAtk: 0,
-    companionPct: 0,
     raven: false,
     mimic: false,
-    craftPct: { weapon: 0, armor: 0 },
     skillBoost: new Map(),
     lowHp: [],
   };
@@ -4257,30 +4089,14 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
       case "shopPct":
         out.shopPct = Math.max(out.shopPct, e.pct);
         break;
-      case "currencyPct":
-        out.currencyPct += e.pct;
-        break;
-      case "potionPct":
-        out.potionPct += e.pct;
-        break;
-      case "lootPct":
-        out.lootPct += e.pct;
-        break;
       case "ravenAtk":
         out.ravenAtk += e.flat;
-        break;
-      case "companionPct":
-        out.companionPct += e.pct;
         break;
       case "raven":
         out.raven = true;
         break;
       case "mimic":
         out.mimic = true;
-        break;
-      case "craftPct":
-        if (e.only !== "armor") out.craftPct.weapon += e.pct;
-        if (e.only !== "weapon") out.craftPct.armor += e.pct;
         break;
       case "skillBoost":
         out.skillBoost.set(e.skill, { pct: e.pct, hitPct: e.hitPct });
@@ -4289,7 +4105,6 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
         out.lowHp.push(e);
         break;
       case "stat":
-      case "inventory":
         break;
     }
   }
