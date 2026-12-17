@@ -97,3 +97,39 @@ describe("prédiction locale avec la simulation partagée", () => {
     expect(p.applyInput(zone, right)).toMatchObject({ seq: 4 });
   });
 });
+
+describe("affichage entre deux ticks", () => {
+  it("la position affichée glisse du pas précédent au pas courant selon l'avancée dans le tick", () => {
+    const p = new Predictor();
+    p.reset({ x: 5, y: 5 });
+    p.applyInput(zone, right);
+    p.setTickProgress(0);
+    expect(p.renderPos!.x).toBeCloseTo(5);
+    p.setTickProgress(0.5);
+    expect(p.renderPos!.x).toBeCloseTo(5 + step / 2);
+    p.setTickProgress(1);
+    expect(p.renderPos!.x).toBeCloseTo(5 + step);
+  });
+
+  it("à l'arrêt, la position affichée ne bouge plus", () => {
+    const p = new Predictor();
+    p.reset({ x: 5, y: 5 });
+    p.applyInput(zone, right);
+    p.applyInput(zone, { x: 0, y: 0 });
+    p.setTickProgress(0.3);
+    expect(p.renderPos!.x).toBeCloseTo(5 + step);
+  });
+
+  it("une réconciliation sans écart ne fait pas sauter l'affichage en cours de tick", () => {
+    const p = new Predictor();
+    p.reset({ x: 5, y: 5 });
+    for (let i = 0; i < 3; i++) p.applyInput(zone, right);
+    p.setTickProgress(0.4);
+    const before = { ...p.renderPos! };
+    let server = { x: 5, y: 5 };
+    for (let i = 0; i < 2; i++) server = stepMovement(zone, server, right);
+    p.reconcile(zone, server, 2);
+    expect(p.renderPos!.x).toBeCloseTo(before.x);
+    expect(p.renderPos!.y).toBeCloseTo(before.y);
+  });
+});

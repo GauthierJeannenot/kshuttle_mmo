@@ -27,10 +27,19 @@ export class Predictor {
   visualOffset: Vec2 = { x: 0, y: 0 };
   readonly pending: PendingInput[] = [];
   private nextSeq = 1;
+  /**
+   * Position logique avant le dernier tick appliqué. La prédiction avance par pas d'un tick
+   * (20 par seconde) alors que l'écran se redessine plus souvent : l'affichage glisse de
+   * `prevPos` vers `pos` entre deux ticks, sinon le personnage avance par à-coups.
+   */
+  private prevPos: Vec2 | null = null;
+  /** Avancée (0 à 1) dans le tick en cours, fournie par la boucle client. */
+  private alpha = 1;
 
   /** Repart de zéro (nouvelle connexion ou changement de zone). Les `seq` continuent de croître. */
   reset(pos: Vec2 | null = null): void {
     this.pos = pos ? { ...pos } : null;
+    this.prevPos = this.pos ? { ...this.pos } : null;
     this.pending.length = 0;
     this.visualOffset = { x: 0, y: 0 };
   }
@@ -45,7 +54,10 @@ export class Predictor {
     const seq = this.nextSeq++;
     const input = { seq, dir: { x: dir.x, y: dir.y } };
     this.pending.push(input);
-    if (this.pos) this.pos = stepMovement(zone, this.pos, input.dir);
+    if (this.pos) {
+      this.prevPos = this.pos;
+      this.pos = stepMovement(zone, this.pos, input.dir);
+    }
     return { t: "move", seq, dir: input.dir };
   }
 
@@ -62,6 +74,12 @@ export class Predictor {
       const oy = this.visualOffset.y + this.pos.y - p.y;
       this.visualOffset = Math.hypot(ox, oy) > SNAP_DISTANCE ? { x: 0, y: 0 } : { x: ox, y: oy };
     }
+    // Le pas en cours d'affichage est décalé comme la position : la glissade entre ticks continue.
+    if (this.pos && this.prevPos) {
+      this.prevPos = { x: this.prevPos.x + p.x - this.pos.x, y: this.prevPos.y + p.y - this.pos.y };
+    } else {
+      this.prevPos = { ...p };
+    }
     this.pos = p;
   }
 
@@ -71,9 +89,19 @@ export class Predictor {
     this.visualOffset = { x: this.visualOffset.x * k, y: this.visualOffset.y * k };
   }
 
-  /** Position à afficher (logique + écart visuel). */
+  /** Avancée dans le tick en cours (0 : début, 1 : fin), à donner à chaque image. */
+  setTickProgress(alpha: number): void {
+    this.alpha = Math.min(1, Math.max(0, alpha));
+  }
+
+  /** Position à afficher : glissade entre les deux derniers ticks, plus l'écart visuel. */
   get renderPos(): Vec2 | null {
     if (!this.pos) return null;
-    return { x: this.pos.x + this.visualOffset.x, y: this.pos.y + this.visualOffset.y };
+    const from = this.prevPos ?? this.pos;
+    const a = this.alpha;
+    return {
+      x: from.x + (this.pos.x - from.x) * a + this.visualOffset.x,
+      y: from.y + (this.pos.y - from.y) * a + this.visualOffset.y,
+    };
   }
 }
