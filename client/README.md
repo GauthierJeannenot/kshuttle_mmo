@@ -18,14 +18,20 @@ npm run build      # vérification des types + build de production
 npm run mock       # serveur factice seul
 npm run smoke      # client sans rendu contre le serveur factice : prédiction puis auto-combat
 npm run e2e        # navigateur sans affichage (Playwright) contre le vrai serveur, voir plus bas
+npm run e2e:report # tableau Markdown des observables du dernier `npm run e2e`
 ```
 
 Test de bout en bout (`e2e/`, `playwright.config.ts`) : un nouveau personnage niveau 1 apparaît
 à Askheimr, prend les quêtes du jour chez Sigrún, et l'automatisation les fait jusqu'au rendu.
 Il faut PostgreSQL (`npm run db:up` dans `server/`, ou `DATABASE_URL`) ; Playwright démarre seul
-le serveur de jeu (port 8091, avec `QUEST_KILLS_OVERRIDE=3` : 3 victoires par quête au lieu du
-calibrage) et Vite (port 5174). La première fois : `npx playwright install chromium`.
-Compter environ 2 minutes.
+le serveur de jeu (port 8091) et Vite (port 5174). La première fois : `npx playwright install chromium`.
+Rien n'est accéléré : les quêtes gardent leur calibrage (~10 min chacune), compter 25 à 45 minutes.
+Ces tests tournent chaque nuit à 3 h, heure de Paris (workflow « Nuit », `.github/workflows/nightly.yml`,
+aussi lançable à la main depuis l'onglet Actions), pas sur les PR : ils portent l'étiquette `@nuit`.
+Les tests courts (sans `@nuit`, ex. `e2e/itemisation.spec.ts`) tournent sur chaque PR :
+`npm run e2e -- --grep-invert @nuit`. Chaque parcours écrit ses observables
+(durée, temps hors de la ville, victoires/min, XP/min, monnaie, morts, potions, PV minimum, temps par
+quête) dans `e2e-report/<parcours>.json`, repris en tableau dans le résumé de la tâche.
 
 URL du serveur, par ordre de priorité : paramètre d'adresse `?server=ws://hote:port`, variable
 `VITE_SERVER_URL` (fichiers `.env*`, voir `.env.mock`), sinon `ws://localhost:8080`.

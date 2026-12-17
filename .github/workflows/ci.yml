@@ -1,6 +1,7 @@
 # Intégration continue : vérifie chaque PR et chaque poussée sur main.
 # Tâches : serveur (avec PostgreSQL), client, un essai de bout en bout où le test de fumée du
-# client joue contre le vrai serveur, le navigateur, et la pile de production Docker (deploy/).
+# client joue contre le vrai serveur, les tests courts dans le navigateur, et la pile de production
+# Docker (deploy/). Les parcours en temps réel (étiquette @nuit, longs) tournent chaque nuit : voir nightly.yml.
 name: CI
 
 on:
@@ -114,7 +115,7 @@ jobs:
         run: cat server.log
 
   e2e:
-    name: Navigateur (Playwright, quêtes du jour jusqu'au rendu)
+    name: Navigateur (Playwright, tests courts)
     runs-on: ubuntu-latest
     needs: [server, client]
     timeout-minutes: 15
@@ -139,13 +140,13 @@ jobs:
       - name: Installer Chromium (version fixée par @playwright/test)
         working-directory: client
         run: npx playwright install --with-deps chromium
-      # Playwright démarre lui-même le serveur de jeu (QUEST_KILLS_OVERRIDE) et Vite : voir client/playwright.config.ts.
-      - name: Test de bout en bout dans le navigateur
+      # Les parcours en temps réel (étiquette @nuit) tournent dans le workflow Nuit, pas ici.
+      - name: Tests courts dans le navigateur (sans @nuit)
         working-directory: client
         env:
           DATABASE_URL: ${{ env.DB_URL }}
-        run: npm run e2e
-      - name: Rapport Playwright (traces en cas d'échec)
+        run: npm run e2e -- --grep-invert @nuit
+      - name: Rapport Playwright (captures en cas d'échec)
         if: failure()
         uses: actions/upload-artifact@v7
         with:

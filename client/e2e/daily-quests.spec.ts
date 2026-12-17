@@ -2,17 +2,20 @@
  * Bout en bout, dans un vrai navigateur : un nouveau personnage (niveau 1) apparaît en ville,
  * va voir Sigrún, prend les quêtes du jour, puis l'automatisation les fait toutes jusqu'au rendu.
  *
- * Le serveur tourne avec QUEST_KILLS_OVERRIDE (voir playwright.config.ts) : chaque quête demande
- * quelques victoires au lieu des ~15 min calibrées. Le reste (trajet par les portes, combat, retour,
- * rendu, récompenses) est le vrai parcours.
+ * Rien n'est accéléré : les quêtes ont leur nombre de victoires calibré (~10 min d'auto-combat chacune),
+ * le trajet par les portes, le combat, le retour, le rendu et les récompenses sont le vrai parcours.
+ * Les observables du parcours (durée, victoires/min, XP/min, morts, potions…) vont dans e2e-report/.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { E2E_GAME_URL, E2E_QUEST_KILLS } from "../playwright.config";
+import { E2E_GAME_URL } from "../playwright.config";
+import { RunObserver } from "./observables";
 
 const TOWN_NAME = "Askheimr, le Foyer du frêne";
 const GIVER_NAME = "Sigrún, la messagère";
 /** Au niveau 1, une seule quête est proposée : seul le vættelin (modèle Poring) est à la portée d'un niveau 1. */
 const LEVEL_1_QUESTS = 1;
+/** Délai pour faire toutes les quêtes : ~10 min chacune plus les trajets, avec de la marge. */
+const ALL_QUESTS_TIMEOUT = 45 * 60_000;
 
 /** Clique sur le corps d'un PNJ, juste sous son étiquette (ancrée au-dessus de sa tête). */
 async function clickNpc(page: Page, name: string): Promise<void> {
@@ -22,12 +25,15 @@ async function clickNpc(page: Page, name: string): Promise<void> {
   await page.mouse.click(box.x + box.width / 2, box.y + box.height + 12);
 }
 
-test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les rend toutes", async ({ page }) => {
+// @nuit : parcours en temps réel, lancé chaque nuit (workflow Nuit), jamais sur les PR.
+test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les rend toutes", { tag: "@nuit" }, async ({ page }) => {
+  test.setTimeout(ALL_QUESTS_TIMEOUT + 5 * 60_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
     if (m.type() === "error" || m.type() === "warning") console.log(`[navigateur] ${m.text()}`);
   });
+  const observer = new RunObserver(page, "niveau-01");
 
   // Nom unique : chaque exécution crée un nouveau personnage.
   const name = `E2e${Date.now().toString(36).slice(-8)}`;
@@ -61,8 +67,9 @@ test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les 
 
   const rows = questWin.locator(".quest-row");
   await expect(rows).toHaveCount(LEVEL_1_QUESTS);
-  await expect(rows.first()).toContainText(`Vaincre ${E2E_QUEST_KILLS} ×`);
+  await expect(rows.first()).toContainText("Vaincre");
   await take.click();
+  observer.start();
 
   // L'automatisation démarre : encart « Quête du jour » actif, pas en pause.
   const tracker = page.locator(".quest-tracker");
@@ -70,9 +77,14 @@ test("un joueur niveau 1 prend les quêtes chez Sigrún et l'automatisation les 
   await expect(tracker).not.toHaveClass(/paused/);
   await expect(tracker).toContainText("automatique");
 
-  // Le personnage part seul, chasse, revient et rend chaque quête (fenêtre laissée ouverte).
-  await expect(questWin.locator(".quest-row.claimed")).toHaveCount(LEVEL_1_QUESTS, { timeout: 5 * 60_000 });
-  await expect(page.locator(".chat-log")).toContainText("Quête rendue");
+  try {
+    // Le personnage part seul, chasse, revient et rend chaque quête (fenêtre laissée ouverte).
+    await expect(questWin.locator(".quest-row.claimed")).toHaveCount(LEVEL_1_QUESTS, { timeout: ALL_QUESTS_TIMEOUT });
+  } finally {
+    // Rapport écrit même en cas d'échec : il dit où le parcours s'est arrêté.
+    const report = observer.write();
+    console.log(`[observables] ${JSON.stringify({ ...report, quests: undefined })}`);
+  }
   await expect(page.locator(".chat-log .chat-line", { hasText: "Quête rendue" })).toHaveCount(LEVEL_1_QUESTS);
 
   // Tout est rendu : retour en ville, plus de quête suivie.
