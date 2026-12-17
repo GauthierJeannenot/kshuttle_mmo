@@ -1,42 +1,43 @@
 /**
  * Quêtes journalières par niveau du joueur quand elles sont données : types de monstres et victoires
- * demandées, pour environ `DAILY_QUESTS.minutes` d'auto-combat seul par quête (moyenne des trois rôles).
- * Un monstre que l'un des rôles ne tue pas assez seul est écarté au profit du suivant par proximité de
- * niveau ; s'il reste moins de `DAILY_QUESTS.perDay` monstres, chaque quête est allongée d'autant.
+ * demandées, pour environ `DAILY_QUESTS.minutes` d'auto-combat seul par quête (rôle le plus lent, équipement
+ * d'un vrai joueur : arme de départ seule avant le niveau 10). Un monstre que l'un des rôles ne tue pas assez seul
+ * est écarté au profit du suivant par proximité de niveau ; s'il en reste moins que `DAILY_QUESTS.perDay`, il y a
+ * moins de quêtes ce jour-là.
  * Fichier généré par `npm run quest-calibrate` (scripts/quest-calibrate.ts) : ne pas modifier à la main.
  */
 
 import type { MonsterTypeId } from "../../../shared/protocol.ts";
 
 export const QUEST_TABLE: Record<number, ReadonlyArray<readonly [MonsterTypeId, number]>> = {
-  1: [["moss_wight", 697]],
-  2: [["moss_wight", 710]],
-  3: [["moss_wight", 352], ["rime_boar", 36]],
-  4: [["moss_wight", 356], ["rime_boar", 35]],
-  5: [["moss_wight", 356], ["rime_boar", 38]],
-  6: [["moss_wight", 366], ["rime_boar", 41]],
-  7: [["moss_wight", 365], ["rime_boar", 38]],
-  8: [["moss_wight", 367], ["rime_boar", 44]],
-  9: [["moss_wight", 246], ["rime_boar", 34], ["iron_wolf", 35]],
-  10: [["rime_boar", 85], ["iron_wolf", 80], ["myrljos", 34]],
-  11: [["rime_boar", 80], ["iron_wolf", 54], ["myrljos", 32]],
-  12: [["iron_wolf", 56], ["myrljos", 32], ["cairn_haugbui", 44]],
-  13: [["iron_wolf", 61], ["myrljos", 39], ["cairn_haugbui", 44]],
-  14: [["iron_wolf", 84], ["myrljos", 36], ["cairn_haugbui", 51]],
-  15: [["iron_wolf", 71], ["myrljos", 38], ["cairn_haugbui", 48]],
-  16: [["iron_wolf", 88], ["myrljos", 39], ["cairn_haugbui", 54]],
-  17: [["iron_wolf", 90], ["myrljos", 40], ["cairn_haugbui", 55]],
-  18: [["iron_wolf", 91], ["myrljos", 41], ["cairn_haugbui", 55]],
-  19: [["iron_wolf", 85], ["myrljos", 43], ["cairn_haugbui", 58]],
-  20: [["myrljos", 59], ["cairn_haugbui", 80], ["hrimkind", 39]],
-  21: [["cairn_haugbui", 83], ["hrimkind", 38], ["fallen_dvergr", 17]],
-  22: [["cairn_haugbui", 88], ["hrimkind", 49], ["fallen_dvergr", 26]],
-  23: [["hrimkind", 58], ["fallen_dvergr", 30], ["abyss_wyrmling", 14]],
-  24: [["cairn_haugbui", 94], ["hrimkind", 60], ["fallen_dvergr", 33]],
-  25: [["cairn_haugbui", 94], ["hrimkind", 62], ["fallen_dvergr", 31]],
-  26: [["cairn_haugbui", 100], ["hrimkind", 60], ["fallen_dvergr", 31]],
-  27: [["hrimkind", 46], ["fallen_dvergr", 34], ["abyss_wyrmling", 14]],
-  28: [["cairn_haugbui", 80], ["hrimkind", 58], ["fallen_dvergr", 32]],
-  29: [["cairn_haugbui", 101], ["hrimkind", 61], ["fallen_dvergr", 37]],
-  30: [["cairn_haugbui", 104], ["hrimkind", 66], ["fallen_dvergr", 39]],
+  1: [["moss_wight", 95]],
+  2: [["moss_wight", 94]],
+  3: [["moss_wight", 94], ["rime_boar", 10]],
+  4: [["moss_wight", 104], ["rime_boar", 11]],
+  5: [["moss_wight", 106]],
+  6: [["moss_wight", 109], ["rime_boar", 15], ["iron_wolf", 12]],
+  7: [["moss_wight", 112], ["iron_wolf", 14]],
+  8: [["moss_wight", 111], ["rime_boar", 11], ["iron_wolf", 16]],
+  9: [["moss_wight", 110], ["rime_boar", 14], ["iron_wolf", 21]],
+  10: [["moss_wight", 117], ["rime_boar", 30], ["iron_wolf", 48]],
+  11: [["moss_wight", 113], ["rime_boar", 38], ["iron_wolf", 54]],
+  12: [["rime_boar", 41], ["iron_wolf", 55], ["cairn_haugbui", 11]],
+  13: [["rime_boar", 41], ["iron_wolf", 56], ["cairn_haugbui", 10]],
+  14: [["iron_wolf", 58], ["cairn_haugbui", 11], ["hrimkind", 21]],
+  15: [["iron_wolf", 61], ["cairn_haugbui", 11], ["hrimkind", 23]],
+  16: [["iron_wolf", 66], ["cairn_haugbui", 13], ["hrimkind", 27]],
+  17: [["iron_wolf", 66], ["cairn_haugbui", 15], ["hrimkind", 21]],
+  18: [["iron_wolf", 69], ["cairn_haugbui", 17], ["hrimkind", 22]],
+  19: [["rime_boar", 54], ["iron_wolf", 71], ["cairn_haugbui", 16]],
+  20: [["cairn_haugbui", 27], ["hrimkind", 30], ["fallen_dvergr", 10]],
+  21: [["cairn_haugbui", 37], ["hrimkind", 12], ["fallen_dvergr", 10]],
+  22: [["cairn_haugbui", 55], ["hrimkind", 27], ["fallen_dvergr", 13]],
+  23: [["cairn_haugbui", 32], ["hrimkind", 34], ["fallen_dvergr", 13]],
+  24: [["cairn_haugbui", 52], ["hrimkind", 26], ["fallen_dvergr", 14]],
+  25: [["cairn_haugbui", 50], ["hrimkind", 34], ["fallen_dvergr", 15]],
+  26: [["cairn_haugbui", 54], ["hrimkind", 29], ["fallen_dvergr", 15]],
+  27: [["cairn_haugbui", 61], ["hrimkind", 10], ["fallen_dvergr", 16]],
+  28: [["cairn_haugbui", 58], ["hrimkind", 36], ["fallen_dvergr", 16]],
+  29: [["cairn_haugbui", 62], ["hrimkind", 39], ["fallen_dvergr", 18]],
+  30: [["cairn_haugbui", 58], ["hrimkind", 40], ["fallen_dvergr", 19]],
 };
