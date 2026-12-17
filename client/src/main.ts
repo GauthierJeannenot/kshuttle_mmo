@@ -5,7 +5,7 @@ import { CLOSE_CODES, NPC, PROTOCOL_VERSION, type BaseClass } from "../../shared
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
-import { questsToClaim, questTracker } from "./game/quests";
+import { questsToClaim, questTracker, withQuestRest } from "./game/quests";
 import { activeSkills, skillBar, SUPPORT_KEY, supportSlot } from "./game/skills";
 import { GameSession } from "./game/session";
 import { AccountApi, apiBaseFor } from "./net/accounts";
@@ -455,7 +455,7 @@ async function start(): Promise<void> {
     storageWin.update(state.inventory, state.storage, state.inventorySize, state.storageSize, state.npcInReach("storage"));
     questWin.update(me, state.monsterTypes, state.npcInReach("quests"), serverNow);
     menu.update({ Quêtes: questsToClaim(me?.quests) });
-    questTrackerPanel.update(questTracker(me, state.monsterTypes));
+    questTrackerPanel.update(withQuestRest(questTracker(me, state.monsterTypes), state.selfEntity));
     huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
     bossFrame.update(bossLines(state.zone?.bosses ?? [], entities, state.monsterTypes, serverNow));
