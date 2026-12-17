@@ -67,6 +67,8 @@ export class RunObserver {
   private kills = 0;
   private deaths = 0;
   private potions = 0;
+  /** Consommables en inventaire par définition : une baisse = consommables utilisés. */
+  private consumables = new Map<string, number>();
   private damageTaken = 0;
   private damageDealt = 0;
   private minHpPct = 100;
@@ -150,8 +152,18 @@ export class RunObserver {
         if (msg.kind === "death" && msg.target === this.you) this.deaths++;
         if (msg.kind === "damage" && msg.target === this.you) this.damageTaken += msg.amount;
         if (msg.kind === "damage" && msg.source === this.you) this.damageDealt += msg.amount;
-        if (msg.kind === "heal" && msg.target === this.you && msg.item) this.potions++;
         break;
+      case "inventory": {
+        // Potions bues : baisse du stock de consommables (les soins de potion arrivent par paliers
+        // pendant 60 s depuis le contrat v17, compter les événements `heal` surestimerait).
+        const next = new Map<string, number>();
+        for (const it of msg.items) if (it.kind === "consumable") next.set(it.def, (next.get(it.def) ?? 0) + it.quantity);
+        if (this.started) {
+          for (const [def, before] of this.consumables) this.potions += Math.max(0, before - (next.get(def) ?? 0));
+        }
+        this.consumables = next;
+        break;
+      }
     }
   }
 
