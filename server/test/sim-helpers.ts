@@ -84,7 +84,8 @@ export const BOT_BUILDS: Record<Job, Partial<Record<Attribute, number>>> = {
   mage: { int: 3, dex: 2, vit: 2 },
   runecaster: { int: 3, dex: 2, vit: 2 },
   vitki: { int: 3, dex: 2, vit: 2 },
-  support: { int: 3, vit: 2, dex: 1 },
+  // Acolyte de combat de Ragnarok (masse) : le seul qui chasse seul à bon rythme.
+  support: { str: 3, agi: 2, vit: 1, dex: 1 },
   volva: { int: 3, vit: 2, dex: 1 },
   valkyrie: { str: 2, vit: 2, int: 1, dex: 1 },
   thief: { agi: 3, str: 2, dex: 1 },

@@ -7,7 +7,7 @@ import type { ItemDefId, Job } from "../../shared/protocol.ts";
 
 export type GearTier = Record<Job, ItemDefId[]>;
 
-type Family = "shield_melee" | "two_handed" | "bow" | "caster" | "dagger" | "katar" | "axe";
+type Family = "shield_melee" | "mace" | "two_handed" | "bow" | "caster" | "dagger" | "katar" | "axe";
 
 /** Famille d'équipement du bot pour chaque classe. */
 const FAMILY: Record<Job, Family> = {
@@ -21,7 +21,8 @@ const FAMILY: Record<Job, Family> = {
   mage: "caster",
   runecaster: "caster",
   vitki: "caster",
-  support: "caster",
+  // Acolyte qui chasse seul : « acolyte de combat » de Ragnarok, masse et bouclier (son arme de départ).
+  support: "mace",
   volva: "caster",
   thief: "dagger",
   vargr: "dagger",
@@ -38,6 +39,7 @@ function tier(lists: Record<Family, ItemDefId[]>): GearTier {
 /** Járnviðr (niveau 1) : objets du palier 1. */
 export const TIER1_GEAR: GearTier = tier({
   shield_melee: ["jarnvidr_glaive", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
+  mace: ["oak_cudgel", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   two_handed: ["boarding_axe", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   bow: ["ash_bow", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   caster: ["seidr_wand", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
@@ -49,6 +51,7 @@ export const TIER1_GEAR: GearTier = tier({
 /** Hrímheiðr (niveau 10) : paliers 1 et 2. */
 export const TIER2_GEAR: GearTier = tier({
   shield_melee: ["ironwood_spear", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
+  mace: ["oak_cudgel", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
   two_handed: ["boarding_axe", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
   bow: ["ash_bow", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "fang_gauntlets", "wolfjaw_ring"],
   caster: ["seidr_wand", "linden_shield", "moss_hood", "rime_glasses", "seidr_robe", "rime_scarf", "rime_boots", "ash_rune_charm", "fang_gauntlets"],
@@ -60,6 +63,7 @@ export const TIER2_GEAR: GearTier = tier({
 /** Niðafjöll (niveau 20) : palier 3. */
 export const TIER3_GEAR: GearTier = tier({
   shield_melee: ["rime_pike", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
+  mace: ["cairn_flail", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
   two_handed: ["rime_axe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
   bow: ["moor_greatbow", "archer_band", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "bog_gloves", "raven_brooch"],
   caster: ["cairn_staff", "barrow_targe", "volva_diadem", "rime_glasses", "seidr_robe", "rime_scarf", "rime_boots", "will_o_charm", "frigg_rosary"],

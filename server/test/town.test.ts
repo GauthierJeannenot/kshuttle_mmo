@@ -104,9 +104,10 @@ describe("quêtes journalières", () => {
     // Fiches de Ragnarok, joueur avec sa seule arme de départ : au niveau 1, le Grisgivre (7) est hors de portée
     // seul pour l'une des classes, il ne reste qu'une quête (pas allongée).
     assert.deepEqual(questMonsterTypes(1), ["moss_wight"]);
-    assert.deepEqual(questMonsterTypes(6), ["moss_wight", "rime_boar", "iron_wolf"]);
-    assert.deepEqual(questMonsterTypes(15), ["iron_wolf", "cairn_haugbui", "hrimkind"]);
-    assert.deepEqual(questMonsterTypes(30), ["cairn_haugbui", "hrimkind", "fallen_dvergr"]);
+    assert.deepEqual(questMonsterTypes(6), ["moss_wight", "iron_wolf"]);
+    // Acolyte de combat à la masse : les myrljos redeviennent faisables seul dès le niveau 10.
+    assert.deepEqual(questMonsterTypes(15), ["iron_wolf", "myrljos", "cairn_haugbui"]);
+    assert.deepEqual(questMonsterTypes(30), ["hrimkind", "fallen_dvergr", "abyss_wyrmling"]);
     // Boss et serviteurs (contrat 2.13) n'entrent jamais dans les quêtes.
     for (const [id, t] of MONSTER_TYPES_BY_ID) if (!t.mvp && !t.escort) assert.ok(commonMaterial(id));
   });

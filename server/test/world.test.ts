@@ -10,6 +10,8 @@ import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { World, type Monster } from "../src/world.ts";
 import { zoneFromMap } from "../src/zone.ts";
+import { healAmount } from "../src/combat/damage.ts";
+import { elementModifier } from "../src/combat/element.ts";
 
 // Salle ouverte : joueur en (1.5, 1.5), un vættelin en (4.5, 1.5), un grisgivre en (9.5, 4.5).
 // Un mur en x = 6 sur les lignes 1 à 3, ouvert en bas.
@@ -535,5 +537,52 @@ describe("contrat 2.1", () => {
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     const loot = world.drainOutbox().find((o) => o.to === p.id)!.msg;
     assert.ok(loot.lost && loot.lost.length > 0);
+  });
+});
+
+describe("soin contre les morts-vivants (Heal de Ragnarok)", () => {
+  // Joueur en (1.5, 1.5), un haugbúi des cairns (mort-vivant) en (3.5, 1.5), un sanglier de givre en (5.5, 1.5).
+  const undeadZone = zoneFromMap("u", "Test", ["#######", "#P.u.b#", "#######"], { u: "cairn_haugbui", b: "rime_boar" });
+  function undeadSetup() {
+    const world = new World(undeadZone, { rng: () => 0.1 });
+    const data = newCharacterData("u", undeadZone.playerSpawn, "support");
+    data.skills.base.eir_breath = 1;
+    Object.assign(data.autoCombat.config, normalizeBars(["eir_breath"], []));
+    data.attributes.int = 30;
+    data.hp = Number.MAX_SAFE_INTEGER;
+    const p = world.addPlayer({ characterId: 1, name: "J1", data });
+    const monsters = world.allMonsters() as Monster[];
+    const haugbui = monsters.find((m) => m.type.id === "cairn_haugbui")!;
+    const boar = monsters.find((m) => m.type.id === "rime_boar")!;
+    return { world, p, haugbui, boar };
+  }
+  /** Soin du Souffle d'Eir niveau 1 (facteur 12) du joueur. */
+  const healOf = (p: { data: { level: number }; stats: { attributes: { int: number } } }) => healAmount(p.data.level, p.stats.attributes.int, 12);
+
+  it("le Souffle d'Eir sur un mort-vivant lui inflige la moitié du soin, multipliée par le sacré contre mort-vivant", () => {
+    const { world, p, haugbui } = undeadSetup();
+    const before = haugbui.hp;
+    assert.equal(world.useSkill(p.id, "eir_breath", haugbui.id), "ok");
+    const pct = elementModifier("holy", haugbui.type.element, haugbui.type.elementLevel);
+    assert.ok(pct > 100);
+    assert.equal(before - haugbui.hp, Math.floor((healOf(p) * pct) / 200));
+    assert.ok(world.drainEvents().some((e) => e.kind === "damage" && e.target === haugbui.id && e.skill === "eir_breath"));
+  });
+
+  it("sur un monstre vivant, le Souffle d'Eir part sur soi et ne le blesse pas", () => {
+    const { world, p, boar } = undeadSetup();
+    const before = boar.hp;
+    assert.equal(world.useSkill(p.id, "eir_breath", boar.id), "ok");
+    assert.equal(boar.hp, before);
+    assert.ok(world.drainEvents().some((e) => e.kind === "heal" && e.target === p.id));
+  });
+
+  it("en auto, sans personne à soigner, le soin sert d'attaque contre un mort-vivant", () => {
+    const { world, p, haugbui } = undeadSetup();
+    world.setAutoEnabled(p.id, true);
+    world.setAutoConfig(p.id, { ...p.data.autoCombat.config, targets: ["cairn_haugbui"], restBelowPct: null, potionBelowPct: null });
+    ticks(world, 60);
+    assert.ok(haugbui.hp < haugbui.maxHp);
+    assert.ok(world.drainEvents().some((e) => e.kind === "damage" && e.target === haugbui.id && e.skill === "eir_breath"));
   });
 });
