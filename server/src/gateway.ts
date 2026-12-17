@@ -135,6 +135,7 @@ export class GameServer {
           rng: options.rng,
           spawnMonsters: options.spawnMonsters,
           partyOf: (id) => this.parties.partyOf(id)?.members ?? null,
+          log: (msg) => this.logger.info(msg),
         }),
       );
     }
@@ -306,7 +307,7 @@ export class GameServer {
     this.byPlayer.set(player.id, s);
     this.send(s, { t: "zone_change", zone: to.zoneInfo() });
     player.selfDirty = true;
-    this.logger.info(`${old.name} (${old.id}) passe de ${from.zone.info.id} à ${to.zone.info.id}`);
+    this.logger.info(`${old.name} (${old.id}) passe de ${from.zone.info.id} à ${to.zone.info.id} (quête auto : ${player.data.quests.auto})`);
   }
 
   /** Sessions en jeu dans une zone. */
@@ -558,9 +559,12 @@ export class GameServer {
       case "quest_claim":
         reply("quest_claim", w.claimQuest(player.id, msg.quest));
         return;
-      case "quest_take":
-        reply("quest_take", w.takeQuests(player.id));
+      case "quest_take": {
+        const result = w.takeQuests(player.id);
+        this.logger.info(`quête auto : ${player.name} (${player.id}) prend les quêtes → ${result}`);
+        reply("quest_take", result);
         return;
+      }
       case "craft":
         reply("craft", w.craft(player.id, msg.recipe, msg.stars, msg.element));
         return;
