@@ -97,6 +97,7 @@ export class GameSession {
       this.tickAccumulator -= TICK_MS;
       this.tick(dir, now);
     }
+    this.state.predictor.setTickProgress(this.tickAccumulator / TICK_MS);
     this.state.predictor.decayOffset(dtMs / 1000);
     this.state.prune(now);
     this.flushFocus(now);
