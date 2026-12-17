@@ -24,7 +24,7 @@ export function openZone(width = 20, height = 20, walls: [number, number][] = []
     tiles.push(row);
   }
   for (const [x, y] of walls) tiles[y]![x] = 1;
-  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, level: 1, element: "dark", elementLevel: 1, race: "demon", size: "small", aggressive: false, assist: false, immobile: false, boss: false, hunt: HUNT }] };
+  return { id: "test", name: "Test", width, height, tiles, monsterTypes: [{ id: "imp", name: "Lutin", minLevel: 1, maxLevel: 2, level: 1, element: "dark", elementLevel: 1, race: "demon", size: "small", aggressive: false, assist: false, immobile: false, boss: false, mvp: false, escort: false, hunt: HUNT }], bosses: [] };
 }
 
 export function entity(id: string, x: number, y: number, extra: Partial<EntityState> = {}): EntityState {
@@ -95,7 +95,7 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     unspentPoints: 0,
     casting: null,
     sitting: false,
-    autoCombat: { enabled: false, config: { skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] }, target: null },
+    autoCombat: { enabled: false, config: { skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" }, target: null },
     equipment: {},
     wornElsewhere: [],
     cooldownsUntil: {},

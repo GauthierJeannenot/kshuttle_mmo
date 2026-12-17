@@ -255,6 +255,7 @@ export class GameServer {
         const s = this.byPlayer.get(to);
         if (s) this.send(s, msg);
       }
+      for (const msg of world.drainZoneMessages()) this.broadcastZone(world, msg);
       for (const msg of world.drainAnnouncements()) this.broadcastAll(msg);
     }
     for (const world of this.worlds.values()) {
@@ -303,7 +304,7 @@ export class GameServer {
     s.world = to;
     s.player = player;
     this.byPlayer.set(player.id, s);
-    this.send(s, { t: "zone_change", zone: to.zone.info });
+    this.send(s, { t: "zone_change", zone: to.zoneInfo() });
     player.selfDirty = true;
     this.logger.info(`${old.name} (${old.id}) passe de ${from.zone.info.id} à ${to.zone.info.id}`);
   }
@@ -474,7 +475,7 @@ export class GameServer {
       protocol: PROTOCOL_VERSION,
       you: player.id,
       token: token!,
-      zone: world.zone.info,
+      zone: world.zoneInfo(),
       skills: skillInfos(),
       self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,

@@ -30,7 +30,8 @@ function rewards(world: World): Extract<PrivateMessage, { t: "hunt_reward" }>[] 
 
 describe("contenu des paliers", () => {
   it("chaque monstre a ses paliers : métal, monnaie, monnaie de chasse, puis son âme", () => {
-    for (const m of MONSTER_TYPES) {
+    // Les serviteurs de boss (contrat 2.13) n'ont pas de paliers.
+    for (const m of MONSTER_TYPES.filter((t) => !t.escort)) {
       const def = HUNTS.get(m.id)!;
       assert.ok(def, m.id);
       assert.deepEqual(def.tiers.map((t) => t.reward.kind), ["item", "currency", "huntCurrency", "item"]);

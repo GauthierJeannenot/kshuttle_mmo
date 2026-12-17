@@ -249,6 +249,8 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     return s / 4294967296;
   };
   const zone = zoneFromDef(ZONES.find((z) => z.id === (opts.zone ?? "jarnvidr"))!);
+  // Le joueur seul évite le boss (réglage par défaut) : la mesure se fait sans lui, à aléa identique (contrat 2.13).
+  zone.boss = null;
   const world = new World(zone, { rng });
   const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
   const startLevel = opts.startLevel ?? 1;
@@ -272,7 +274,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     const t = targetsForLevel(p.data.level, zone.info.id);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
-      world.setAutoConfig(p.id, { ...botBars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [] });
+      world.setAutoConfig(p.id, { ...botBars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     }
     // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
     if (lastLevel !== p.data.level) {

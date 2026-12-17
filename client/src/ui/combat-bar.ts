@@ -176,7 +176,7 @@ export class CombatBar {
   }
 
   private updateChips(config: AutoCombatConfig, types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
-    const known = [...types.values()].sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
+    const known = [...types.values()].filter((t) => !t.mvp && !t.escort).sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
     // Types choisis mais absents de la zone : affichés quand même pour pouvoir les retirer.
     const extra = config.targets === "all" ? [] : config.targets.filter((t) => !types.has(t));
     const sig = JSON.stringify([config.targets, known.map((k) => [k.id, k.minLevel, k.maxLevel]), extra]);

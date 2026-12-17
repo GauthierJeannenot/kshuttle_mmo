@@ -25,6 +25,21 @@ input { font: inherit; }
 .account-character { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px;
   background: #1a2030; border: 1px solid #4a5370; }
 .account-character span { color: #8d97b0; font-size: 13px; }
+.login-card:has(.login-field:not([hidden])) { width: min(620px, 94vw); }
+.login-field { display: flex; flex-direction: column; gap: 6px; }
+.login-field[hidden] { display: none; }
+.login-hint { color: #8d97b0; font-size: 12px; }
+.class-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+@media (max-width: 560px) { .class-grid { grid-template-columns: repeat(2, 1fr); } }
+.class-card { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid #4a5370; background: #161b29; color: #c9d1e0; cursor: pointer; font: inherit; font-size: 12px; }
+.class-card:hover { border-color: #8d97b0; }
+.class-card.on { border-color: #f0c44c; background: #2b2a2a; box-shadow: 0 0 0 1px #f0c44c inset; }
+.class-card strong { font-size: 14px; color: #fff; }
+.class-style { color: #f0c44c; }
+.class-weapon { color: #a8b1c7; }
+.class-hint { color: #c9d1e0; }
+.class-evo { color: #8d97b0; font-style: italic; }
 
 /* Jeu */
 .game { position: absolute; inset: 0; }
@@ -199,6 +214,8 @@ input { font: inherit; }
 .equip-slot small { color: #8d97b0; font-size: 10px; }
 .equip-slot { border-radius: 4px; cursor: pointer; }
 .equip-slot.empty { opacity: 0.5; cursor: default; }
+.equip-slot.broken { opacity: 0.65; }
+.equip-slot.broken small { color: #e06b5f; }
 .inv-list { display: flex; flex-direction: column; gap: 3px; }
 .inv-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: #2b3247; color: #e8ecf4;
   border-left: 4px solid #c9d1e0; border-radius: 4px; font-weight: 500; text-align: left; cursor: default; }
@@ -341,3 +358,12 @@ h3.full { color: #ffb3ad; }
 .qt-title { font-size: 11px; color: #a8b1c7; text-transform: uppercase; letter-spacing: 0.05em; }
 .qt-text { margin: 2px 0 4px; }
 .qt-state { color: #a8b1c7; }
+
+/* Boss de zone (2.13) */
+.boss-frame { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column;
+  gap: 4px; pointer-events: auto; z-index: 5; }
+.boss-line { min-width: 260px; padding: 4px 8px; border-radius: 6px; background: #000a; border-left: 3px solid #9b3fd1;
+  color: #eee; font-size: 12px; }
+.boss-line.away { opacity: 0.8; }
+.boss-bar { margin-top: 3px; height: 8px; background: #0009; border-radius: 4px; overflow: hidden; }
+.boss-fill { height: 100%; background: linear-gradient(90deg, #9b3fd1, #e5534b); transition: width 150ms linear; }

@@ -3,11 +3,11 @@
  * personnage du compte (un seul par compte), puis « Jouer ». Renvoie le nom et le jeton de jeu à
  * envoyer dans `hello`.
  */
-import type { BaseClass } from "../../../shared/protocol";
 import { LIMITS } from "../../../shared/protocol";
-import { BASE_CLASS_ORDER, JOB_HINTS, JOB_LABELS } from "../game/labels";
+import { JOB_LABELS } from "../game/labels";
 import { cleanText, validateName } from "../game/text";
 import { ApiError, type AccountApi, type AccountConfig, type CharacterSummary } from "../net/accounts";
+import { createClassPicker } from "./class-picker";
 import { el } from "./dom";
 
 export interface AccountLogin {
@@ -168,16 +168,13 @@ export function showAccount(
 
     function showCreate(): void {
       const input = el("input", { type: "text", maxLength: LIMITS.nameMax, placeholder: "Nom du personnage", autocomplete: "off" });
-      const job = el("select", { title: "Classe de départ" });
-      for (const k of BASE_CLASS_ORDER) job.append(el("option", { value: k, title: JOB_HINTS[k] }, JOB_LABELS[k]));
-      const hint = el("small", { className: "login-hint" }, JOB_HINTS[BASE_CLASS_ORDER[0]!]);
-      job.addEventListener("change", () => (hint.textContent = JOB_HINTS[job.value as BaseClass]));
+      const picker = createClassPicker();
       const create = el("button", { type: "submit" }, "Créer mon personnage");
       const form = el(
         "form",
         { className: "login-form" },
         el("label", {}, "Nom", input),
-        el("label", {}, "Classe de départ", job, hint),
+        el("div", { className: "login-field" }, el("span", {}, "Classe de départ"), picker.element),
         el("div", { className: "login-actions" }, create, logoutButton()),
       );
       form.addEventListener("submit", (e) => {
@@ -190,7 +187,7 @@ export function showAccount(
         }
         create.disabled = true;
         error.textContent = "";
-        api.createCharacter(cleanText(input.value), job.value as BaseClass).then(showCharacters, (err) => {
+        api.createCharacter(cleanText(input.value), picker.value()).then(showCharacters, (err) => {
           create.disabled = false;
           fail(err);
         });

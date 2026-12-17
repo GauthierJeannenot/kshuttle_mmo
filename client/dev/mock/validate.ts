@@ -57,6 +57,7 @@ const isConfig: Check = (v) =>
     restBelowPct: isPct,
     hunt: isHunt,
     cureAilments: (x) => Array.isArray(x) && x.every((a) => (CURABLE_AILMENTS as readonly unknown[]).includes(a)) && new Set(x).size === x.length,
+    bosses: (x) => x === "avoid" || x === "focus",
   }) === null;
 
 const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[] }> = {

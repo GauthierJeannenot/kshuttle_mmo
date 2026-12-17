@@ -19,6 +19,9 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "affix_result",
   "salvage_result",
   "announce",
+  "boss_status",
+  "mvp",
+  "mvp_reward",
   "party_invite",
   "party_declined",
   "party",
@@ -149,6 +152,16 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       break;
     case "announce":
       if (typeof data.player !== "string" || typeof data.item !== "string" || typeof data.refine !== "number") return null;
+      break;
+    case "boss_status":
+      if (!isObject(data.status) || typeof data.status.monsterType !== "string" || typeof data.status.alive !== "boolean") return null;
+      break;
+    case "mvp":
+      if (typeof data.monsterType !== "string" || typeof data.mvp !== "string" || !Array.isArray(data.party)) return null;
+      break;
+    case "mvp_reward":
+      if (typeof data.monsterType !== "string" || typeof data.xp !== "number") return null;
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "party_invite":
       if (typeof data.from !== "string") return null;

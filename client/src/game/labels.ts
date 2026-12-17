@@ -261,6 +261,29 @@ export const CLASS_EVOLUTIONS: Record<BaseClass, [Evolution, Evolution]> = {
   merchant: ["smith", "alchemist"],
 };
 
+/** Style de jeu de chaque classe de départ, affiché sur l'écran de création. */
+export const CLASS_STYLES: Record<BaseClass, string> = {
+  guardian: "Mêlée · tank",
+  archer: "Distance",
+  mage: "Magie",
+  support: "Soins · renforts",
+  thief: "Mêlée · esquive",
+  merchant: "Mêlée · commerce",
+};
+
+/**
+ * Arme donnée à la création, par classe de départ. Copie d'affichage : la règle est côté serveur
+ * (`STARTER_WEAPON` dans server/src/character.ts, noms dans server/src/content/items.ts).
+ */
+export const STARTER_WEAPON_LABELS: Record<BaseClass, string> = {
+  guardian: "Lame de frêne",
+  archer: "Arc de frêne",
+  mage: "Baguette de seiðr",
+  support: "Gourdin de chêne",
+  thief: "Couteau de bouleau",
+  merchant: "Hache de main",
+};
+
 /** « Rempart (Gardien) » pour une évolution, « Gardien » pour une classe de départ. */
 export function jobTitle(job: Job): string {
   for (const [base, evos] of Object.entries(CLASS_EVOLUTIONS) as Array<[BaseClass, Evolution[]]>) {

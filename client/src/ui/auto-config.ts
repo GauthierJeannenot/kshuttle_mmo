@@ -53,7 +53,7 @@ export class AutoConfigWindow {
   /** `skills` : compétences actives apprises par la classe active. */
   update(config: AutoCombatConfig, skills: SkillInfo[], types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
     if (!this.win.visible) return;
-    const list = [...types.values()].sort((a, b) => a.minLevel - b.minLevel);
+    const list = [...types.values()].filter((t) => !t.mvp && !t.escort).sort((a, b) => a.minLevel - b.minLevel);
     const sig = JSON.stringify([this.tab, config, skills.map((s) => s.id), list.map((t) => [t.id, t.minLevel, t.maxLevel])]);
     if (!this.memo.changed(sig)) return;
     this.view = { config, skills, types: list };
@@ -206,6 +206,11 @@ export class AutoConfigWindow {
     };
     const tiles = el("input", { type: "number", min: "1", max: "30", value: String(hunt.mode === "radius" ? hunt.tiles : 10), disabled: hunt.mode !== "radius" });
     tiles.addEventListener("change", () => this.send((c) => (c.hunt = { mode: "radius", tiles: Math.min(30, Math.max(1, Math.round(Number(tiles.value) || 10))) })));
+    const mkBoss = (mode: AutoCombatConfig["bosses"]) => {
+      const r = el("input", { type: "radio", name: "auto-bosses", checked: config.bosses === mode });
+      r.addEventListener("change", () => this.send((c) => (c.bosses = mode)));
+      return r;
+    };
     return el(
       "div",
       {},
@@ -217,6 +222,9 @@ export class AutoConfigWindow {
       el("label", { className: "radio" }, all, " Tous les monstres de la zone"),
       el("label", { className: "radio" }, some, " Seulement les types cochés :"),
       el("div", { className: "monster-list" }, ...(rows.length > 0 ? rows : [el("p", { className: "hint" }, "Aucun monstre dans cette zone.")])),
+      el("p", { className: "chips-label" }, "Boss de zone"),
+      el("label", { className: "radio", title: "L'auto-combat ignore le boss et ses serviteurs, sauf s'ils vous attaquent." }, mkBoss("avoid"), " Ne pas attaquer le boss"),
+      el("label", { className: "radio", title: "Quand le boss est à portée, l'auto-combat n'attaque que lui. Il ne part pas le chercher." }, mkBoss("focus"), " N'attaquer que le boss quand il est à portée"),
       el("p", { className: "hint" }, "Astuce : les puces au-dessus de la barre de compétences changent cette sélection en un clic. Survoler ou cliquer un monstre en fait la cible prioritaire."),
     );
   }

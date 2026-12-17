@@ -24,7 +24,7 @@ export class HuntWindow {
 
   update(types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>, hunts: Record<MonsterTypeId, HuntProgress> | undefined): void {
     if (!this.win.visible) return;
-    const list = [...types.values()].sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
+    const list = [...types.values()].filter((t) => !t.escort).sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
     if (!this.memo.changed(JSON.stringify([list, hunts ?? {}]))) return;
 
     const rows = list.map((t) => {

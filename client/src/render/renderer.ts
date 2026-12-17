@@ -33,6 +33,10 @@ export interface RenderView {
   isPartyMember?: (id: EntityId) => boolean;
   floaters: Floater[];
   now: number;
+  /** Boss de zone (2.13) : dessiné plus grand et d'une autre couleur. */
+  isBoss?: (e: EntityState) => boolean;
+  /** Tombes des boss morts (2.13). */
+  tombs?: Vec2[];
 }
 
 /** Couleurs provisoires. */
@@ -56,6 +60,9 @@ const COLORS = {
   companion: 0xb58a5a,
   /** Porte vers une autre zone. */
   gate: 0x7fb7d9,
+  /** Boss de zone (2.13). */
+  boss: 0x9b3fd1,
+  tomb: 0x8a8a8a,
   dead: 0x666666,
   target: 0xffe066,
   hover: 0xffffff,
@@ -89,6 +96,9 @@ export class Renderer {
   private readonly autoRing: THREE.Mesh;
   private readonly hoverRing: THREE.Mesh;
   private readonly destination: THREE.Mesh;
+  private readonly tombs: THREE.Mesh[] = [];
+  private readonly tombGeometry = new THREE.BoxGeometry(0.35, 0.7, 0.12).translate(0, 0.35, 0);
+  private readonly tombMaterial = new THREE.MeshLambertMaterial({ color: COLORS.tomb });
   private readonly raycaster = new THREE.Raycaster();
   private readonly cameraTarget = new THREE.Vector3();
   private cameraInitialized = false;
@@ -271,6 +281,8 @@ export class Renderer {
       this.destination.scale.set(pulse, 1, pulse);
     }
 
+    this.updateTombs(view.tombs ?? []);
+
     const me = view.you ? view.entities.find((e) => e.id === view.you) : undefined;
     if (me) this.follow(me.pos);
     this.updateProjection();
@@ -335,7 +347,9 @@ export class Renderer {
     const tagger = view.taggedByOther(e);
     const evading = e.evading === true;
     const mate = e.kind === "player" && e.id !== view.you && (view.isPartyMember?.(e.id) ?? false);
-    const base = e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
+    const boss = view.isBoss?.(e) ?? false;
+    v.group.scale.setScalar(boss ? 1.8 : 1);
+    const base = boss ? COLORS.boss : e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
     // Monstre camouflé (contrat 2.8) : presque transparent, sans étiquette.
     const hidden = e.hidden === true;
@@ -385,6 +399,20 @@ export class Renderer {
     label.append(nameEl, bar, tagEl);
     this.overlay.appendChild(label);
     return { group, body, material, kind: e.kind, label, hpFill, nameEl, tagEl };
+  }
+
+  /** Une stèle par boss mort, au lieu de sa mort. */
+  private updateTombs(tombs: Vec2[]): void {
+    while (this.tombs.length < tombs.length) {
+      const m = new THREE.Mesh(this.tombGeometry, this.tombMaterial);
+      this.scene.add(m);
+      this.tombs.push(m);
+    }
+    this.tombs.forEach((m, i) => {
+      const t = tombs[i];
+      m.visible = !!t;
+      if (t) m.position.set(t.x, 0, t.y);
+    });
   }
 
   private removeEntity(id: EntityId, v: EntityVisual): void {

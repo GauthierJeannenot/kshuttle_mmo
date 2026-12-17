@@ -8,6 +8,7 @@ import type {
   EntityId,
   EntityState,
   ItemInstance,
+  BossStatus,
   MonsterTypeId,
   MonsterTypeInfo,
   PartyState,
@@ -202,6 +203,24 @@ export class GameState {
       case "announce":
         this.onItemization(msg, now);
         break;
+      case "boss_status":
+        this.onBossStatus(msg.status);
+        break;
+      case "mvp": {
+        const name = this.monsterName(msg.monsterType);
+        const text = `${name} est vaincu ! Groupe vainqueur : ${msg.party.join(", ")}. MVP : ${msg.mvp}.`;
+        this.pushChat({ channel: "system", from: "Annonce", text });
+        this.notify("info", `MVP : ${msg.mvp} (${name})`, now);
+        break;
+      }
+      case "mvp_reward": {
+        const parts = [`+${msg.xp} XP`, ...msg.items.map((i) => `${i.name} ×${i.quantity}`)];
+        this.notify("loot", `Récompense MVP : ${parts.join(", ")}`, now, msg.items.length > 0 ? msg.items : undefined);
+        if (msg.lost && msg.lost.length > 0) {
+          this.notify("rejected", `Inventaire plein, perdu : ${msg.lost.map((i) => i.name).join(", ")}`, now, msg.lost);
+        }
+        break;
+      }
       case "party_invite":
         this.invites = this.invites.filter((i) => i.from !== msg.from);
         this.invites.push({ from: msg.from, expiresAt: now + PARTY.inviteTtlMs });
@@ -367,8 +386,22 @@ export class GameState {
     this.auto.onServer(self.autoCombat);
   }
 
+  /** Boss de la zone courante (2.13) : met à jour l'état reçu et annonce l'apparition. */
+  private onBossStatus(status: BossStatus): void {
+    if (!this.zone) return;
+    const prev = this.zone.bosses.find((b) => b.monsterType === status.monsterType);
+    this.zone = { ...this.zone, bosses: [...this.zone.bosses.filter((b) => b.monsterType !== status.monsterType), status] };
+    if (status.alive && prev && !prev.alive) {
+      this.pushChat({ channel: "system", from: "Annonce", text: `${this.monsterName(status.monsterType)} est apparu dans la zone !` });
+    }
+  }
+
+  private monsterName(id: MonsterTypeId): string {
+    return this.monsterTypes.get(id)?.name ?? MONSTER_NAMES[id] ?? id;
+  }
+
   private enterZone(zone: ZoneInfo): void {
-    this.zone = zone;
+    this.zone = { ...zone, bosses: zone.bosses ?? [] };
     this.latest.clear();
     this.buffer.clear();
     this.clock.reset();

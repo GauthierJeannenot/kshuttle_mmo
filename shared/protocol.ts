@@ -8,6 +8,12 @@
  * `hello.job` sont ignorés (le personnage est créé par l'API). Le mode invité d'avant (jeton inconnu =
  * nouveau personnage) n'existe plus que sur un serveur de test.
  *
+ * Nouveautés de la 2.13 : un boss par zone façon MVP de Ragnarok (`MonsterTypeInfo.mvp`), ses serviteurs
+ * (`MonsterTypeInfo.escort`, `EntityState.escortOf`), état des boss et tombe (`BossStatus`, `ZoneInfo.bosses`,
+ * message `boss_status`), récompense collaborative (`mvp` à toute la zone, `mvp_reward` au MVP), réglage boss
+ * de l'auto-combat (`AutoCombatConfig.bosses`), équipement en panne (`SelfState.broken`), nouvelles
+ * compétences de monstre (`MONSTER_SKILL_NAMES`).
+ *
  * Nouveautés de la 2.12 : effets d'état de Ragnarok pre-renewal (`StatusAilment`, `STATUS_AILMENTS`,
  * `AILMENT_BASE_MS`, `CURABLE_AILMENTS`), états actifs des joueurs et des monstres (`EntityState.ailments`,
  * `ActiveAilment`), événement `ailment` (début et fin), dégâts d'un état (`damage.ailment`), soin automatique
@@ -305,6 +311,29 @@ export const MONSTER_SKILL_NAMES: Readonly<Record<string, string>> = {
   mob_cloak: "Camouflage",
   mob_guard: "Garde",
   mob_haste: "Accélération",
+  // Boss et serviteurs (contrat 2.13)
+  mob_summon: "Appel des serviteurs",
+  mob_call: "Ralliement",
+  mob_teleport: "Téléportation",
+  mob_heal: "Soin",
+  mob_power_up: "Puissance",
+  mob_agi_up: "Célérité",
+  mob_two_hand_quicken: "Frénésie",
+  mob_auto_guard: "Garde automatique",
+  mob_decrease_agi: "Lenteur",
+  mob_weapon_break: "Brise-arme",
+  mob_armor_break: "Brise-armure",
+  mob_fireball: "Boule de feu",
+  mob_magnum_break: "Explosion de braise",
+  mob_demonstration: "Feu grégeois",
+  mob_bleeding: "Griffure sanglante",
+  mob_storm_gust: "Tempête de givre",
+  mob_wide_freeze: "Souffle glacé",
+  mob_thunderstorm: "Orage",
+  mob_spiral_pierce: "Lance spirale",
+  mob_ground_attack: "Choc tellurique",
+  mob_guided_attack: "Frappe sûre",
+  mob_smoking: "Fumée",
 };
 
 // ---------------------------------------------------------------------------
@@ -630,6 +659,8 @@ export interface EntityState {
    * Joueurs (2.11) : caché (Fondu dans l'ombre, Pas d'ombre) ; les monstres l'ignorent.
    */
   hidden?: true;
+  /** Serviteurs seulement (2.13) : boss qu'il escorte. */
+  escortOf?: EntityId;
   /** Joueurs seulement : incantation en cours (`until` = fin, temps serveur). */
   casting?: { skill: SkillId; until: number };
   /** Joueurs seulement : assis (régénération doublée). */
@@ -660,8 +691,29 @@ export interface MonsterTypeInfo {
   immobile: boolean;
   /** Boss : immunisé aux effets d'état. */
   boss: boolean;
+  /**
+   * Boss de zone façon MVP (2.13) : un seul par zone, réapparition lente (`BossStatus`), récompense au groupe
+   * qui a fait le plus de dégâts et au meilleur dégât de ce groupe (`mvp`, `mvp_reward`).
+   */
+  mvp: boolean;
+  /** Serviteur (2.13) : n'apparaît qu'en escorte d'un boss, ne rapporte rien (ni XP, ni butin, ni victoire). */
+  escort: boolean;
   /** Paliers de chasse de ce monstre. */
   hunt: HuntInfo;
+}
+
+/** État d'un boss de zone (2.13). Envoyé avec la zone (`ZoneInfo.bosses`), puis par `boss_status` à chaque changement. */
+export interface BossStatus {
+  monsterType: MonsterTypeId;
+  alive: boolean;
+  /** Réapparition entre `respawnMinMs` et `respawnMaxMs` après la mort (délais de Ragnarok). */
+  respawnMinMs: number;
+  respawnMaxMs: number;
+  /**
+   * Tombe, tant que le boss est mort : lieu, heure de la mort (temps serveur), noms des membres du groupe
+   * vainqueur (celui qui a fait le plus de dégâts) et du MVP (meilleur dégât de ce groupe).
+   */
+  tomb?: { pos: Vec2; diedAt: number; party: string[]; mvp: string };
 }
 
 /** Récompense d'un palier de chasse. */
@@ -712,8 +764,10 @@ export interface ZoneInfo {
    * La valeur dit la nature de l'obstacle (`TILE`) ; une valeur inconnue se dessine comme un rocher.
    */
   tiles: number[][];
-  /** Tous les types de monstres de la zone, vivants ou non. */
+  /** Tous les types de monstres de la zone, vivants ou non (boss et serviteurs compris). */
   monsterTypes: MonsterTypeInfo[];
+  /** Boss de la zone (2.13) ; vide si la zone n'en a pas. */
+  bosses: BossStatus[];
 }
 
 /** Valeurs d'une compétence à un niveau donné. */
@@ -1051,7 +1105,20 @@ export interface AutoCombatConfig {
    * permet, la potion la moins chère qu'il possède qui le soigne. Commun à toutes les classes ; tous par défaut.
    */
   cureAilments: StatusAilment[];
+  /**
+   * Boss (2.13) : `avoid` (par défaut) = l'auto-combat n'attaque jamais un boss ni ses serviteurs ; `focus` = quand
+   * un boss vivant est dans la zone de chasse et à `BOSS_FOCUS_RANGE` tuiles au plus, l'auto-combat n'attaque que lui,
+   * sauf légitime défense : un monstre ordinaire qui attaque le joueur passe d'abord, puis il revient au boss.
+   * L'auto-combat ne se déplace jamais de lui-même vers un boss plus lointain. Un `focus` manuel reste toujours permis.
+   */
+  bosses: "avoid" | "focus";
 }
+
+/** Durée d'une panne d'équipement (Brise-arme, Brise-armure d'un boss), en ms (2.13). */
+export const BREAK_MS = 60_000;
+
+/** Distance (tuiles) à laquelle un boss est « à portée » pour le réglage `bosses: "focus"`. */
+export const BOSS_FOCUS_RANGE = 15;
 
 export type HuntArea = { mode: "zone" } | { mode: "radius"; tiles: number } | { mode: "in_place" };
 
@@ -1126,6 +1193,11 @@ export interface SelfState {
   };
   /** Équipement de la classe active. */
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
+  /**
+   * Équipement en panne (2.13, Brise-arme ou Brise-armure d'un boss) : l'objet ne compte plus dans les stats
+   * jusqu'à `until` (temps serveur, `BREAK_MS` après la casse), puis revient seul. Absent = rien en panne.
+   */
+  broken?: Array<{ slot: EquipSlot; until: number }>;
   /**
    * Objets portés par au moins une autre classe mais pas par la classe active, avec ces classes.
    * Ils ne sont pas dans l'inventaire et s'équipent directement (`equip`).
@@ -1474,6 +1546,15 @@ export type ServerMessage =
   | { t: "salvage_result"; currency: number }
   /** Annonce à tous les joueurs connectés : +10 réussi ou objet brisé au raffinage (à `REFINE.announceBreakFrom` ou plus). */
   | { t: "announce"; kind: "refine_success" | "refine_break"; player: string; item: string; refine: number }
+  /** État d'un boss de la zone (2.13), à toute la zone à chaque changement (apparition, mort). */
+  | { t: "boss_status"; status: BossStatus }
+  /**
+   * Boss vaincu (2.13), à toute la zone : membres du groupe vainqueur (le plus de dégâts) et MVP (meilleur dégât
+   * de ce groupe). Le butin du boss arrive par `loot`, partagé dans le groupe vainqueur ; l'XP au prorata des dégâts.
+   */
+  | { t: "mvp"; monsterType: MonsterTypeId; party: string[]; mvp: string }
+  /** Au MVP seulement (2.13) : XP MVP et objets de la table MVP, déjà appliqués (`lost` : inventaire plein). */
+  | { t: "mvp_reward"; monsterType: MonsterTypeId; xp: number; items: ItemInstance[]; lost?: ItemInstance[] }
   /**
    * Palier de chasse atteint sur `monsterType`, à `kills` victoires du cycle. Récompense déjà
    * appliquée (inventaire, `self`) : objets reçus (`items`, `lost` si l'inventaire est plein),

@@ -246,7 +246,7 @@ export class MockWorld {
       seated: false,
       cast: null,
       nextRegenAt: 0,
-      auto: { enabled: bot, config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS] } },
+      auto: { enabled: bot, config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" } },
       equipment: { weapon: makeEquipment(starterWeapon(job), { refine: 0, affixes: [], souls: [null] }) },
       inventory: [
         makeStack(POTION.def, POTION.name, "consumable", POTION.rarity, 5),
