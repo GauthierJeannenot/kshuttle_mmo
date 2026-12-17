@@ -1918,8 +1918,13 @@ export class World {
     const revives = def.effects.some((e) => e.kind === "resurrect");
     if (skill.target === "self") {
       resolved = p;
+    } else if (skill.target === "ally" && target?.kind === "monster" && this.healHurts(def, target)) {
+      // Heal de Ragnarok : un soin lancé sur un mort-vivant le blesse.
+      if (target.respawnAt !== null || target.hidden) return "invalid_target";
+      resolved = target;
     } else if (skill.target === "ally") {
-      const ally = target ?? p;
+      // Un monstre visé par une compétence d'allié (hors soin sur un mort-vivant) : elle part sur soi.
+      const ally = target?.kind === "monster" ? p : (target ?? p);
       if (ally.kind !== "player") return "invalid_target";
       if (revives ? ally.respawnAt === null : ally.respawnAt !== null) return "invalid_target";
       if (ally === p && def.effects.some((e) => e.kind === "devotion")) return "invalid_target";
@@ -2137,6 +2142,10 @@ export class World {
     let allies: Player[] = [p];
     if (skill.target === "enemy") {
       monsters = area ? this.monstersAround(p, center, area.radius, resolved as Monster) : [resolved as Monster];
+    } else if (resolved.kind === "monster") {
+      // Soin lancé sur un mort-vivant (voir `healHurts`).
+      monsters = [resolved];
+      allies = [];
     } else {
       allies = area ? this.partyAround(p, center, area.radius) : [resolved as Player];
     }
@@ -2210,6 +2219,13 @@ export class World {
       case "heal": {
         const amount = effect.flat ?? heal(effect.factor ?? 0);
         for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
+        // Mort-vivant : la moitié du soin en dégâts sacrés, selon l'élément de la cible, sans DEF ni MDEF (Ragnarok).
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          const def = this.monsterDefElement(m);
+          const pct = elementModifier("holy", def.element, def.level);
+          this.damageMonster(m, p, Math.max(0, Math.floor((amount * pct) / 200)), skill.id);
+        }
         return;
       }
       case "hot": {
@@ -3450,6 +3466,14 @@ export class World {
     return party.find((a) => near(a) && lacks(a)) ?? null;
   }
 
+  /**
+   * Soin qui blesse : comme Heal dans Ragnarok, une compétence de soin direct lancée sur un monstre d'élément
+   * mort-vivant lui inflige la moitié du soin en dégâts sacrés.
+   */
+  private healHurts(def: SkillLevelDef, m: Monster): boolean {
+    return def.effects.some((e) => e.kind === "heal") && this.monsterDefElement(m).element === "undead";
+  }
+
   /** Multiplicateur d'élément (%) d'une compétence élémentaire contre un monstre ; `null` sans élément propre. */
   private skillElementPct(skill: SkillDef, target: Monster): number | null {
     if (!skill.element) return null;
@@ -3528,6 +3552,10 @@ export class World {
       }
       const ally = this.supportTarget(p, skill, def, order, inCombat);
       if (ally && this.castSkill(p, skill, ally) === "ok") return;
+      // Personne à soigner : un soin direct sert d'attaque contre un mort-vivant à portée.
+      if (!ally && target && this.healHurts(def, target) && distance(p.pos, target.pos) <= this.rangeOf(p, skill, level)) {
+        if (this.castSkill(p, skill, target) === "ok") return;
+      }
     }
 
     // Aucune compétence lancée : s'approcher de la cible jusqu'à la plus courte portée offensive de l'ordre.

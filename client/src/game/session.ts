@@ -229,6 +229,8 @@ export class GameSession {
       }
       case "ally":
         if (sel && sel.kind === "player") return sel.id;
+        // Monstre sélectionné : un soin direct blesse un mort-vivant ; sinon le serveur lance la compétence sur soi.
+        if (sel && sel.kind === "monster") return sel.id;
         return s.you;
     }
   }
