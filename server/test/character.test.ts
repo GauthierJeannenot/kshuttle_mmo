@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { addItems, addXp, computeStats, createItem, equip, newCharacterData, raiseAttribute, unequip, unspent } from "../src/character.ts";
+import { addItems, addXp, computeStats, createItem, equip, newCharacterData, raiseAttribute, STARTER_POTION, STARTER_POTION_COUNT, STARTER_WEAPON, starterCharacterData, unequip, unspent } from "../src/character.ts";
+import { ITEMS_BY_ID } from "../src/content/items.ts";
 import { config } from "../src/config.ts";
 import { MAX_LEVEL, xpFactor, xpToNext } from "../src/content/progression.ts";
 import { attributePointsAt, type Build } from "../../shared/protocol.ts";
@@ -77,6 +78,19 @@ describe("progression", () => {
 });
 
 describe("objets et équipement", () => {
+  it("équipement de départ : arme de la classe portée (niveau 1) et potions basiques", () => {
+    for (const job of Object.keys(STARTER_WEAPON) as Array<keyof typeof STARTER_WEAPON>) {
+      const c = starterCharacterData("z", { x: 1.5, y: 1.5 }, job);
+      assert.equal(c.equipment.weapon?.def, STARTER_WEAPON[job]);
+      assert.equal(ITEMS_BY_ID.get(STARTER_WEAPON[job])?.minLevel, 1, `${job} : arme au niveau requis 1`);
+      const potions = c.inventory.filter((i) => i.def === STARTER_POTION);
+      assert.equal(potions.length, 1);
+      assert.equal(potions[0]!.quantity, STARTER_POTION_COUNT);
+      assert.equal(ITEMS_BY_ID.get(STARTER_POTION)?.minLevel, 1, "potion utilisable au niveau 1");
+      assert.equal(c.hp, computeStats(c).derived.maxHp);
+    }
+  });
+
   it("objets fixes : bonus de la définition, sans affixe ni emplacement d'âme à la création", () => {
     const blade = createItem("ash_blade");
     assert.equal(blade.kind, "equipment");

@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { CLOSE_CODES, JOBS, LIMITS, PROTOCOL_VERSION, type BaseClass, type ServerMessage } from "../../shared/protocol.ts";
+import { STARTER_POTION, STARTER_POTION_COUNT } from "../src/character.ts";
 import { SKILLS } from "../src/content/skills.ts";
 import { GameServer, silentLogger } from "../src/gateway.ts";
 import { zoneFromMap } from "../src/zone.ts";
@@ -58,7 +59,8 @@ describe("passerelle WebSocket", () => {
       config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: ["poison", "silence", "blind", "confusion", "curse"], bosses: "avoid" },
       target: null,
     });
-    assert.deepEqual(welcome.inventory, []);
+    // Potions basiques de départ.
+    assert.deepEqual(welcome.inventory.map((i) => [i.def, i.quantity]), [[STARTER_POTION, STARTER_POTION_COUNT]]);
     // Contrat 2.1 : types de monstres, taille d'inventaire, descriptions.
     // On démarre en ville, zone sûre : aucun type de monstre.
     assert.deepEqual(welcome.zone.monsterTypes, []);

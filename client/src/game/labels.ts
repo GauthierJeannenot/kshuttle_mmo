@@ -277,7 +277,7 @@ export const CLASS_STYLES: Record<BaseClass, string> = {
  */
 export const STARTER_WEAPON_LABELS: Record<BaseClass, string> = {
   guardian: "Lame de frêne",
-  archer: "Arc de frêne",
+  archer: "Arc d'if",
   mage: "Baguette de seiðr",
   support: "Gourdin de chêne",
   thief: "Couteau de bouleau",

@@ -199,23 +199,31 @@ export function newCharacterData(zone: string, pos: Vec2, job: BaseClass): Chara
   return data;
 }
 
-/** Arme de départ de chaque classe de départ (la plus simple de son type). */
+/**
+ * Arme de départ de chaque classe : l'arme de début de Ragnarok de son type (Sword, Bow, Rod, Mace, Knife,
+ * Axe), niveau requis ramené à 1.
+ */
 export const STARTER_WEAPON: Record<BaseClass, ItemDefId> = {
   guardian: "ash_blade",
-  archer: "ash_bow",
+  archer: "yew_bow",
   mage: "seidr_wand",
   support: "oak_cudgel",
   thief: "birch_knife",
   merchant: "hand_axe",
 };
 
+/** Potions basiques offertes à la création (Gorgée d'hydromel, 100 PV, niveau 1). */
+export const STARTER_POTION: ItemDefId = "mead_sip";
+export const STARTER_POTION_COUNT = 10;
+
 /**
  * Nouveau joueur : comme le novice de Ragnarok qui reçoit son couteau, il démarre avec l'arme de
- * départ de sa classe, portée.
+ * départ de sa classe, portée, et quelques potions basiques dans l'inventaire.
  */
 export function starterCharacterData(zone: string, pos: Vec2, job: BaseClass): CharacterData {
   const data = newCharacterData(zone, pos, job);
   data.equipment.weapon = createItem(STARTER_WEAPON[job]);
+  data.inventory.push(createItem(STARTER_POTION, { quantity: STARTER_POTION_COUNT }));
   data.hp = computeStats(data).derived.maxHp;
   return data;
 }

@@ -211,6 +211,7 @@ export const ITEMS: ItemDef[] = [
   weapon("boarding_axe", "Hache d'abordage", "axe_2h", 1, 1, 80, 270), // Battle Axe [3]
   weapon("rime_axe", "Hache de givre", "axe_2h", 2, 16, 120, 775), // Hammer [2]
   weapon("troll_greataxe", "Grande hache du troll", "axe_2h", 3, 28, 155, 1700), // Buster [1]
+  weapon("yew_bow", "Arc d'if", "bow", 1, 1, 15, 50), // Bow [3], arc de départ (niveau 4 dans Ragnarok, ramené à 1)
   weapon("ash_bow", "Arc de frêne", "bow", 1, 1, 29, 125), // Composite Bow [3]
   weapon("moor_greatbow", "Grand arc de la lande", "bow", 2, 18, 50, 500, { dex: 1 }), // Great Bow [2]
   weapon("ullr_bow", "Arc d'Ullr", "bow", 3, 28, 100, 2100), // Kakkung [1]
