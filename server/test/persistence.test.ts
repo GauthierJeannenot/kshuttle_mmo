@@ -149,11 +149,11 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
     }
   });
 
-  it("classe retirée (marchand, contrat 2.16) : le personnage repart en gardien, objets et niveau gardés", async () => {
+  it("classe inconnue (filet de sécurité) : le personnage repart en gardien, objets et niveau gardés", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {
       const data = newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian");
-      const axe = createItem("hand_axe");
+      const axe = createItem("boarding_axe");
       data.inventory.push(axe);
       const { record, token } = await store.create("Marchand", data);
       const pool = new pg.Pool({ connectionString: url! });
@@ -177,6 +177,33 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
       assert.equal(found.currency, 345);
       assert.ok(found.inventory.some((i) => i.uid === axe.uid), "objets gardés");
     } finally {
+      await store.close();
+    }
+  });
+
+  it("migration 9 : supprime les marchands, efface la classe chez les autres", async () => {
+    const store = await PgCharacterStore.connect(url!);
+    const pool = new pg.Pool({ connectionString: url! });
+    try {
+      const smith = await store.create("Forgeron", newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian"));
+      const other = await store.create("Gardien", newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "guardian"));
+      await pool.query(`UPDATE characters SET role = 'merchant', build = 'smith' WHERE id = $1`, [smith.record.id]);
+      await pool.query(
+        `UPDATE characters SET jobs = jobs || '{"alchemist": {"level": 3, "xp": 0}}'::jsonb,
+           presets = presets || '{"alchemist": {"equipment": {}}}'::jsonb WHERE id = $1`,
+        [other.record.id],
+      );
+      await pool.query(MIGRATIONS.find((m) => m.version === 9)!.sql);
+      const left = await pool.query<{ id: string; jobs: Record<string, unknown>; presets: Record<string, unknown> }>(
+        "SELECT id, jobs, presets FROM characters WHERE id = ANY($1)",
+        [[smith.record.id, other.record.id]],
+      );
+      assert.deepEqual(left.rows.map((r) => String(r.id)), [String(other.record.id)], "le forgeron est supprimé");
+      assert.equal(left.rows[0]!.jobs.alchemist, undefined);
+      assert.equal(left.rows[0]!.presets.alchemist, undefined);
+      assert.equal((await pool.query("SELECT 1 FROM items WHERE character_id = $1", [smith.record.id])).rowCount, 0);
+    } finally {
+      await pool.end();
       await store.close();
     }
   });

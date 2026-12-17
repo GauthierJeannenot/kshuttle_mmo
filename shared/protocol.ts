@@ -3,8 +3,8 @@
  *
  * Nouveautés de la 2.16 : la classe marchand et ses évolutions (forgeron, alchimiste) sont retirées :
  * cinq classes de départ et dix évolutions. Les compagnons (`EntityKind` `"companion"`, `owner`,
- * `companionType`, `CompanionType`), propres à l'alchimiste, disparaissent avec elle. Les haches à une
- * main (`axe_1h`) passent au gardien et au Fils du tonnerre.
+ * `companionType`, `CompanionType`), propres à l'alchimiste, disparaissent avec elle, comme les haches à une
+ * main (type d'arme `axe_1h`), que seule sa lignée portait.
  *
  * Nouveautés de la 2.15 : les potions de PV soignent sur la durée (une minute, un `event` `heal` avec `item`
  * tous les `EFFECT_TICK_MS`) au lieu d'un coup, +2 % par point de VIT comme dans Ragnarok. Le soin en cours apparaît dans `SelfState.hots` :
@@ -869,7 +869,6 @@ export type WeaponType =
   | "sword_1h"
   | "spear_1h"
   | "mace"
-  | "axe_1h"
   | "axe_2h"
   | "staff"
   | "bow"
@@ -883,9 +882,9 @@ export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow", "katar"];
 
 /** Types d'armes que chaque classe peut porter (les objets précisent en plus leurs classes, `EquipInfo.jobs`). */
 export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
-  guardian: ["sword_1h", "spear_1h", "mace", "axe_1h", "axe_2h"],
+  guardian: ["sword_1h", "spear_1h", "mace", "axe_2h"],
   bulwark: ["sword_1h", "spear_1h"],
-  thunder: ["mace", "axe_1h", "axe_2h"],
+  thunder: ["mace", "axe_2h"],
   archer: ["bow"],
   hunter: ["bow"],
   skald: ["bow", "instrument"],
@@ -946,7 +945,6 @@ export const SIZE_MODIFIER: Record<WeaponType | "fist", Record<Size, number>> = 
   axe_2h: { small: 50, medium: 75, large: 100 },
   staff: { small: 100, medium: 100, large: 100 },
   bow: { small: 100, medium: 100, large: 75 },
-  axe_1h: { small: 50, medium: 75, large: 100 },
   dagger: { small: 100, medium: 75, large: 50 },
   katar: { small: 75, medium: 100, large: 75 },
   instrument: { small: 75, medium: 100, large: 75 },

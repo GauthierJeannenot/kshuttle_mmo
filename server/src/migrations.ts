@@ -167,6 +167,20 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX character_tokens_session_idx ON character_tokens (session_hash);
     `,
   },
+  {
+    version: 9,
+    name: "retrait de la classe marchand",
+    // Choix de Gauthier (17/12/2026, contrat 2.16) : les personnages joués en marchand, forgeron ou
+    // alchimiste sont supprimés (objets et jetons avec eux, par cascade) ; le compte reste et peut recréer
+    // un personnage. Les autres oublient leurs niveaux et préréglages de ces classes.
+    sql: `
+      DELETE FROM characters WHERE role = 'merchant' OR build IN ('merchant', 'smith', 'alchemist');
+      UPDATE characters
+         SET jobs = jobs - 'merchant' - 'smith' - 'alchemist',
+             presets = presets - 'merchant' - 'smith' - 'alchemist'
+       WHERE jobs ?| array['merchant', 'smith', 'alchemist'] OR presets ?| array['merchant', 'smith', 'alchemist'];
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

@@ -239,9 +239,6 @@ export const ITEMS: ItemDef[] = [
   weapon("skald_lute", "Luth du skald", "instrument", 3, 27, 115, 2400), // Lute [1]
   weapon("rune_codex", "Codex runique", "book", 2, 1, 85, 50), // Book [3]
   weapon("galdr_tome", "Grimoire du galdr", "book", 3, 24, 115, 1700), // Bible [2]
-  weapon("hand_axe", "Hache de main", "axe_1h", 1, 1, 38, 25), // Axe [3]
-  weapon("cairn_hatchet", "Hachette des cairns", "axe_1h", 2, 12, 75, 1200), // Orcish Axe [2]
-  weapon("dvergr_cleaver", "Couperet de dvergr", "axe_1h", 3, 24, 90, 2000), // Cleaver [1]
 
   // --- Armures (DEF dure, MDEF, bonus ; emplacements de la version rare) ------
   gear("linen_tunic", "Tunique de lin", ["armor"], 1, 1, ALL, 1, 0), // Cotton Shirt

@@ -307,7 +307,6 @@ const WEAPON_LABEL: Record<WeaponType, string> = {
   sword_1h: "l'épée",
   spear_1h: "la lance",
   mace: "la masse",
-  axe_1h: "la hache",
   axe_2h: "la hache à deux mains",
   staff: "le bâton",
   bow: "l'arc",

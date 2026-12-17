@@ -173,7 +173,6 @@ export const WEAPON_TYPE_LABELS: Record<WeaponType, string> = {
   axe_2h: "Hache à deux mains",
   staff: "Bâton",
   bow: "Arc",
-  axe_1h: "Hache à une main",
   dagger: "Dague",
   katar: "Katar",
   instrument: "Instrument",

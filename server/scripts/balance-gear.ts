@@ -7,7 +7,7 @@ import type { ItemDefId, Job } from "../../shared/protocol.ts";
 
 export type GearTier = Record<Job, ItemDefId[]>;
 
-type Family = "shield_melee" | "mace" | "two_handed" | "bow" | "caster" | "dagger" | "katar" | "axe";
+type Family = "shield_melee" | "mace" | "two_handed" | "bow" | "caster" | "dagger" | "katar";
 
 /** Famille d'équipement du bot pour chaque classe. */
 const FAMILY: Record<Job, Family> = {
@@ -42,7 +42,6 @@ export const TIER1_GEAR: GearTier = tier({
   caster: ["seidr_wand", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   dagger: ["birch_knife", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   katar: ["birch_knife", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
-  axe: ["hand_axe", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
 });
 
 /** Hrímheiðr (niveau 10) : paliers 1 et 2. */
@@ -54,7 +53,6 @@ export const TIER2_GEAR: GearTier = tier({
   caster: ["seidr_wand", "linden_shield", "moss_hood", "rime_glasses", "seidr_robe", "rime_scarf", "rime_boots", "ash_rune_charm", "fang_gauntlets"],
   dagger: ["bog_cutter", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
   katar: ["bog_cutter", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
-  axe: ["hand_axe", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
 });
 
 /** Niðafjöll (niveau 20) : palier 3. */
@@ -66,7 +64,6 @@ export const TIER3_GEAR: GearTier = tier({
   caster: ["cairn_staff", "barrow_targe", "volva_diadem", "rime_glasses", "seidr_robe", "rime_scarf", "rime_boots", "will_o_charm", "frigg_rosary"],
   dagger: ["rime_dirk", "barrow_targe", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
   katar: ["rime_dirk", "barrow_targe", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
-  axe: ["cairn_hatchet", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
 });
 
 /** Équipement d'un palier pour une classe. */
