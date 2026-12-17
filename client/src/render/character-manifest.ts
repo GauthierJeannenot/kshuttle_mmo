@@ -6,7 +6,8 @@
  * et éventuellement `Sit` (sans lui, un personnage assis reste au repos).
  * Modèles générés par Gauthier avec Tripo (maillage, squelette Mixamo, premières animations) ;
  * clips recadrés et complétés sous Blender, déplacement racine retiré (scripts dans les fichiers
- * du projet : modeles/chevalier/rig2.py, modeles/archer/rig_archer.py).
+ * du projet : modeles/chevalier/rig2.py, modeles/archer/rig_archer.py,
+ * modeles/pretre/rig_pretre.py).
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -26,6 +27,8 @@ export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> 
   guardian: { file: "characters/knight.glb", height: 1.05, turn: Math.PI / 2, walkSpeed: 0.65 },
   // Archère blonde de Gauthier : archer, Chasseur d'Ullr et Skald. Le fichier regarde vers +z.
   archer: { file: "characters/archer.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.78 },
+  // Prêtre de Gauthier : soutien, Völva et Valkyrie (coup de masse). Le fichier regarde vers +z.
+  support: { file: "characters/priest.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.68 },
 };
 
 /** Modèle d'un joueur selon sa classe active, ou null (forme simple). */
