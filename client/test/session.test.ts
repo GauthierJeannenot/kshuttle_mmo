@@ -252,10 +252,10 @@ describe("auto-combat", () => {
     expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
   });
 
-  it("configuration : seuil de potion borné à 1–99", () => {
+  it("configuration : seuil de potion borné à 0–100", () => {
     const { sender, session } = readySession();
     session.setAutoConfig({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 150, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 99, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 100, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
   });
 
   it("refus du serveur : retour à l'état serveur", () => {

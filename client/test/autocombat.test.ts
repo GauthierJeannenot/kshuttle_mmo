@@ -53,9 +53,11 @@ describe("sélection des monstres", () => {
 
   it("seuil de potion", () => {
     expect(clampPotionPct(null)).toBeNull();
-    expect(clampPotionPct(0)).toBe(1);
+    expect(clampPotionPct(0)).toBe(0);
+    expect(clampPotionPct(-5)).toBe(0);
     expect(clampPotionPct(42.4)).toBe(42);
-    expect(clampPotionPct(100)).toBe(99);
+    expect(clampPotionPct(100)).toBe(100);
+    expect(clampPotionPct(150)).toBe(100);
     expect(clampPotionPct(Number.NaN)).toBeNull();
   });
 

@@ -166,8 +166,8 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   }
 
   const pct = v.potionBelowPct;
-  if (pct !== null && (!Number.isInteger(pct) || (pct as number) < 1 || (pct as number) > 99)) {
-    return fail("config.potionBelowPct : entier de 1 à 99, ou null");
+  if (pct !== null && (!Number.isInteger(pct) || (pct as number) < 0 || (pct as number) > 100)) {
+    return fail("config.potionBelowPct : entier de 0 à 100, ou null");
   }
   const rest = v.restBelowPct;
   if (rest !== null && (!Number.isInteger(rest) || (rest as number) < 1 || (rest as number) > 99)) {

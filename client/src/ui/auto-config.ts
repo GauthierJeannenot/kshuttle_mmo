@@ -110,9 +110,10 @@ export class AutoConfigWindow {
   private renderPotions(): HTMLElement {
     const { config } = this.view!;
     const potionOn = el("input", { type: "checkbox", checked: config.potionBelowPct !== null });
-    const potionPct = el("input", { type: "number", min: "1", max: "99", value: String(config.potionBelowPct ?? 35), disabled: config.potionBelowPct === null });
-    potionOn.addEventListener("change", () => this.send((c) => (c.potionBelowPct = potionOn.checked ? Number(potionPct.value) || 35 : null)));
-    potionPct.addEventListener("change", () => this.send((c) => (c.potionBelowPct = Number(potionPct.value) || 35)));
+    const potionPct = el("input", { type: "number", min: "0", max: "100", value: String(config.potionBelowPct ?? 35), disabled: config.potionBelowPct === null });
+    const pctValue = (): number => (potionPct.value.trim() !== "" && Number.isFinite(Number(potionPct.value)) ? Number(potionPct.value) : 35);
+    potionOn.addEventListener("change", () => this.send((c) => (c.potionBelowPct = potionOn.checked ? pctValue() : null)));
+    potionPct.addEventListener("change", () => this.send((c) => (c.potionBelowPct = pctValue())));
 
     // Soin automatique des états (contrat 2.12) : une case par état soignable.
     const cures = CURABLE_AILMENTS.map((a) => {
@@ -132,7 +133,7 @@ export class AutoConfigWindow {
       el("p", { className: "hint" }, "Ces réglages agissent tout le temps, que vous jouiez à la main ou en auto-combat."),
       el("h4", {}, "Potion de soin"),
       el("label", { className: "potion" }, potionOn, " Boire seul sous ", potionPct, " % de PV"),
-      el("p", { className: "hint" }, "Seulement quand un monstre vous attaque : boit l'hydromel le plus fort du sac que votre niveau permet."),
+      el("p", { className: "hint" }, "Dès que les PV passent sous le seuil, en combat comme hors combat : boit l'hydromel le plus fort du sac que votre niveau permet. 0 % = jamais, 100 % = dès le moindre PV perdu."),
       el("h4", {}, "Soigner seul ces états"),
       el("p", { className: "hint" }, "En combat comme hors combat, boit la potion d'état la moins chère du sac qui soigne un état coché (boutique : herbes, infusions, eau d'Urd, élixir)."),
       el("div", { className: "cure-list" }, ...cures),

@@ -1774,14 +1774,13 @@ export class World {
   /**
    * Potion automatique : sous `potionBelowPct` des PV et la recharge prête, boit la potion la plus forte
    * que le joueur possède et peut utiliser. Indépendante de l'auto-combat : elle agit aussi quand le joueur
-   * joue à la main. Seulement quand un monstre s'en prend à lui : hors de danger, la régénération est gratuite.
+   * joue à la main, en combat comme hors combat : le seuil de PV est la seule règle.
    */
   private autoPotion(p: Player, maxHp: number): void {
     const auto = p.data.autoCombat;
     const pct = auto.config.potionBelowPct;
     if (pct === null || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
     if ((p.hp / maxHp) * 100 >= pct) return;
-    if (![...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id)) return;
     let best: { uid: string; def: ConsumableDef } | null = null;
     for (const item of p.data.inventory) {
       const def = ITEMS_BY_ID.get(item.def);

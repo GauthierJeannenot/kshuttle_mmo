@@ -1083,9 +1083,10 @@ export interface AutoCombatConfig {
   /** Monstres autorisés : tous ceux de la zone, ou une sélection de types. */
   targets: "all" | MonsterTypeId[];
   /**
-   * Potion automatique sous ce pourcentage de PV (1 à 99) ; `null` = jamais.
+   * Potion automatique sous ce pourcentage de PV (0 à 100, 0 = jamais) ; `null` = désactivée.
    * Le serveur boit alors, si la recharge des potions le permet, la potion la plus forte
-   * que le joueur possède et peut utiliser.
+   * que le joueur possède et peut utiliser. Indépendante de l'auto-combat : vaut aussi en jeu manuel,
+   * en combat comme hors combat.
    */
   potionBelowPct: number | null;
   /**
@@ -1100,8 +1101,8 @@ export interface AutoCombatConfig {
    */
   hunt: HuntArea;
   /**
-   * Soin automatique des états (contrat 2.12), parmi `CURABLE_AILMENTS` : quand l'auto-combat (ou les quêtes
-   * automatisées) tourne et qu'un de ces états frappe le joueur, le serveur boit, si la recharge des potions le
+   * Soin automatique des états (contrat 2.12), parmi `CURABLE_AILMENTS` : quand un de ces états frappe le
+   * joueur (auto-combat ou jeu manuel, en combat comme hors combat), le serveur boit, si la recharge des potions le
    * permet, la potion la moins chère qu'il possède qui le soigne. Commun à toutes les classes ; tous par défaut.
    */
   cureAilments: StatusAilment[];
