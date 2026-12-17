@@ -144,7 +144,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments"]);
+  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments", "bosses"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -179,6 +179,8 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!Array.isArray(cure) || !cure.every((a) => (CURABLE_AILMENTS as readonly unknown[]).includes(a)) || new Set(cure).size !== cure.length) {
     return fail("config.cureAilments : liste sans doublon d'états soignables (CURABLE_AILMENTS)");
   }
+  const bosses = v.bosses;
+  if (bosses !== "avoid" && bosses !== "focus") return fail('config.bosses : "avoid" ou "focus"');
   return {
     skillOrder: [...(order as string[])],
     supportOrder: [...(support as string[])],
@@ -187,6 +189,7 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
     restBelowPct: rest as number | null,
     hunt,
     cureAilments: [...(cure as StatusAilment[])],
+    bosses,
   };
 }
 

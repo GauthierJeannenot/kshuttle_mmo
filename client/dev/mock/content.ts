@@ -56,9 +56,11 @@ export function makeZone(): ZoneInfo {
     maxLevel: t.maxLevel,
     level: t.minLevel,
     ...t.traits,
+    mvp: false,
+    escort: false,
     hunt: mockHunt(t),
   }));
-  return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles, monsterTypes };
+  return { id: "oree-myrkvid", name: "Orée de Myrkvid (factice)", width, height, tiles, monsterTypes, bosses: [] };
 }
 
 export const SPAWN = { x: 24.5, y: 18.5 };

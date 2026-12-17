@@ -4,7 +4,8 @@
  *
  * Les monstres ne lâchent que des composants de forge (dont les pierres élémentaires, selon leur élément), leur âme (0,01 %, comme les cartes de Ragnarok)
  * et, très rarement, la version à emplacements d'âme d'un équipement de leur zone (0,01 % ; 5 % sur un boss).
- * Les tables des boss (contrat 2.13) viendront s'ajouter ici.
+ * Boss (contrat 2.13) : table normale partagée dans le groupe vainqueur, table MVP (`MVP_LOOT_TABLES`) pour son
+ * meilleur dégât ; les serviteurs ne lâchent rien.
  */
 
 import type { ItemDefId, MonsterTypeId } from "../../../shared/protocol.ts";
@@ -30,6 +31,9 @@ export const STONE_CHANCE = 0.005;
 /** Chance d'un équipement à emplacements par victoire sur un monstre ordinaire / un boss. */
 export const SLOTTED_CHANCE = 0.0001;
 export const BOSS_SLOTTED_CHANCE = 0.05;
+/** Composant de forge d'un boss : table normale / table MVP (contrat 2.13). */
+export const BOSS_CORE_CHANCE = 0.97;
+export const MVP_CORE_CHANCE = 0.5;
 
 export const LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
   moss_wight: [
@@ -91,11 +95,43 @@ export const LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
     { item: "soul_cave_troll", chance: SOUL_CHANCE },
     { slottedFromZone: 3, chance: SLOTTED_CHANCE },
   ],
+  // Boss : composant de forge exclusif 97 % (comme l'Emblème héroïque d'Orc Hero), objet à emplacements 5 %, âme.
+  eldklo: [
+    { item: "boss_core_z1", chance: BOSS_CORE_CHANCE },
+    { slottedFromZone: 1, chance: BOSS_SLOTTED_CHANCE },
+    { item: "soul_eldklo", chance: SOUL_CHANCE },
+  ],
+  hati: [
+    { item: "boss_core_z2", chance: BOSS_CORE_CHANCE },
+    { slottedFromZone: 2, chance: BOSS_SLOTTED_CHANCE },
+    { item: "soul_hati", chance: SOUL_CHANCE },
+  ],
+  brokkr: [
+    { item: "boss_core_z3", chance: BOSS_CORE_CHANCE },
+    { slottedFromZone: 3, chance: BOSS_SLOTTED_CHANCE },
+    { item: "soul_brokkr", chance: SOUL_CHANCE },
+  ],
   abyss_wyrmling: [
     { item: "wyrm_scale", chance: 0.6, min: 1, max: 3 },
     { item: "ember_heart", chance: 0.2 },
     { item: "star_shard", chance: 0.005 },
     { item: "soul_abyss_wyrmling", chance: SOUL_CHANCE },
     { slottedFromZone: 3, chance: SLOTTED_CHANCE },
+  ],
+};
+
+/** Table MVP des boss (contrat 2.13), tirée pour le seul MVP : second composant 50 %, objet à emplacements 5 %. */
+export const MVP_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
+  eldklo: [
+    { item: "boss_core_z1", chance: MVP_CORE_CHANCE },
+    { slottedFromZone: 1, chance: BOSS_SLOTTED_CHANCE },
+  ],
+  hati: [
+    { item: "boss_core_z2", chance: MVP_CORE_CHANCE },
+    { slottedFromZone: 2, chance: BOSS_SLOTTED_CHANCE },
+  ],
+  brokkr: [
+    { item: "boss_core_z3", chance: MVP_CORE_CHANCE },
+    { slottedFromZone: 3, chance: BOSS_SLOTTED_CHANCE },
   ],
 };

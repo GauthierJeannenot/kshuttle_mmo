@@ -46,14 +46,46 @@ export interface MonsterSkill {
    * - `cloak` : se camoufle jusqu'à sa prochaine attaque ;
    * - `guard` : bloque `blockPct` % des frappes au contact pendant `durationMs` ;
    * - `haste` : +`agi` AGI (donc FLEE) et +`speedPct` % de vitesse pendant `durationMs`.
+   *
+   * Boss (contrat 2.13) :
+   * - `attack` peut viser plus loin (`range`, tuiles), toucher une zone (`area` : rayon autour de la cible ou du
+   *   monstre) et être magique (`magic` : MDEF au lieu de DEF ; base de dégâts = ATK du monstre, comme ses frappes) ;
+   *   `breaks` : chance de mettre en panne l'arme ou l'armure de la cible (`BREAK_MS`) ;
+   * - `summon` : appelle des serviteurs (`MonsterType.escortType`) jusqu'à `count`, si l'escorte en compte `below` au plus ;
+   * - `call` : ramène les serviteurs à ses côtés ;
+   * - `teleport` : va au hasard dans la zone quand il ne peut pas atteindre sa cible (Ragnarok : « rudeattacked ») ;
+   * - `heal` : soin de Ragnarok au niveau `level` ;
+   * - `power` : +`atkPct` % d'ATK et +`aspdPct` % de cadence pendant `durationMs` (Puissance, Frénésie) ;
+   * - `decrease_agi` : la cible perd `agi` AGI et `speedPct` % de vitesse pendant `durationMs`.
    */
   effect:
-    | { kind: "attack"; ratioPct: number; hits: number; element?: Element; ailment?: { id: StatusAilment; chancePct: number } }
+    | {
+        kind: "attack";
+        ratioPct: number;
+        hits: number;
+        element?: Element;
+        ailment?: { id: StatusAilment; chancePct: number };
+        magic?: boolean;
+        range?: number;
+        area?: { radius: number; at: "target" | "self" };
+        breaks?: { slot: "weapon" | "armor"; chancePct: number };
+      }
     | { kind: "cloak" }
     | { kind: "guard"; blockPct: number; durationMs: number }
-    | { kind: "haste"; agi: number; speedPct: number; durationMs: number };
-  /** Moments où le monstre tente la compétence : en combat (`attack`), en poursuite (`chase`), au repos (`idle`). */
-  states: Array<"attack" | "chase" | "idle">;
+    | { kind: "haste"; agi: number; speedPct: number; durationMs: number }
+    | { kind: "summon"; count: number; below: number }
+    | { kind: "call" }
+    | { kind: "teleport" }
+    | { kind: "heal"; level: number }
+    | { kind: "power"; atkPct: number; aspdPct: number; durationMs: number }
+    | { kind: "decrease_agi"; agi: number; speedPct: number; durationMs: number };
+  /**
+   * Moments où le monstre tente la compétence : en combat (`attack`), en poursuite (`chase`), au repos (`idle`),
+   * à son apparition (`spawn`, une fois).
+   */
+  states: Array<"attack" | "chase" | "idle" | "spawn">;
+  /** Seulement sous ce pourcentage de ses PV (Ragnarok : « myhpltmaxrate »). */
+  hpBelowPct?: number;
   /** Chance de déclenchement à chaque tentative, en ‰ (10000 = 100 % dans Ragnarok → 1000 ici). */
   ratePermil: number;
   /** Délai minimal avant de retenter la compétence, en ms. */
@@ -83,6 +115,14 @@ export interface MonsterType {
   size: Size;
   /** Boss : immunités aux effets d'état (contrat 2.12). */
   boss: boolean;
+  /** Boss de zone façon MVP (contrat 2.13) : récompense au groupe vainqueur et au MVP. */
+  mvp: boolean;
+  /** Serviteur (contrat 2.13) : n'apparaît qu'en escorte d'un boss, ne rapporte rien. */
+  escort: boolean;
+  /** Type des serviteurs que le boss appelle (`summon`). */
+  escortType?: MonsterTypeId;
+  /** XP MVP de la fiche (Ragnarok : moitié de l'XP de base), au MVP seulement. */
+  mvpXp: number;
   ai: MonsterAi;
   skills: MonsterSkill[];
   /** XP de base de la fiche, donnée au joueur qui l'a attribué (avant l'écart de niveau). */
@@ -107,6 +147,8 @@ export interface MonsterType {
   attackCooldown: number;
   /** Délai de réapparition après la mort, en secondes (réglé par nous, Ragnarok le règle par carte). */
   respawnDelay: number;
+  /** Boss : délai aléatoire ajouté à `respawnDelay`, de 0 à cette valeur, en secondes (Ragnarok). */
+  respawnSpread: number;
 }
 
 /** Fiche brute de Ragnarok (noms de champs de la base de référence) et réglages propres. */
@@ -139,9 +181,14 @@ interface RagnarokEntry {
   walkSpeed: number;
   attackDelay: number;
   boss?: boolean;
+  mvp?: boolean;
+  escort?: boolean;
+  escortType?: MonsterTypeId;
+  mvpExp?: number;
   ai: MonsterAi;
   skills?: MonsterSkill[];
   respawnDelay: number;
+  respawnSpread?: number;
 }
 
 function fromRagnarok(e: RagnarokEntry): MonsterType {
@@ -162,6 +209,10 @@ function fromRagnarok(e: RagnarokEntry): MonsterType {
     race: e.race,
     size: e.size,
     boss: e.boss ?? false,
+    mvp: e.mvp ?? false,
+    escort: e.escort ?? false,
+    ...(e.escortType ? { escortType: e.escortType } : {}),
+    mvpXp: e.mvpExp ?? 0,
     ai: e.ai,
     skills: e.skills ?? [],
     xp: e.baseExp,
@@ -174,6 +225,7 @@ function fromRagnarok(e: RagnarokEntry): MonsterType {
     chaseRange: toTiles(e.chaseRange),
     attackCooldown: e.attackDelay / 1000,
     respawnDelay: e.respawnDelay,
+    respawnSpread: e.respawnSpread ?? 0,
   };
 }
 
@@ -496,7 +548,275 @@ const ENTRIES: RagnarokEntry[] = [
   },
 ];
 
-export const MONSTER_TYPES: MonsterType[] = ENTRIES.map(fromRagnarok);
+
+// ---------------------------------------------------------------------------
+// Boss de zone façon MVP et leurs serviteurs (contrat 2.13)
+// ---------------------------------------------------------------------------
+//
+// Chaque boss reprend un vrai MVP de Ragnarok pre-renewal (compétences, élément, race, taille, vitesses,
+// DEF/MDEF en %, attributs au prorata du niveau), ramené au niveau 30. PV et ATK sont réglés pour qu'il faille
+// 9 joueurs de niveau 30 et environ 10 minutes (voir `scripts/boss-raid.ts`). Boss et serviteurs sont passifs
+// tant qu'on ne les frappe pas (choix de Gauthier, pour les débutants des zones 1 et 2).
+
+/** Boss et serviteurs : passifs, mais suivent leur dernier agresseur au contact (Ragnarok). */
+const BOSS_AI: MonsterAi = { aggressive: false, assist: false, immobile: false, castSensor: false, changeTarget: true };
+
+/** Cases de Ragnarok → tuiles. */
+const cells = (n: number) => Math.round((n / CELLS_PER_TILE) * 100) / 100;
+
+/** Compétences communes des MVP : appel et ralliement des serviteurs, téléportation, soin au repos. */
+function mvpCommon(summonCount: number, summonRate: number, spawnCount: number): MonsterSkill[] {
+  const out: MonsterSkill[] = [
+    { id: "mob_summon", effect: { kind: "summon", count: summonCount, below: 3 }, states: ["attack", "idle"], ratePermil: summonRate, delayMs: 10_000, castMs: 700 },
+    { id: "mob_call", effect: { kind: "call" }, states: ["attack", "idle"], ratePermil: 1000, delayMs: 30_000, castMs: 0 },
+    { id: "mob_teleport", effect: { kind: "teleport" }, states: ["chase"], ratePermil: 1000, delayMs: 5_000, castMs: 0 },
+    { id: "mob_heal", effect: { kind: "heal", level: 11 }, states: ["idle"], hpBelowPct: 50, ratePermil: 1000, delayMs: 10_000, castMs: 0 },
+  ];
+  if (spawnCount > 0) out.push({ id: "mob_summon", effect: { kind: "summon", count: spawnCount, below: 99 }, states: ["spawn"], ratePermil: 1000, delayMs: 0, castMs: 0 });
+  return out;
+}
+
+const BOSS_ENTRIES: RagnarokEntry[] = [
+  {
+    // Tigre de braise du Bois de Fer : le feu court dans ses rayures, ses ours le gardent.
+    id: "eldklo",
+    name: "Eldkló",
+    model: "Eddga",
+    level: 30,
+    hp: 660000,
+    baseExp: 3227,
+    jobExp: 1526,
+    mvpExp: 1613,
+    attack: 30,
+    attack2: 38,
+    defense: 15,
+    magicDefense: 15,
+    str: 36,
+    agi: 32,
+    vit: 39,
+    int: 30,
+    dex: 42,
+    luk: 39,
+    attackRange: 1,
+    skillRange: 10,
+    chaseRange: 12,
+    size: "large",
+    race: "brute",
+    element: "fire",
+    elementLevel: 1,
+    walkSpeed: 300,
+    attackDelay: 872,
+    boss: true,
+    mvp: true,
+    escortType: "ember_bear",
+    ai: BOSS_AI,
+    skills: [
+      ...mvpCommon(8, 1000, 5),
+      { id: "mob_power_up", effect: { kind: "power", atkPct: 100, aspdPct: 0, durationMs: 60_000 }, states: ["attack"], hpBelowPct: 30, ratePermil: 1000, delayMs: 30_000, castMs: 0 },
+      { id: "mob_magnum_break", effect: { kind: "attack", ratioPct: 300, hits: 1, element: "fire", area: { radius: cells(2), at: "self" } }, states: ["attack"], ratePermil: 300, delayMs: 2_000, castMs: 0 },
+      { id: "mob_bleeding", effect: { kind: "attack", ratioPct: 100, hits: 1, ailment: { id: "bleeding", chancePct: 50 } }, states: ["attack"], ratePermil: 200, delayMs: 3_000, castMs: 0 },
+      { id: "mob_demonstration", effect: { kind: "attack", ratioPct: 200, hits: 1, element: "fire", range: cells(9), area: { radius: cells(2), at: "target" } }, states: ["attack", "chase"], ratePermil: 200, delayMs: 2_000, castMs: 0 },
+      { id: "mob_fireball", effect: { kind: "attack", ratioPct: 170, hits: 1, element: "fire", magic: true, range: cells(9), area: { radius: cells(2), at: "target" } }, states: ["chase"], ratePermil: 400, delayMs: 1_000, castMs: 0 },
+    ],
+    respawnDelay: 7200,
+    respawnSpread: 600,
+  },
+  {
+    // Hati, le loup qui chasse la lune : son souffle gèle la lande, ses louveteaux le suivent.
+    id: "hati",
+    name: "Hati",
+    model: "Hatii",
+    level: 30,
+    hp: 210000,
+    baseExp: 4075,
+    jobExp: 1812,
+    mvpExp: 2037,
+    attack: 18,
+    attack2: 20,
+    defense: 40,
+    magicDefense: 45,
+    str: 35,
+    agi: 52,
+    vit: 34,
+    int: 27,
+    dex: 39,
+    luk: 25,
+    attackRange: 3,
+    skillRange: 10,
+    chaseRange: 12,
+    size: "large",
+    race: "brute",
+    element: "water",
+    elementLevel: 4,
+    walkSpeed: 400,
+    attackDelay: 608,
+    boss: true,
+    mvp: true,
+    escortType: "frost_whelp",
+    ai: BOSS_AI,
+    skills: [
+      ...mvpCommon(5, 1000, 0),
+      { id: "mob_agi_up", effect: { kind: "haste", agi: 20, speedPct: 25, durationMs: 60_000 }, states: ["attack"], hpBelowPct: 30, ratePermil: 1000, delayMs: 30_000, castMs: 0 },
+      { id: "mob_wide_freeze", effect: { kind: "attack", ratioPct: 100, hits: 1, element: "water", magic: true, area: { radius: cells(5), at: "self" }, ailment: { id: "freeze", chancePct: 50 } }, states: ["attack", "chase"], ratePermil: 1000, delayMs: 20_000, castMs: 1000 },
+      { id: "mob_weapon_break", effect: { kind: "attack", ratioPct: 100, hits: 1, breaks: { slot: "weapon", chancePct: 10 } }, states: ["attack"], ratePermil: 50, delayMs: 30_000, castMs: 0 },
+      { id: "mob_storm_gust", effect: { kind: "attack", ratioPct: 500, hits: 3, element: "water", magic: true, range: cells(9), area: { radius: cells(4), at: "target" }, ailment: { id: "freeze", chancePct: 65 } }, states: ["attack", "chase"], ratePermil: 200, delayMs: 5_000, castMs: 0 },
+      { id: "mob_decrease_agi", effect: { kind: "decrease_agi", agi: 12, speedPct: 25, durationMs: 60_000 }, states: ["chase"], ratePermil: 200, delayMs: 300_000, castMs: 0 },
+      { id: "mob_guided_attack", effect: { kind: "attack", ratioPct: 100, hits: 1 }, states: ["attack"], ratePermil: 50, delayMs: 20_000, castMs: 0 },
+      { id: "mob_water_attack", effect: { kind: "attack", ratioPct: 500, hits: 1, element: "water" }, states: ["attack"], ratePermil: 200, delayMs: 5_000, castMs: 0 },
+    ],
+    respawnDelay: 7200,
+    respawnSpread: 600,
+  },
+  {
+    // Brokkr, roi des dvergar déchus : ses gardes accourent, sa lance perce les armures.
+    id: "brokkr",
+    name: "Brokkr",
+    model: "Orc Hero",
+    level: 30,
+    hp: 420000,
+    baseExp: 4653,
+    jobExp: 2552,
+    mvpExp: 2326,
+    attack: 20,
+    attack2: 23,
+    defense: 40,
+    magicDefense: 45,
+    agi: 35,
+    vit: 12,
+    int: 27,
+    dex: 41,
+    luk: 35,
+    attackRange: 1,
+    skillRange: 10,
+    chaseRange: 12,
+    size: "large",
+    race: "demihuman",
+    element: "earth",
+    elementLevel: 2,
+    walkSpeed: 150,
+    attackDelay: 1678,
+    boss: true,
+    mvp: true,
+    escortType: "brokkr_guard",
+    ai: BOSS_AI,
+    skills: [
+      ...mvpCommon(8, 1000, 0),
+      { id: "mob_power_up", effect: { kind: "power", atkPct: 100, aspdPct: 0, durationMs: 60_000 }, states: ["attack"], hpBelowPct: 30, ratePermil: 1000, delayMs: 120_000, castMs: 0 },
+      { id: "mob_two_hand_quicken", effect: { kind: "power", atkPct: 0, aspdPct: 30, durationMs: 120_000 }, states: ["attack"], hpBelowPct: 30, ratePermil: 1000, delayMs: 120_000, castMs: 0 },
+      { id: "mob_auto_guard", effect: { kind: "guard", blockPct: 30, durationMs: 300_000 }, states: ["attack"], ratePermil: 200, delayMs: 300_000, castMs: 0 },
+      { id: "mob_armor_break", effect: { kind: "attack", ratioPct: 100, hits: 1, breaks: { slot: "armor", chancePct: 10 } }, states: ["attack", "chase"], ratePermil: 200, delayMs: 300_000, castMs: 500 },
+      { id: "mob_spiral_pierce", effect: { kind: "attack", ratioPct: 350, hits: 1 }, states: ["attack"], ratePermil: 150, delayMs: 10_000, castMs: 1000 },
+      { id: "mob_thunderstorm", effect: { kind: "attack", ratioPct: 80, hits: 10, element: "wind", magic: true, range: cells(9), area: { radius: cells(2), at: "target" } }, states: ["attack"], ratePermil: 200, delayMs: 5_000, castMs: 1500 },
+      { id: "mob_ground_attack", effect: { kind: "attack", ratioPct: 500, hits: 1, element: "earth", area: { radius: cells(1), at: "target" } }, states: ["attack"], ratePermil: 200, delayMs: 5_000, castMs: 0 },
+      { id: "mob_guided_attack", effect: { kind: "attack", ratioPct: 100, hits: 1 }, states: ["attack"], ratePermil: 50, delayMs: 20_000, castMs: 0 },
+      { id: "mob_decrease_agi", effect: { kind: "decrease_agi", agi: 12, speedPct: 25, durationMs: 60_000 }, states: ["chase"], ratePermil: 200, delayMs: 300_000, castMs: 0 },
+    ],
+    respawnDelay: 3600,
+    respawnSpread: 600,
+  },
+
+  // --- Serviteurs : fiches recalées au même rapport que leur maître ---------
+  {
+    // Ours roux du Bois de Fer, garde d'Eldkló.
+    id: "ember_bear",
+    name: "Ours de braise",
+    model: "Bigfoot",
+    level: 12,
+    hp: 411,
+    baseExp: 0,
+    jobExp: 0,
+    attack: 17,
+    attack2: 19,
+    defense: 10,
+    agi: 12,
+    vit: 26,
+    int: 7,
+    dex: 10,
+    luk: 12,
+    attackRange: 1,
+    skillRange: 10,
+    chaseRange: 12,
+    size: "large",
+    race: "brute",
+    element: "earth",
+    elementLevel: 1,
+    walkSpeed: 300,
+    attackDelay: 1260,
+    escort: true,
+    ai: BOSS_AI,
+    respawnDelay: 0,
+  },
+  {
+    // Louveteau de givre, de la portée de Hati.
+    id: "frost_whelp",
+    name: "Louveteau de givre",
+    model: "Baby Hatii",
+    level: 25,
+    hp: 2651,
+    baseExp: 0,
+    jobExp: 0,
+    attack: 37,
+    attack2: 64,
+    defense: 34,
+    magicDefense: 13,
+    str: 18,
+    agi: 12,
+    vit: 23,
+    int: 23,
+    dex: 35,
+    luk: 12,
+    attackRange: 1,
+    skillRange: 10,
+    chaseRange: 12,
+    size: "medium",
+    race: "brute",
+    element: "water",
+    elementLevel: 2,
+    walkSpeed: 450,
+    attackDelay: 879,
+    escort: true,
+    ai: BOSS_AI,
+    respawnDelay: 0,
+  },
+  {
+    // Garde de Brokkr : dvergr déchu en armure de forge, la hache encore rouge.
+    id: "brokkr_guard",
+    name: "Garde de Brokkr",
+    model: "High Orc",
+    level: 20,
+    hp: 749,
+    baseExp: 0,
+    jobExp: 0,
+    attack: 19,
+    attack2: 23,
+    defense: 15,
+    magicDefense: 5,
+    str: 21,
+    agi: 18,
+    vit: 21,
+    int: 13,
+    dex: 32,
+    luk: 15,
+    attackRange: 1,
+    skillRange: 10,
+    chaseRange: 12,
+    size: "large",
+    race: "demihuman",
+    element: "fire",
+    elementLevel: 2,
+    walkSpeed: 150,
+    attackDelay: 1500,
+    escort: true,
+    ai: BOSS_AI,
+    skills: [
+      elementalAttack("fire", 2, 50, 500),
+      { id: "mob_guided_attack", effect: { kind: "attack", ratioPct: 100, hits: 1 }, states: ["attack"], ratePermil: 50, delayMs: 20_000, castMs: 1000 },
+    ],
+    respawnDelay: 0,
+  },
+];
+
+export const MONSTER_TYPES: MonsterType[] = [...ENTRIES, ...BOSS_ENTRIES].map(fromRagnarok);
 
 export const MONSTER_TYPES_BY_ID: ReadonlyMap<MonsterTypeId, MonsterType> = new Map(
   MONSTER_TYPES.map((m) => [m.id, m]),

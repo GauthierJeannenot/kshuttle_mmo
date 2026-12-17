@@ -51,6 +51,8 @@ export interface Zone {
   playerSpawn: Vec2;
   monsterSpawns: MonsterSpawn[];
   gates: Gate[];
+  /** Boss de zone façon MVP (contrat 2.13), qui apparaît en un point au hasard ; `null` = aucun. */
+  boss: MonsterTypeId | null;
 }
 
 /** Caractères de plan considérés comme obstacles. */
@@ -66,6 +68,7 @@ export function zoneFromMap(
   spawns: Record<string, MonsterTypeId> = {},
   links: Record<string, GateLink> = {},
   npcDefs: Record<string, { name: string; role: NpcRole }> = {},
+  boss: MonsterTypeId | null = null,
 ): Zone {
   const height = map.length;
   const width = map[0]?.length ?? 0;
@@ -104,7 +107,11 @@ export function zoneFromMap(
     if (!gt) throw new Error(`zone ${id} : porte ${gateId} absente du plan`);
     gates.push({ id: gateId, ...link, tiles: gt, center: centerOf(gt), landing: landingOf(gt, tiles, gateTiles) });
   }
-  return { info: { id, name, width, height, tiles, monsterTypes: monsterTypesOf(monsterSpawns) }, npcs, playerSpawn, monsterSpawns, gates };
+  if (boss && !MONSTER_TYPES_BY_ID.get(boss)?.mvp) throw new Error(`zone ${id} : boss inconnu ${boss}`);
+  // Boss et serviteurs figurent parmi les types de la zone, après les autres.
+  const bossTypes = boss ? [boss, MONSTER_TYPES_BY_ID.get(boss)!.escortType].filter((t): t is MonsterTypeId => !!t) : [];
+  const monsterTypes = monsterTypesOf([...monsterSpawns.map((s) => s.type), ...bossTypes]);
+  return { info: { id, name, width, height, tiles, monsterTypes, bosses: [] }, npcs, playerSpawn, monsterSpawns, gates, boss };
 }
 
 function centerOf(tiles: Array<{ x: number; y: number }>): Vec2 {
@@ -134,9 +141,9 @@ export function gateAt(zone: Zone, pos: Vec2): Gate | undefined {
 }
 
 /** Types de monstres présents dans la zone, dans l'ordre de leur premier point d'apparition. */
-function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
+function monsterTypesOf(types: MonsterTypeId[]): MonsterTypeInfo[] {
   const out = new Map<MonsterTypeId, MonsterTypeInfo>();
-  for (const { type } of spawns) {
+  for (const type of types) {
     if (out.has(type)) continue;
     const def = MONSTER_TYPES_BY_ID.get(type)!;
     // Un type n'a qu'un niveau pour l'instant : minLevel = maxLevel.
@@ -154,6 +161,8 @@ function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
       assist: def.ai.assist,
       immobile: def.ai.immobile,
       boss: def.boss,
+      mvp: def.mvp,
+      escort: def.escort,
       hunt: huntInfo(def.id),
     });
   }
@@ -161,7 +170,7 @@ function monsterTypesOf(spawns: MonsterSpawn[]): MonsterTypeInfo[] {
 }
 
 export function zoneFromDef(def: ZoneDef): Zone {
-  return zoneFromMap(def.id, def.name, def.map, def.spawns, def.gates, def.npcs);
+  return zoneFromMap(def.id, def.name, def.map, def.spawns, def.gates, def.npcs, def.boss ?? null);
 }
 
 /** Zone de départ du jeu. */

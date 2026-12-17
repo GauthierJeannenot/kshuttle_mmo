@@ -146,13 +146,18 @@ export class InventoryWindow {
   update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>, size = 0): void {
     if (!this.win.visible || !me) return;
     const armedKey = this.armed && performance.now() < this.armed.until ? this.armed.key : "";
-    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.job, me.currency, me.level, [...newItems], armedKey]))) return;
+    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.job, me.currency, me.level, me.broken, [...newItems], armedKey]))) return;
 
     const slots = equipmentSlots(me.equipment).map(({ slot, item }) => {
+      // Panne (2.13) : l'objet ne compte plus jusqu'à `until` (temps serveur), il se répare seul.
+      const broken = me.broken?.some((b) => b.slot === slot) ?? false;
       const cell = el(
         "div",
-        { className: `equip-slot${item ? "" : " empty"}`, title: item ? `${itemLines(item).join("\n")}\nClic : retirer` : `${SLOT_LABELS[slot]} : vide` },
-        el("small", {}, SLOT_LABELS[slot]),
+        {
+          className: `equip-slot${item ? "" : " empty"}${broken ? " broken" : ""}`,
+          title: item ? `${broken ? "En panne : ne compte plus, se répare seul en 60 s\n" : ""}${itemLines(item).join("\n")}\nClic : retirer` : `${SLOT_LABELS[slot]} : vide`,
+        },
+        el("small", {}, broken ? `${SLOT_LABELS[slot]} ⚠ en panne` : SLOT_LABELS[slot]),
         el("span", { className: "item-name" }, item ? displayName(item) : "—"),
       );
       if (item) {

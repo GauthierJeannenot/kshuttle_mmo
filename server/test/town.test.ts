@@ -108,7 +108,8 @@ describe("quêtes journalières", () => {
     assert.deepEqual(questMonsterTypes(15), ["iron_wolf", "myrljos", "cairn_haugbui"]);
     assert.deepEqual(questMonsterTypes(19), ["iron_wolf", "myrljos", "cairn_haugbui"]);
     assert.deepEqual(questMonsterTypes(30), ["cairn_haugbui", "hrimkind", "fallen_dvergr"]);
-    for (const id of MONSTER_TYPES_BY_ID.keys()) assert.ok(commonMaterial(id));
+    // Boss et serviteurs (contrat 2.13) n'entrent jamais dans les quêtes.
+    for (const [id, t] of MONSTER_TYPES_BY_ID) if (!t.mvp && !t.escort) assert.ok(commonMaterial(id));
   });
 
   it("victoires demandées calibrées pour environ 10 min par quête, à tous les niveaux", () => {

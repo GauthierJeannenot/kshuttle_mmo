@@ -9,7 +9,7 @@ import { AUTO_SKILL_SLOTS, CURABLE_AILMENTS, type AutoCombatConfig, type HuntAre
 import { PENDING_CONFIG_TIMEOUT_MS } from "../config";
 
 /** Le serveur propose 50 % pour s'asseoir (contrat 2.7). */
-export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS] };
+export const DEFAULT_AUTO_CONFIG: AutoCombatConfig = { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" };
 
 export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
   return {
@@ -20,6 +20,7 @@ export function cloneConfig(c: AutoCombatConfig): AutoCombatConfig {
     restBelowPct: c.restBelowPct,
     hunt: { ...c.hunt },
     cureAilments: [...(c.cureAilments ?? CURABLE_AILMENTS)],
+    bosses: c.bosses ?? "avoid",
   };
 }
 
@@ -33,6 +34,7 @@ function sameList(a: readonly SkillId[], b: readonly SkillId[]): boolean {
 
 export function sameConfig(a: AutoCombatConfig, b: AutoCombatConfig): boolean {
   if (a.potionBelowPct !== b.potionBelowPct || a.restBelowPct !== b.restBelowPct) return false;
+  if ((a.bosses ?? "avoid") !== (b.bosses ?? "avoid")) return false;
   if (!sameHunt(a.hunt ?? { mode: "zone" }, b.hunt ?? { mode: "zone" })) return false;
   if (!sameList(a.skillOrder, b.skillOrder) || !sameList(a.supportOrder ?? [], b.supportOrder ?? [])) return false;
   const ca = new Set(a.cureAilments ?? []);
