@@ -209,13 +209,18 @@ export const STARTER_WEAPON: Record<BaseClass, ItemDefId> = {
   merchant: "hand_axe",
 };
 
+/** Potions basiques offertes à la création (Gorgée d'hydromel, 100 PV, niveau 1). */
+export const STARTER_POTION: ItemDefId = "mead_sip";
+export const STARTER_POTION_COUNT = 10;
+
 /**
  * Nouveau joueur : comme le novice de Ragnarok qui reçoit son couteau, il démarre avec l'arme de
- * départ de sa classe, portée.
+ * départ de sa classe, portée, et quelques potions basiques dans l'inventaire.
  */
 export function starterCharacterData(zone: string, pos: Vec2, job: BaseClass): CharacterData {
   const data = newCharacterData(zone, pos, job);
   data.equipment.weapon = createItem(STARTER_WEAPON[job]);
+  data.inventory.push(createItem(STARTER_POTION, { quantity: STARTER_POTION_COUNT }));
   data.hp = computeStats(data).derived.maxHp;
   return data;
 }
