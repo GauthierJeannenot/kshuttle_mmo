@@ -2,12 +2,13 @@
  * Modèles animés des personnages, par classe de départ : une évolution reprend le modèle de sa
  * classe (`baseClassOf`). Une classe sans modèle garde la forme simple.
  *
- * Chaque fichier GLB porte un squelette et les clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`.
+ * Chaque fichier GLB porte un squelette et les clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`,
+ * et éventuellement `Sit` (sans lui, un personnage assis reste au repos).
  * Chevalier : généré par Gauthier avec Tripo (maillage, squelette Mixamo, marche et coup d'épée) ;
  * clips recadrés et complétés (repos, coup reçu, mort) sous Blender, déplacement racine retiré
  * (script dans les fichiers du projet : modeles/chevalier/rig2.py).
  * Chasseresse : modélisée et animée par script sous Blender (modeles/archer/build.py), d'après une
- * feuille de pose originale ; porte en plus un clip `Sit` (s'asseoir, figé à la fin) pas encore joué.
+ * feuille de pose originale ; porte en plus un clip `Sit` (s'asseoir, figé à la fin), joué quand le joueur est assis.
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -36,4 +37,4 @@ export function characterModelFor(job: Job | undefined): CharacterModelFile | nu
 }
 
 /** Noms des clips attendus dans chaque fichier. */
-export const CLIPS = { idle: "Idle", walk: "Walk", attack: "Attack", hit: "Hit", death: "Death" } as const;
+export const CLIPS = { idle: "Idle", walk: "Walk", attack: "Attack", hit: "Hit", death: "Death", sit: "Sit" } as const;
