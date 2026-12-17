@@ -403,6 +403,7 @@ async function start(): Promise<void> {
       floaters: state.floaters,
       now,
       isBoss: (e) => e.kind === "monster" && !!e.monsterType && state.monsterTypes.get(e.monsterType)?.mvp === true,
+      cues: (id) => state.cues.get(id),
       tombs: (state.zone?.bosses ?? []).flatMap((b) => (b.tomb && !b.alive ? [b.tomb.pos] : [])),
     });
 

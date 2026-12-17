@@ -29,6 +29,7 @@ import { AILMENT_TEXT, formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
+import { AnimCues } from "./anim-cues";
 
 export interface ChatLine {
   /** Canal ; `system` = message du client lui-même (connexion, erreurs…), affiché dans tous les onglets. */
@@ -110,6 +111,8 @@ export class GameState {
   notices: Notice[] = [];
   /** Entités signalées mortes par un `event` et pas encore réapparues. */
   readonly dead = new Set<EntityId>();
+  /** Attaques et coups reçus récents, pour les animations des modèles. */
+  readonly cues = new AnimCues();
   /** Cible sélectionnée par le joueur (clic). */
   target: EntityId | null = null;
   lastTick = -1;
@@ -406,6 +409,7 @@ export class GameState {
     this.buffer.clear();
     this.clock.reset();
     this.dead.clear();
+    this.cues.clear();
     this.floaters = [];
     this.target = null;
     this.moveTarget = null;
@@ -535,6 +539,8 @@ export class GameState {
   private onEvent(msg: Extract<ServerMessage, { t: "event" }>, now: number): void {
     switch (msg.kind) {
       case "damage": {
+        // Dégâts d'un état (poison…) : pas d'animation de coup.
+        if (!msg.ailment && msg.amount > 0) this.cues.hit(msg.target, now);
         const kind: FloaterKind = msg.crit ? "crit" : msg.target === this.you ? "damage_taken" : "damage";
         this.addFloaterAt(msg.target, kind, msg.crit ? `-${msg.amount} !` : `-${msg.amount}`, now);
         break;
@@ -558,6 +564,7 @@ export class GameState {
         }
         break;
       case "skill": {
+        this.cues.attack(msg.source, now);
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).
         const skill = this.skill(msg.skill);
         if (skill && !skill.basic) this.addFloaterAt(msg.source, "skill", skill.name, now);
