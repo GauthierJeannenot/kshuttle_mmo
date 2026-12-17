@@ -20,6 +20,11 @@ input { font: inherit; }
   background: #161b29; color: inherit; }
 .login-error { margin: 0; min-height: 1.2em; color: #ff8a80; font-size: 13px; }
 .login-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.login-body, .login-form { display: flex; flex-direction: column; gap: 14px; }
+.google-slot { min-height: 44px; display: flex; align-items: center; justify-content: center; color: #8d97b0; font-size: 13px; }
+.account-character { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px;
+  background: #1a2030; border: 1px solid #4a5370; }
+.account-character span { color: #8d97b0; font-size: 13px; }
 
 /* Jeu */
 .game { position: absolute; inset: 0; }

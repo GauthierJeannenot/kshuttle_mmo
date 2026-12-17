@@ -149,6 +149,41 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
     }
   });
 
+  it("comptes : identité, session, personnage unique, jeton de jeu, déconnexion", async () => {
+    const store = await PgCharacterStore.connect(url!);
+    try {
+      const subject = `test-${Date.now()}-${Math.random()}`;
+      const accountId = await store.accountForIdentity({ provider: "google", subject, email: null });
+      assert.equal(await store.accountForIdentity({ provider: "google", subject, email: "a@exemple.fr" }), accountId);
+      const other = await store.accountForIdentity({ provider: "google", subject: `${subject}-autre`, email: null });
+      assert.notEqual(other, accountId);
+
+      const session = await store.createSession(accountId, new Date(Date.now() + 60_000));
+      assert.equal(await store.findSession(session), accountId);
+      assert.equal(await store.findSession("inconnue"), null);
+      const expired = await store.createSession(accountId, new Date(Date.now() - 1000));
+      assert.equal(await store.findSession(expired), null);
+
+      const data = newCharacterData("town", { x: 3.5, y: 2.5 }, "mage");
+      const id = (await store.createForAccount(accountId, "Compte", data, 1))!;
+      assert.ok(id > 0);
+      assert.equal(await store.createForAccount(accountId, "Second", data, 1), null, "un seul personnage");
+      assert.deepEqual(await store.listCharacters(accountId), [{ id, name: "Compte", level: 1, job: "mage", zone: "town" }]);
+
+      assert.equal(await store.issuePlayToken(session, other, id), null, "pas le personnage d'un autre compte");
+      const play = (await store.issuePlayToken(session, accountId, id))!;
+      assert.equal((await store.findByToken(play))?.id, id);
+      const replaced = (await store.issuePlayToken(session, accountId, id))!;
+      assert.equal(await store.findByToken(play), null, "jeton précédent de la session remplacé");
+      assert.equal((await store.findByToken(replaced))?.data.job, "mage");
+
+      await store.deleteSession(session);
+      assert.equal(await store.findByToken(replaced), null, "jetons de jeu morts avec la session");
+    } finally {
+      await store.close();
+    }
+  });
+
   it("les migrations sont idempotentes (seconde connexion)", async () => {
     const a = await PgCharacterStore.connect(url!);
     await a.close();

@@ -42,7 +42,11 @@ const BASE_DELAY_MS = 1000;
 const MAX_DELAY_MS = 15000;
 
 /** Codes de fermeture après lesquels on ne se reconnecte pas tout seul. */
-export const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([CLOSE_CODES.protocolMismatch, CLOSE_CODES.connectedElsewhere]);
+export const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([
+  CLOSE_CODES.protocolMismatch,
+  CLOSE_CODES.connectedElsewhere,
+  CLOSE_CODES.unauthorized,
+]);
 
 /** Délai avant la n-ième tentative de reconnexion (n ≥ 1). */
 export function reconnectDelay(attempt: number): number {
@@ -173,6 +177,8 @@ export function closeText(code: number): string {
       return "délai de connexion dépassé";
     case CLOSE_CODES.serverShutdown:
       return "redémarrage du serveur";
+    case CLOSE_CODES.unauthorized:
+      return "session expirée";
     default:
       return "connexion perdue";
   }

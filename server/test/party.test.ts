@@ -208,7 +208,7 @@ describe("groupes par la passerelle", () => {
     m.t === "party" && (m.party?.members.length ?? 0) === n;
 
   before(async () => {
-    server = new GameServer({ port: 0, store: new MemoryCharacterStore(), logger: silentLogger, spawnMonsters: false });
+    server = new GameServer({ port: 0, store: new MemoryCharacterStore(), logger: silentLogger, allowGuests: true, spawnMonsters: false });
     port = await server.start();
   });
 

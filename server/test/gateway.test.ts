@@ -29,7 +29,7 @@ describe("passerelle WebSocket", () => {
 
   before(async () => {
     store = new MemoryCharacterStore();
-    server = new GameServer({ port: 0, store, logger: silentLogger, spawnMonsters: false });
+    server = new GameServer({ port: 0, store, logger: silentLogger, allowGuests: true, spawnMonsters: false });
     port = await server.start();
   });
 
@@ -233,7 +233,7 @@ describe("passerelle WebSocket", () => {
 
 describe("boucle de ticks", () => {
   it("rattrape le temps réel : environ 20 ticks par seconde", async () => {
-    const server = new GameServer({ port: 0, store: new MemoryCharacterStore(), logger: silentLogger, spawnMonsters: false });
+    const server = new GameServer({ port: 0, store: new MemoryCharacterStore(), logger: silentLogger, allowGuests: true, spawnMonsters: false });
     await server.start();
     const t0 = performance.now();
     const tick0 = server.world.tick;
@@ -253,7 +253,7 @@ describe("intégration : auto-combat", () => {
     const store = new MemoryCharacterStore();
     // Aléa fixe à 0,3 : le monstre lâche son butin ; un aléa plus bas ferait toujours rater le joueur
     // (attributs à 1) et toucher le monstre (fiche brute de Ragnarok).
-    const server = new GameServer({ port: 0, store, logger: silentLogger, zone, rng: () => 0.3, manualTicks: true });
+    const server = new GameServer({ port: 0, store, logger: silentLogger, allowGuests: true, zone, rng: () => 0.3, manualTicks: true });
     const p = await server.start();
     const c = await TestClient.connect(p);
     try {
@@ -293,7 +293,7 @@ describe("intégration : portes entre zones", () => {
     const a = zoneFromMap("a", "Salle A", ["#####", "#P..1", "#####"], {}, { "1": { to: "b", arrival: "1" } });
     const b = zoneFromMap("b", "Salle B", ["#####", "1..P#", "#####"], {}, { "1": { to: "a", arrival: "1" } });
     const store = new MemoryCharacterStore();
-    const server = new GameServer({ port: 0, store, logger: silentLogger, zones: [a, b], manualTicks: true });
+    const server = new GameServer({ port: 0, store, logger: silentLogger, allowGuests: true, zones: [a, b], manualTicks: true });
     const port = await server.start();
     const walker = await TestClient.connect(port);
     const stayer = await TestClient.connect(port);

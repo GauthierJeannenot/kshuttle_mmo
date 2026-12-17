@@ -621,5 +621,7 @@ export function errorText(e: ServerError): string {
       return `Serveur plein${wait}.`;
     case "bad_message":
       return `Message refusé par le serveur : ${e.message}`;
+    case "unauthorized":
+      return "Session expirée : reconnecte-toi avec Google.";
   }
 }
