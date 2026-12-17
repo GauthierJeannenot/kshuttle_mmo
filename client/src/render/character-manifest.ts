@@ -3,9 +3,11 @@
  * classe (`baseClassOf`). Une classe sans modèle garde la forme simple.
  *
  * Chaque fichier GLB porte un squelette et les clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`.
- * Modèles générés par Gauthier avec Tripo (maillage, squelette Mixamo, marche et coup d'épée) ;
+ * Chevalier : généré par Gauthier avec Tripo (maillage, squelette Mixamo, marche et coup d'épée) ;
  * clips recadrés et complétés (repos, coup reçu, mort) sous Blender, déplacement racine retiré
  * (script dans les fichiers du projet : modeles/chevalier/rig2.py).
+ * Chasseresse : modélisée et animée par script sous Blender (modeles/archer/build.py), d'après une
+ * feuille de pose originale ; porte en plus un clip `Sit` (s'asseoir, figé à la fin) pas encore joué.
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -23,6 +25,8 @@ export interface CharacterModelFile {
 export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> = {
   // Chevalier à cape rouge : gardien, Rempart et Fils du tonnerre. Le fichier regarde vers +z.
   guardian: { file: "characters/knight.glb", height: 1.05, turn: Math.PI / 2, walkSpeed: 0.65 },
+  // Chasseresse rousse à l'arc : archer, Chasseur d'Ullr et Skald. Le fichier regarde vers +z.
+  archer: { file: "characters/archer.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.65 },
 };
 
 /** Modèle d'un joueur selon sa classe active, ou null (forme simple). */
