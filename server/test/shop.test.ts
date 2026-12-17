@@ -103,20 +103,22 @@ describe("potions", () => {
     assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0, "recharge en cours");
   });
 
-  it("potion automatique : rien si l'auto-combat est coupé ou le seuil nul", () => {
+  it("potion automatique : aussi sans auto-combat (jeu à la main), rien si le seuil est nul", () => {
     const { world, p } = setup({ monsters: true });
     give(p, "mead_sip", 3);
     const m = world.allMonsters()[0] as Monster;
     m.aggroTarget = p.id;
     m.nextAttackAt = Infinity;
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: [], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
+    p.hp = 10;
+    world.step();
+    assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0, "seuil nul : jamais");
+    assert.equal(p.data.autoCombat.enabled, false);
     world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: [], potionBelowPct: 50, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     p.hp = 10;
     world.step();
-    assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0);
-    world.setAutoEnabled(p.id, true);
-    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: [], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
-    world.step();
-    assert.equal(world.drainEvents().filter((e) => e.kind === "heal").length, 0);
+    const heal = world.drainEvents().find((e) => e.kind === "heal");
+    assert.equal(heal?.kind === "heal" ? heal.item : undefined, "mead_sip", "auto-combat coupé : la potion part quand même");
   });
 });
 

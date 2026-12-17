@@ -164,6 +164,16 @@ describe("effets d'état dans la simulation", () => {
     assert.ok(p.data.inventory.some((i) => i.def === "eir_elixir"), "élixir gardé");
   });
 
+  it("auto-soin : aussi sans auto-combat (jeu à la main) et hors combat", () => {
+    const { world, p } = setup();
+    give(p, "sage_infusion");
+    world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: [], potionBelowPct: null, restBelowPct: null, hunt: { mode: "in_place" }, cureAilments: ["blind"] });
+    engine(world).applyAilment(p, "blind", 100, 30_000, null);
+    world.step();
+    assert.equal(p.data.autoCombat.enabled, false);
+    assert.equal(engine(world).hasAilment(p, "blind"), false);
+  });
+
   it("auto-soin : rien pour un état décoché", () => {
     const { world, p } = setup();
     give(p, "sage_infusion");

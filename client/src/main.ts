@@ -226,6 +226,7 @@ async function start(): Promise<void> {
     useSupport: () => session.useSupport(),
     toggleAuto: () => session.toggleAuto(),
     openAutoConfig: () => (autoWin.win.visible ? autoWin.win.hide() : autoWin.open()),
+    openPotionConfig: () => autoWin.open("potions"),
     toggleTarget: (type) => session.toggleAutoTarget(type),
     targetAll: () => session.targetAllMonsters(),
     drinkPotion: () => session.drinkPotion(),

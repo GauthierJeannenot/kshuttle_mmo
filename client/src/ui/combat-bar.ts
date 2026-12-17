@@ -18,6 +18,8 @@ export interface CombatBarActions {
   useSupport(): void;
   toggleAuto(): void;
   openAutoConfig(): void;
+  /** Ouvre l'onglet « Potions » des automatismes (clic droit sur la case de potion). */
+  openPotionConfig(): void;
   toggleTarget(type: MonsterTypeId): void;
   targetAll(): void;
   drinkPotion(): void;
@@ -65,6 +67,10 @@ export class CombatBar {
     const name = el("span", { className: "slot-name" });
     const root = el("button", { type: "button", className: "skill-slot potion-slot" }, el("span", { className: "slot-key" }, "H"), name, count, shade, timer);
     root.addEventListener("click", () => actions.drinkPotion());
+    root.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      actions.openPotionConfig();
+    });
     this.potion = { root, shade, timer, count, name };
     const supportCount = el("span", { className: "slot-count" });
     const supportRoot = el(
@@ -140,8 +146,8 @@ export class CombatBar {
       e.count.textContent = p.item ? `×${p.count}` : "";
       e.root.classList.toggle("empty", !p.item);
       e.root.title = p.item
-        ? `${p.item.name} (H) · ${p.count} en réserve\n${p.item.description ?? ""}`
-        : "Aucune potion utilisable (H) · boutique : B";
+        ? `${p.item.name} (H) · ${p.count} en réserve\n${p.item.description ?? ""}\nClic droit : potions automatiques`
+        : "Aucune potion utilisable (H) · boutique : B\nClic droit : potions automatiques";
     }
     // Le contrat ne donne pas la durée de la recharge : on la déduit du début observé.
     if (p.cooldownMs > this.lastPotionCooldown) this.potionCooldownTotal = p.cooldownMs;
