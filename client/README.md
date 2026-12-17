@@ -61,6 +61,9 @@ ni butin pour vous.
   textes et limites, horloge serveur, carte.
 - `src/net/` : WebSocket avec reconnexion selon les codes de fermeture, décodage défensif.
 - `src/render/` : rendu three.js ; noms, barres de PV et textes flottants en HTML superposé.
+  Personnages animés par classe de départ dans `render/character-manifest.ts` (GLB avec squelette
+  et clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`, dans `public/models/characters/`) ; une
+  classe sans modèle garde sa forme simple.
 - `src/ui/` : connexion, cadre du joueur, barre de combat, réglages d'auto-combat, cartes,
   personnage, inventaire, notifications, chat, bandeau d'état.
 - `dev/mock-server.ts` et `dev/mock/` : serveur **factice** (contenu inventé, provisoire) qui imite

@@ -1,6 +1,8 @@
 /**
  * Rendu three.js en vue isométrique (caméra orthographique) : décor en modèles glTF (KayKit),
- * entités en formes simples provisoires.
+ * entités en formes simples provisoires, sauf les classes qui ont un modèle animé
+ * (`character-manifest.ts`) : le modèle remplace alors la forme, qui reste invisible pour le
+ * clic, et un anneau au sol garde la couleur (soi, groupe, autre joueur).
  *
  * Repère : la position monde (x, y) devient (x, 0, y) dans la scène ; une tuile (i, j)
  * couvre [i, i+1] × [j, j+1]. La caméra regarde depuis (+x, +y, +z) : le haut de l'écran
@@ -12,9 +14,12 @@ import * as THREE from "three";
 import type { EntityId, EntityKind, EntityState, Vec2, ZoneInfo } from "../../../shared/protocol";
 import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
 import { ailmentText, debuffText } from "../game/labels";
+import type { AnimCue } from "../game/anim-cues";
+import { CharacterAnimator } from "./animator";
+import { characterModelFor } from "./character-manifest";
 import { planDecor, themeFor, tileKind, type DecorPlacement } from "./decor";
 import { DECOR_MANIFEST, MODELS_BASE_URL, type DecorModelFiles } from "./decor-manifest";
-import { instantiate, ModelLibrary } from "./models";
+import { cloneCharacter, instantiate, ModelLibrary } from "./models";
 
 export interface RenderView {
   entities: EntityState[];
@@ -37,6 +42,8 @@ export interface RenderView {
   isBoss?: (e: EntityState) => boolean;
   /** Tombes des boss morts (2.13). */
   tombs?: Vec2[];
+  /** Dernière attaque lancée et dernier coup reçu par entité (animations). */
+  cues?: (id: EntityId) => AnimCue | undefined;
 }
 
 /** Couleurs provisoires. */
@@ -76,7 +83,14 @@ const CAMERA_DISTANCE = 40;
 interface EntityVisual {
   group: THREE.Group;
   body: THREE.Mesh;
+  nose: THREE.Mesh;
   material: THREE.MeshLambertMaterial;
+  /** Fichier du modèle animé voulu (classe active), null = forme simple. */
+  modelFile: string | null;
+  /** Modèle animé une fois chargé. */
+  character: CharacterAnimator | null;
+  /** Anneau au sol qui porte la couleur quand un modèle remplace la forme. */
+  footRing: THREE.Mesh;
   kind: EntityKind;
   label: HTMLDivElement;
   hpFill: HTMLDivElement;
@@ -116,6 +130,7 @@ export class Renderer {
     /** Arche : demi-anneau debout. */
     gate: new THREE.TorusGeometry(0.42, 0.09, 8, 20, Math.PI),
     nose: new THREE.ConeGeometry(0.1, 0.25, 8).rotateZ(-Math.PI / 2),
+    footRing: new THREE.RingGeometry(0.24, 0.32, 24).rotateX(-Math.PI / 2),
   };
 
   constructor(private readonly container: HTMLElement) {
@@ -363,7 +378,9 @@ export class Renderer {
     v.tagEl.textContent = evading ? "rentre chez lui" : [tagger !== null ? `à ${tagger}` : "", ailments, debuffs].filter(Boolean).join(" · ");
     v.group.position.set(e.pos.x, 0, e.pos.y);
     // facing en radians dans le plan monde : (cos f, sin f) → rotation.y = -f.
-    v.group.rotation.set(0, -e.facing, dead ? Math.PI / 2.4 : 0);
+    this.updateCharacter(e, v, view, dead, hidden);
+    // Avec un modèle animé, la mort est jouée par le clip : on ne couche pas le groupe.
+    v.group.rotation.set(0, -e.facing, dead && !v.character ? Math.PI / 2.4 : 0);
     // Plumes de cygne (Valkyrie, contrat 2.11) : une puce par plume.
     const spheres = e.spheres ? ` ${"◆".repeat(e.spheres)}` : "";
     v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" ? e.name : `${e.name} · ${e.level}${spheres}`;
@@ -379,8 +396,11 @@ export class Renderer {
     const nose = new THREE.Mesh(this.geometries.nose, material);
     nose.position.set(0.38, 0.4, 0);
     nose.visible = e.kind !== "gate";
+    const footRing = new THREE.Mesh(this.geometries.footRing, material);
+    footRing.position.y = 0.015;
+    footRing.visible = false;
     const group = new THREE.Group();
-    group.add(body, nose);
+    group.add(body, nose, footRing);
     this.scene.add(group);
 
     const label = document.createElement("div");
@@ -398,7 +418,40 @@ export class Renderer {
     tagEl.className = "label-tag";
     label.append(nameEl, bar, tagEl);
     this.overlay.appendChild(label);
-    return { group, body, material, kind: e.kind, label, hpFill, nameEl, tagEl };
+    return { group, body, nose, material, kind: e.kind, label, hpFill, nameEl, tagEl, modelFile: null, character: null, footRing };
+  }
+
+  /** Modèle animé selon la classe active : chargement, changement de classe, animation. */
+  private updateCharacter(e: EntityState, v: EntityVisual, view: RenderView, dead: boolean, hidden: boolean): void {
+    const spec = e.kind === "player" ? characterModelFor(e.job) : null;
+    const file = spec?.file ?? null;
+    if (file !== v.modelFile) {
+      this.detachCharacter(v);
+      v.modelFile = file;
+      if (spec) {
+        void this.models.loadCharacter(spec.file).then((model) => {
+          // Entité partie ou classe changée entre-temps : on ignore.
+          if (!model || this.entities.get(e.id) !== v || v.modelFile !== spec.file || v.character) return;
+          const root = cloneCharacter(model, spec.height, spec.turn);
+          v.character = new CharacterAnimator(root, model.animations, performance.now());
+          v.group.add(root);
+        });
+      }
+    }
+    const c = v.character;
+    v.body.visible = !c;
+    v.nose.visible = !c && e.kind !== "gate";
+    v.footRing.visible = !!c;
+    if (!c) return;
+    c.setOpacity(hidden ? 0.15 : 1);
+    c.update({ now: view.now, pos: e.pos, dead, cue: view.cues?.(e.id) });
+  }
+
+  private detachCharacter(v: EntityVisual): void {
+    if (!v.character) return;
+    v.group.remove(v.character.root);
+    v.character.dispose();
+    v.character = null;
   }
 
   /** Une stèle par boss mort, au lieu de sa mort. */
@@ -417,6 +470,7 @@ export class Renderer {
 
   private removeEntity(id: EntityId, v: EntityVisual): void {
     this.scene.remove(v.group);
+    this.detachCharacter(v);
     v.material.dispose();
     v.label.remove();
     this.entities.delete(id);

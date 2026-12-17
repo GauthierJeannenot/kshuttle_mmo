@@ -10,6 +10,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 export interface ModelPart {
   geometry: THREE.BufferGeometry;
@@ -24,6 +25,14 @@ export interface LoadedModel {
   height: number;
 }
 
+/** Personnage animé : scène d'origine (à cloner pour chaque entité) et ses clips. */
+export interface LoadedCharacter {
+  scene: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+  /** Hauteur du modèle d'origine. */
+  height: number;
+}
+
 export class ModelLibrary {
   private readonly loader = new GLTFLoader();
 
@@ -32,6 +41,7 @@ export class ModelLibrary {
     THREE.Cache.enabled = true;
   }
   private readonly cache = new Map<string, Promise<LoadedModel | null>>();
+  private readonly characters = new Map<string, Promise<LoadedCharacter | null>>();
 
   constructor(private readonly baseUrl: string) {}
 
@@ -50,6 +60,37 @@ export class ModelLibrary {
     }
     return p;
   }
+
+  /** Charge (une seule fois) un personnage animé ; `null` si le fichier manque. */
+  loadCharacter(file: string): Promise<LoadedCharacter | null> {
+    let p = this.characters.get(file);
+    if (!p) {
+      p = this.loader
+        .loadAsync(`${this.baseUrl}${file}`)
+        .then((gltf) => {
+          const box = new THREE.Box3().setFromObject(gltf.scene);
+          return { scene: gltf.scene, animations: gltf.animations, height: Math.max(box.max.y - box.min.y, 1e-6) };
+        })
+        .catch((err: unknown) => {
+          console.warn(`personnage ${file} indisponible, forme simple conservée`, err);
+          return null;
+        });
+      this.characters.set(file, p);
+    }
+    return p;
+  }
+}
+
+/** Copie indépendante d'un personnage (squelette compris), posée au sol et à la hauteur voulue. */
+export function cloneCharacter(model: LoadedCharacter, height: number, turn: number): THREE.Object3D {
+  const inner = cloneSkinned(model.scene);
+  inner.scale.setScalar(height / model.height);
+  inner.rotation.y = turn;
+  inner.traverse((o) => {
+    // Le squelette bouge : la boîte d'origine ne suffit pas pour l'élagage.
+    if (o instanceof THREE.Mesh) o.frustumCulled = false;
+  });
+  return inner;
 }
 
 /**

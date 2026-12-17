@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { AnimCues } from "../src/game/anim-cues";
+import { CHARACTER_MANIFEST, CLIPS, characterModelFor } from "../src/render/character-manifest";
+import { freshCue, walkTimeScale } from "../src/render/animator";
+
+const publicModels = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "models");
+
+/** Lit le bloc JSON d'un fichier GLB (sans décoder les textures). */
+function glbJson(path: string): { animations?: Array<{ name: string }>; skins?: unknown[] } {
+  const buf = readFileSync(path);
+  const length = buf.readUInt32LE(12);
+  return JSON.parse(buf.subarray(20, 20 + length).toString("utf8"));
+}
+
+describe("modèles de personnages", () => {
+  it("donne le chevalier à toute la classe gardien, et rien aux autres classes", () => {
+    expect(characterModelFor("guardian")?.file).toBe("characters/knight.glb");
+    expect(characterModelFor("bulwark")?.file).toBe("characters/knight.glb");
+    expect(characterModelFor("thunder")?.file).toBe("characters/knight.glb");
+    expect(characterModelFor("mage")).toBeNull();
+    expect(characterModelFor("runecaster")).toBeNull();
+    expect(characterModelFor(undefined)).toBeNull();
+  });
+
+  it("chaque fichier existe, a un squelette et tous les clips attendus", () => {
+    for (const spec of Object.values(CHARACTER_MANIFEST)) {
+      const json = glbJson(join(publicModels, spec!.file));
+      expect(json.skins?.length).toBeGreaterThan(0);
+      const names = (json.animations ?? []).map((a) => a.name);
+      for (const clip of Object.values(CLIPS)) expect(names).toContain(clip);
+    }
+  });
+});
+
+describe("indices d'animation", () => {
+  it("retient la dernière attaque et le dernier coup reçu, et s'efface au changement de zone", () => {
+    const cues = new AnimCues();
+    cues.attack("p1", 100);
+    cues.hit("p1", 150);
+    cues.attack("p1", 300);
+    expect(cues.get("p1")).toEqual({ attackAt: 300, hitAt: 150 });
+    expect(cues.get("p2")).toBeUndefined();
+    cues.clear();
+    expect(cues.get("p1")).toBeUndefined();
+  });
+
+  it("ne rejoue un indice qu'une fois, et pas s'il est trop vieux", () => {
+    expect(freshCue(1000, 0, 1100)).toBe(true);
+    expect(freshCue(1000, 1000, 1100)).toBe(false);
+    expect(freshCue(1000, 0, 2000)).toBe(false);
+    expect(freshCue(0, 0, 10)).toBe(false);
+  });
+
+  it("accélère la marche avec la vitesse, dans des bornes", () => {
+    expect(walkTimeScale(0)).toBe(0.8);
+    expect(walkTimeScale(4)).toBe(2);
+    expect(walkTimeScale(40)).toBe(2.2);
+  });
+});
