@@ -11,8 +11,9 @@
  */
 import { defineConfig, devices } from "@playwright/test";
 
-const GAME_PORT = 8091;
-const WEB_PORT = 5174;
+// Ports surchargeables pour lancer deux séries de parcours côte à côte.
+const GAME_PORT = Number(process.env.E2E_GAME_PORT ?? 8091);
+const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5174);
 const DATABASE_URL = process.env.DATABASE_URL ?? "postgres://mmo:mmo@localhost:5432/mmo";
 /** Adresse du serveur de jeu, passée au client par `?server=`. */
 export const E2E_GAME_URL = `ws://localhost:${GAME_PORT}`;

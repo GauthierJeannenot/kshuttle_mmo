@@ -21,7 +21,7 @@ jobs:
   e2e:
     name: Navigateur (Playwright, quêtes du jour en temps réel)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     services:
       postgres:
         image: postgres:17-alpine
@@ -48,6 +48,9 @@ jobs:
         working-directory: client
         env:
           DATABASE_URL: ${{ env.DB_URL }}
+          # 18 parcours (6 classes × niveaux 1, 10 et 20) en même temps, dans un seul monde :
+          # le combat tourne côté serveur, les navigateurs ne font qu'afficher et observer.
+          E2E_WORKERS: "18"
         run: npm run e2e
       - name: Observables (résumé de la tâche)
         if: always()
