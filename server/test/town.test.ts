@@ -101,12 +101,12 @@ describe("quêtes journalières", () => {
   });
 
   it("les types de monstres au niveau le plus proche, faisables seul ; chacun a un matériau commun", () => {
-    // Fiches de Ragnarok, joueur avec sa seule arme de départ : avant 10, le Grisgivre (7) est hors de portée
+    // Fiches de Ragnarok, joueur avec sa seule arme de départ : au niveau 1, le Grisgivre (7) est hors de portée
     // seul pour l'une des classes, il ne reste qu'une quête (pas allongée).
     assert.deepEqual(questMonsterTypes(1), ["moss_wight"]);
-    assert.deepEqual(questMonsterTypes(5), ["moss_wight"]);
-    assert.deepEqual(questMonsterTypes(15), ["moss_wight", "rime_boar", "iron_wolf"]);
-    assert.deepEqual(questMonsterTypes(30), ["iron_wolf", "myrljos", "cairn_haugbui"]);
+    assert.deepEqual(questMonsterTypes(6), ["moss_wight", "rime_boar", "iron_wolf"]);
+    assert.deepEqual(questMonsterTypes(15), ["iron_wolf", "cairn_haugbui", "hrimkind"]);
+    assert.deepEqual(questMonsterTypes(30), ["cairn_haugbui", "hrimkind", "fallen_dvergr"]);
     // Boss et serviteurs (contrat 2.13) n'entrent jamais dans les quêtes.
     for (const [id, t] of MONSTER_TYPES_BY_ID) if (!t.mvp && !t.escort) assert.ok(commonMaterial(id));
   });
@@ -118,7 +118,7 @@ describe("quêtes journalières", () => {
       for (const t of types) assert.ok(QUEST_TABLE[level]!.some(([x]) => x === t), `niveau ${level} : ${t} hors table`);
     }
     // Un monstre facile demande beaucoup plus de victoires qu'un monstre plus fort.
-    assert.ok(questTarget("moss_wight", 15) > questTarget("iron_wolf", 15));
+    assert.ok(questTarget("iron_wolf", 15) > questTarget("cairn_haugbui", 15));
     // Plus de quête unique triplée : au niveau 1, une centaine de vættelins (environ 10 min), pas 700.
     assert.ok(questTarget("moss_wight", 1) <= 150, `niveau 1 : ${questTarget("moss_wight", 1)}`);
     assert.equal(questTarget("cave_troll", 1), QUEST_DEFAULT_KILLS);

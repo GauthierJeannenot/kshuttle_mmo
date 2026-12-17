@@ -2,7 +2,7 @@
  * Calibrage des quêtes journalières : pour chaque niveau de joueur (1 à 30), prend les types de
  * monstres par proximité de niveau, simule un joueur seul en auto-combat sur ce seul type pendant
  * `DAILY_QUESTS.minutes` et compte ses victoires (trois rôles), jusqu'à trouver 3 monstres faisables.
- * Le bot joue comme un vrai joueur, pas comme le bot d'équilibrage : avant le niveau 10, seulement l'arme
+ * Le bot joue comme un vrai joueur (niveau de métier compris, compétences apprises au fil des niveaux), pas comme le bot d'équilibrage : avant le niveau 10, seulement l'arme
  * de départ de sa classe et aucune réserve de potions ; ensuite l'équipement de palier 2 (10 à 19) ou 3
  * (20 et plus) et une réserve de potions de sa tranche, bues automatiquement sous 40 % de PV.
  * Un monstre est retenu si les trois rôles en tuent assez ; victoires demandées : celles du rôle le plus lent,
@@ -14,7 +14,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { baseClassOf, CURABLE_AILMENTS, DAILY_QUESTS, type Attribute, type ItemDefId, type Job, type MonsterTypeId } from "../../shared/protocol.ts";
-import { addXp, createItem, STARTER_WEAPON } from "../src/character.ts";
+import { addJobXp, addXp, createItem, STARTER_WEAPON } from "../src/character.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
@@ -49,8 +49,14 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   const world = new World(zone, { rng });
   const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
   data.equipment.weapon = createItem(STARTER_WEAPON[baseClassOf(role)]);
-  while (data.level < level) addXp(data, xpToNext(data.level) - data.xp);
+  // Niveau de métier d'un vrai joueur : l'XP de métier gagnée en chassant vaut environ JOB_XP_RATIO × l'XP de base.
+  let baseXp = 0;
+  while (data.level < level) {
+    baseXp += xpToNext(data.level) - data.xp;
+    addXp(data, xpToNext(data.level) - data.xp);
+  }
   data.xp = 0;
+  addJobXp(data, Math.round(baseXp * JOB_XP_RATIO));
   data.hp = Number.MAX_SAFE_INTEGER;
   equipGear(data, gearFor(level, role));
   if (level >= 10) data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : "mead_horn", { quantity: 999 }));
@@ -58,14 +64,24 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   botLearn(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
-  world.setAutoConfig(p.id, { ...botBars(p.data), targets: [type], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" });
+  const configure = () =>
+    world.setAutoConfig(p.id, { ...botBars(p.data), targets: [type], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" });
+  configure();
   let kills = 0;
   let lastLevel = p.data.level;
+  let lastJobLevel = p.data.jobs[p.data.job]?.level ?? 1;
   for (let i = 0; i < minutes * 60 * 20; i++) {
     if (lastLevel !== p.data.level) {
       lastLevel = p.data.level;
       const copy = structuredClone(p.data);
       for (const [a, n] of Object.entries(botAllocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
+    }
+    // Niveau de métier gagné en chassant : le bot dépense ses points de compétence et refait sa barre.
+    const jobLevel = p.data.jobs[p.data.job]?.level ?? 1;
+    if (jobLevel !== lastJobLevel) {
+      lastJobLevel = jobLevel;
+      for (const id of botLearn(structuredClone(p.data))) world.learn(p.id, id);
+      configure();
     }
     world.step();
     for (const ev of world.drainEvents()) if (ev.kind === "death" && ev.target !== p.id) kills++;
@@ -73,6 +89,9 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   }
   return kills;
 }
+
+/** XP de métier gagnée par point d'XP de base en chassant (mesure du fil acolyte : métier 9 au niveau 12, 19 au niveau 25). */
+const JOB_XP_RATIO = 0.7;
 
 /** Un monstre est retenu si chaque rôle en tue au moins `MIN_KILLS` dans le temps visé (sinon : trop fort seul). */
 const MIN_KILLS = 10;
