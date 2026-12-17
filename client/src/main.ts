@@ -411,7 +411,7 @@ async function start(): Promise<void> {
     koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
     const me = state.me;
     const serverNow = state.wallClock.serverNow(now);
-    frame.update(me, state.selfEntity, playerName(), state.skills, serverNow);
+    frame.update(me, state.selfEntity, playerName(), state.skills, serverNow, (def) => state.shop.find((o) => o.item === def)?.name ?? state.inventory.find((i) => i.def === def)?.name ?? "Potion");
     partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
       const slots = skillBar(state.skills, me, serverNow);
@@ -422,7 +422,7 @@ async function start(): Promise<void> {
         autoPending: state.auto.hasPending,
         config: state.auto.config,
         monsterTypes: state.monsterTypes,
-        potion: potionSlot(state.inventory, state.shop, me.level, me.itemCooldownUntil, serverNow),
+        potion: potionSlot(state.inventory, state.shop, me.level, me.itemCooldownUntil, serverNow, me.hots ?? []),
         now,
       });
       autoWin.update(state.auto.config, activeSkills(state.skills, me), state.monsterTypes);

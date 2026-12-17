@@ -47,7 +47,7 @@ export class PlayerFrame {
   }
 
   /** Renforts actifs avec leur temps restant (`serverNow` = horloge serveur estimée). */
-  private updateBuffs(me: SelfState | null, skills: readonly SkillInfo[], serverNow: number | null): void {
+  private updateBuffs(me: SelfState | null, skills: readonly SkillInfo[], serverNow: number | null, itemName: (def: string) => string): void {
     const active = me && serverNow !== null ? me.buffs.filter((b) => b.until > serverNow) : [];
     const hots = me && serverNow !== null ? (me.hots ?? []).filter((h) => h.until > serverNow) : [];
     const skillName = (id: string) => skills.find((s) => s.id === id)?.name ?? id;
@@ -65,13 +65,23 @@ export class PlayerFrame {
       }),
       ...hots.map((h) => {
         const left = Math.ceil((h.until - serverNow!) / 1000);
-        return el("span", { className: "buff hot", title: `${skillName(h.skill)} : soin sur la durée` }, `✚ ${skillName(h.skill)} · ${left} s`);
+        // Soin d'une compétence, ou d'une potion (contrat 2.15 : une seule potion de PV à la fois).
+        const what = h.item ? itemName(h.item) : h.skill ? skillName(h.skill) : "Soin";
+        const title = h.item ? `${what} : soin sur la durée, aucune autre potion de PV avant la fin` : `${what} : soin sur la durée`;
+        return el("span", { className: "buff hot", title }, `✚ ${what} · ${left} s`);
       }),
     );
   }
 
-  update(me: SelfState | null, entity: EntityState | undefined, name: string, skills: readonly SkillInfo[] = [], serverNow: number | null = null): void {
-    this.updateBuffs(me, skills, serverNow);
+  update(
+    me: SelfState | null,
+    entity: EntityState | undefined,
+    name: string,
+    skills: readonly SkillInfo[] = [],
+    serverNow: number | null = null,
+    itemName: (def: string) => string = (def) => def,
+  ): void {
+    this.updateBuffs(me, skills, serverNow, itemName);
     const hp = entity?.hp ?? 0;
     const maxHp = entity?.maxHp ?? me?.derived.maxHp ?? 0;
     const sig = JSON.stringify([me?.level, me?.xp, me?.xpToNext, me?.currency, me?.huntCurrency, me?.unspentPoints, me?.job, me?.jobLevel, me?.jobXp, me?.jobXpToNext, me?.skills, hp, maxHp, name]);

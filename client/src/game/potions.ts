@@ -2,7 +2,7 @@
  * Potions et boutique, sans rendu : choix de la potion à boire, état du bouton de potion,
  * vérification locale d'un achat (le serveur reste seul juge).
  */
-import type { ItemInstance, ShopOffer } from "../../../shared/protocol";
+import type { ActiveHot, ItemInstance, ShopOffer } from "../../../shared/protocol";
 
 /**
  * Potion à boire : parmi les consommables possédés et utilisables à ce niveau, la plus forte.
@@ -40,9 +40,12 @@ export function potionSlot(
   level: number,
   itemCooldownUntil: number,
   serverNow: number | null,
+  hots: readonly ActiveHot[] = [],
 ): PotionSlot {
   const item = bestPotion(inventory, shop, level);
-  const cooldownMs = serverNow === null ? 0 : Math.max(0, itemCooldownUntil - serverNow);
+  // Une seule potion de PV à la fois (contrat 2.15) : la case attend aussi la fin du soin de potion en cours.
+  const healUntil = Math.max(0, ...hots.filter((h) => h.item).map((h) => h.until));
+  const cooldownMs = serverNow === null ? 0 : Math.max(0, Math.max(itemCooldownUntil, healUntil) - serverNow);
   return { item, count: item ? countOf(inventory, item.def) : 0, cooldownMs };
 }
 

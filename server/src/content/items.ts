@@ -78,7 +78,8 @@ export interface EquipmentDef extends BaseDef {
 }
 
 /**
- * Potion : rend `heal` PV d'un coup et soigne les états `cures` (contrat 2.12). Recharge commune à toutes les potions.
+ * Potion : rend `heal` PV sur `POTION_HEAL_MS` (un soin par `EFFECT_TICK_MS`) et soigne d'un coup les états
+ * `cures` (contrat 2.12). Recharge commune à toutes les potions.
  */
 export interface ConsumableDef extends BaseDef {
   kind: "consumable";
@@ -95,11 +96,21 @@ export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
 /** Recharge commune des potions, en ms. */
 export const POTION_COOLDOWN_MS = 10_000;
 
+/**
+ * Durée du soin d'une potion de PV, en ms : le soin est étalé, pas rendu d'un coup, et une seule potion de PV
+ * agit à la fois. Les soins ont été multipliés par 4 (100/250/500 → 400/1000/2000) pour garder la survie
+ * d'avant en auto-combat (simulation des six classes de départ, trois zones).
+ */
+export const POTION_HEAL_MS = 60_000;
+
+/** Lancer de potion : soin immédiat, sur la base d'avant le soin étalé (soin de la potion × ce facteur). */
+export const POTION_TOSS_FACTOR = 0.25;
+
 /** Texte d'aide d'un consommable, affiché dans la boutique et l'inventaire. */
 export function consumableDescription(def: ConsumableDef): string {
   const level = def.minLevel > 1 ? ` Niveau ${def.minLevel} requis.` : "";
   const parts: string[] = [];
-  if (def.heal > 0) parts.push(`Rend ${def.heal} PV.`);
+  if (def.heal > 0) parts.push(`Rend ${def.heal} PV en ${POTION_HEAL_MS / 1000} s.`);
   if (def.cures?.length) parts.push(`Soigne : ${def.cures.map((a) => CURE_NAMES[a]).join(", ")}.`);
   return `${parts.join(" ")}${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
 }
@@ -275,9 +286,9 @@ export const ITEMS: ItemDef[] = [
   gear("wyrmscale_amulet", "Amulette d'écaille de wyrm", ["accessory"], 28, 3, ALL, 3750, 0, { mdef: 3 }), // Safety Ring
 
   // --- Consommables : hydromels de soin, un par zone -----------------------
-  { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 100, minLevel: 1, value: 10 },
-  { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 250, minLevel: 10, value: 40 },
-  { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 500, minLevel: 20, value: 90 },
+  { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 400, minLevel: 1, value: 10 },
+  { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 1000, minLevel: 10, value: 40 },
+  { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 2000, minLevel: 20, value: 90 },
   // Potions d'état (contrat 2.12), prix de Ragnarok ÷ 20.
   { id: "angelica_sprig", name: "Brin d'angélique", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["poison"] }, // Green Herb
   { id: "sage_infusion", name: "Infusion de sauge", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 2, cures: ["poison", "silence", "blind", "confusion"] }, // Green Potion

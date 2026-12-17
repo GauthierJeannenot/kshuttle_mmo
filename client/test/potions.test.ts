@@ -28,6 +28,11 @@ describe("choix de la potion", () => {
     expect(potionSlot([sip(4)], SHOP, 1, 0, null).cooldownMs).toBe(0);
   });
 
+  it("case de potion : attend aussi la fin du soin de potion en cours (contrat 2.15)", () => {
+    const hots = [{ item: "sip", source: "p1", until: 40_000 }, { skill: "heal", source: "p2", until: 90_000 }];
+    expect(potionSlot([sip(4)], SHOP, 1, 5_000, 2_000, hots).cooldownMs).toBe(38_000);
+  });
+
   it("achat : vérification locale et quantité maximale", () => {
     expect(checkBuy(SHOP[0], 3, 30, LIMITS.buyMax)).toBe("ok");
     expect(checkBuy(SHOP[0], 4, 30, LIMITS.buyMax)).toBe("currency");

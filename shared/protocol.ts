@@ -1,5 +1,11 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.14 (`PROTOCOL_VERSION` 16).
+ * Contrat de protocole client <-> serveur — version 2.15 (`PROTOCOL_VERSION` 17).
+ *
+ * Nouveautés de la 2.15 : les potions de PV soignent sur la durée (une minute, un `event` `heal` avec `item`
+ * tous les `EFFECT_TICK_MS`) au lieu d'un coup, +2 % par point de VIT comme dans Ragnarok. Le soin en cours apparaît dans `SelfState.hots` :
+ * `ActiveHot.item` (potion à l'origine), `ActiveHot.skill` devient facultatif. Une seule potion de PV à la
+ * fois : `use_item` d'une potion de PV est refusé (`cooldown`) tant que ce soin agit, et la potion automatique
+ * attend sa fin. Les potions d'état restent immédiates, soumises à la seule recharge commune.
  *
  * Nouveautés de la 2.14 : comptes Google obligatoires. Le compte se gère par l'API HTTP `/api` du serveur
  * (hors de ce contrat, voir `server/src/accounts.ts`), qui délivre un jeton de jeu par personnage.
@@ -102,7 +108,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -1084,8 +1090,8 @@ export interface AutoCombatConfig {
   targets: "all" | MonsterTypeId[];
   /**
    * Potion automatique sous ce pourcentage de PV (0 à 100, 0 = jamais) ; `null` = désactivée.
-   * Le serveur boit alors, si la recharge des potions le permet, la potion la plus forte
-   * que le joueur possède et peut utiliser. Indépendante de l'auto-combat : vaut aussi en jeu manuel,
+   * Le serveur boit alors, si la recharge des potions le permet et qu'aucun soin de potion n'est en cours
+   * (`SelfState.hots`), la potion la plus forte que le joueur possède et peut utiliser. Indépendante de l'auto-combat : vaut aussi en jeu manuel,
    * en combat comme hors combat.
    */
   potionBelowPct: number | null;
@@ -1258,7 +1264,10 @@ export interface ActiveBuff {
 
 /** Soin sur la durée actif : lancé par `source` avec `skill`, jusqu'à `until` (temps serveur). */
 export interface ActiveHot {
-  skill: SkillId;
+  /** Compétence à l'origine du soin (absente pour une potion). */
+  skill?: SkillId;
+  /** Potion à l'origine du soin (absente pour une compétence). */
+  item?: ItemDefId;
   source: EntityId;
   until: number;
 }

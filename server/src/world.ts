@@ -26,6 +26,7 @@ import {
   NPC,
   PARTY,
   type NpcRole,
+  type ItemDefId,
   type AutoCombatConfig,
   type CompanionType,
   type Evolution,
@@ -110,7 +111,7 @@ import {
 } from "./equipment.ts";
 import { RECIPES, RECIPES_BY_ID } from "./content/recipes.ts";
 import { config } from "./config.ts";
-import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
+import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, POTION_HEAL_MS, POTION_TOSS_FACTOR, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
 import { HUNTS, tierKills } from "./content/hunts.ts";
 import { LOOT_TABLES, MVP_LOOT_TABLES } from "./content/loot.ts";
 import { SHOP_BY_ITEM } from "./content/shop.ts";
@@ -173,11 +174,16 @@ export interface ZoneTransfer {
   gate: Gate;
 }
 
-/** Soin sur la durée reçu ; temps de simulation (s). */
+/**
+ * Soin sur la durée reçu ; temps de simulation (s). Vient d'une compétence (`skill`) ou d'une potion
+ * (`item`) ; `carry` garde la fraction de PV pas encore rendue, pour ne rien perdre à l'arrondi.
+ */
 interface Hot {
-  skill: SkillId;
+  skill: SkillId | null;
+  item?: ItemDefId;
   source: EntityId;
   perTick: number;
+  carry?: number;
   ticksLeft: number;
   nextTickAt: number;
   until: number;
@@ -786,7 +792,7 @@ export class World {
         ...(b.element ? { element: b.element } : {}),
         until: toServerTime(b.until),
       })),
-      hots: p.hots.map((h) => ({ skill: h.skill, source: h.source, until: toServerTime(h.until) })),
+      hots: p.hots.map((h) => ({ ...(h.skill ? { skill: h.skill } : {}), ...(h.item ? { item: h.item } : {}), source: h.source, until: toServerTime(h.until) })),
       inCombat,
       hunts: structuredClone(d.hunts),
       quests: d.quests.list.map(toDailyQuest),
@@ -971,7 +977,7 @@ export class World {
   /** Après un changement de classe : renforts, soins, compagnons, plumes et cible venaient de l'ancienne. */
   private jobChanged(p: Player): void {
     p.buffs = [];
-    p.hots = [];
+    p.hots = p.hots.filter((h) => h.item);
     p.spheres = 0;
     p.hiddenUntil = 0;
     p.mimic = null;
@@ -1074,6 +1080,8 @@ export class World {
     if (def.minLevel > p.data.level) return "not_unlocked";
     if (this.incapacitated(p)) return "incapacitated";
     if (this.time < p.itemCooldownUntil) return "cooldown";
+    // Une seule potion de PV à la fois : refusée tant que le soin de la précédente agit.
+    if (def.heal > 0 && this.potionHealing(p)) return "cooldown";
     this.drinkPotion(p, uid, def);
     return "ok";
   }
@@ -1774,12 +1782,13 @@ export class World {
   /**
    * Potion automatique : sous `potionBelowPct` des PV et la recharge prête, boit la potion la plus forte
    * que le joueur possède et peut utiliser. Indépendante de l'auto-combat : elle agit aussi quand le joueur
-   * joue à la main, en combat comme hors combat : le seuil de PV est la seule règle.
+   * joue à la main, en combat comme hors combat. Comme à la main, rien tant que le soin d'une potion agit.
    */
   private autoPotion(p: Player, maxHp: number): void {
     const auto = p.data.autoCombat;
     const pct = auto.config.potionBelowPct;
     if (pct === null || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
+    if (this.potionHealing(p)) return;
     if ((p.hp / maxHp) * 100 >= pct) return;
     let best: { uid: string; def: ConsumableDef } | null = null;
     for (const item of p.data.inventory) {
@@ -1790,18 +1799,38 @@ export class World {
     if (best) this.drinkPotion(p, best.uid, best.def);
   }
 
+  /** Vrai tant que le soin d'une potion de PV agit (une seule à la fois). */
+  private potionHealing(p: Player): boolean {
+    return p.hots.some((h) => h.item);
+  }
+
+  /**
+   * Boit une potion : les états sont soignés d'un coup, les PV sur `POTION_HEAL_MS`, un soin par
+   * `EFFECT_TICK_MS`.
+   */
   private drinkPotion(p: Player, uid: string, def: ConsumableDef): void {
-    const maxHp = this.maxHpOf(p);
-    // Science des potions, Distillation : potions plus efficaces.
-    const heal = Math.floor((def.heal * (100 + p.passives.potionPct)) / 100);
-    const amount = Math.min(heal, Math.max(0, Math.floor(maxHp - p.hp)));
-    p.hp = Math.min(maxHp, p.hp + amount);
+    // Comme dans Ragnarok, chaque point de VIT rend les potions 2 % plus efficaces ; Science des potions et
+    // Distillation s'y ajoutent.
+    const vitPct = 2 * p.stats.attributes.vit;
+    const heal = Math.floor((def.heal * (100 + vitPct) * (100 + p.passives.potionPct)) / 10_000);
     p.itemCooldownUntil = this.time + POTION_COOLDOWN_MS / 1000;
     consumeOne(p.data, uid);
     p.selfDirty = true;
     p.inventoryDirty = true;
     if (def.cures) this.cureAilments(p, def.cures);
-    if (def.heal > 0) this.events.push({ t: "event", kind: "heal", target: p.id, source: p.id, amount, item: def.id });
+    if (heal > 0) {
+      const ticks = Math.max(1, Math.round(POTION_HEAL_MS / EFFECT_TICK_MS));
+      p.hots.push({
+        skill: null,
+        item: def.id,
+        source: p.id,
+        perTick: heal / ticks,
+        carry: 0,
+        ticksLeft: ticks,
+        nextTickAt: this.time + EFFECT_TICK_MS / 1000,
+        until: this.time + POTION_HEAL_MS / 1000,
+      });
+    }
   }
 
   private respawnPlayer(p: Player): void {
@@ -2402,7 +2431,8 @@ export class World {
         if (!potion) return;
         consumeOne(p.data, potion.uid);
         p.inventoryDirty = true;
-        const amount = Math.floor((potion.def.heal * (effect.pct + p.passives.potionPct)) / 100);
+        // Lancée, la potion soigne d'un coup, sur la base d'avant le soin étalé.
+        const amount = Math.floor((potion.def.heal * POTION_TOSS_FACTOR * (effect.pct + p.passives.potionPct)) / 100);
         for (const a of allies) this.healPlayer(a, amount, p.id, skill.id, true);
         return;
       }
@@ -3019,13 +3049,13 @@ export class World {
   }
 
   /** Soigne un joueur, sans dépasser ses PV max. `always` : annonce même un soin nul (soin direct). */
-  private healPlayer(a: Player, amount: number, source: EntityId, skill: SkillId, always = false): void {
+  private healPlayer(a: Player, amount: number, source: EntityId, skill: SkillId | null, always = false, item?: ItemDefId): void {
     if (a.respawnAt !== null) return;
     const max = this.maxHpOf(a);
     const healed = Math.max(0, Math.min(amount, Math.floor(max - a.hp)));
     if (healed === 0 && !always) return;
     a.hp = Math.min(max, a.hp + healed);
-    this.events.push({ t: "event", kind: "heal", target: a.id, source, amount: healed, skill });
+    this.events.push({ t: "event", kind: "heal", target: a.id, source, amount: healed, ...(skill ? { skill } : {}), ...(item ? { item } : {}) });
   }
 
   /** Affaiblissement le plus fort d'une stat du monstre, moins son renforcement le plus fort, en % (au plus 90). */
@@ -3047,7 +3077,15 @@ export class World {
       while (h.ticksLeft > 0 && this.time >= h.nextTickAt) {
         h.ticksLeft--;
         h.nextTickAt += EFFECT_TICK_MS / 1000;
-        this.healPlayer(p, Math.round(h.perTick), h.source, h.skill);
+        if (h.item) {
+          // Potion : la fraction non rendue passe au soin suivant ; le dernier soin solde le total.
+          const due = h.perTick + (h.carry ?? 0);
+          const amount = h.ticksLeft === 0 ? Math.round(due) : Math.floor(due);
+          h.carry = due - amount;
+          this.healPlayer(p, amount, h.source, null, false, h.item);
+        } else {
+          this.healPlayer(p, Math.round(h.perTick), h.source, h.skill);
+        }
       }
     }
     const before = p.hots.length;

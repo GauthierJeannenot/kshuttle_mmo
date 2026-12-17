@@ -315,7 +315,9 @@ export const POTION = {
   rarity: "common" as Rarity,
   healPct: 0.4,
   cooldownMs: 8000,
-  description: "Rend 40 % des PV max. Recharge des potions : 8 s.",
+  /** Durée du soin, en ms : une seule potion de PV à la fois. */
+  healMs: 60_000,
+  description: "Rend 40 % des PV max en 60 s. Recharge des potions : 8 s.",
 };
 
 /** Boutique du factice : une seule potion, pour essayer l'achat. */
