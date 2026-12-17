@@ -433,7 +433,7 @@ export class Renderer {
           // Entité partie ou classe changée entre-temps : on ignore.
           if (!model || this.entities.get(e.id) !== v || v.modelFile !== spec.file || v.character) return;
           const root = cloneCharacter(model, spec.height, spec.turn);
-          v.character = new CharacterAnimator(root, model.animations, performance.now());
+          v.character = new CharacterAnimator(root, model.animations, performance.now(), spec.walkSpeed);
           v.group.add(root);
         });
       }

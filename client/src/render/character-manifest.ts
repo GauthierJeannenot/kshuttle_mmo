@@ -3,8 +3,9 @@
  * classe (`baseClassOf`). Une classe sans modèle garde la forme simple.
  *
  * Chaque fichier GLB porte un squelette et les clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`.
- * Modèles générés par Gauthier (Tripo), squelette et animations faits sous Blender
- * (script dans les fichiers du projet : modeles/chevalier/rig.py).
+ * Modèles générés par Gauthier avec Tripo (maillage, squelette Mixamo, marche et coup d'épée) ;
+ * clips recadrés et complétés (repos, coup reçu, mort) sous Blender, déplacement racine retiré
+ * (script dans les fichiers du projet : modeles/chevalier/rig2.py).
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -15,11 +16,13 @@ export interface CharacterModelFile {
   height: number;
   /** Rotation propre au fichier (radians) pour qu'à 0 le modèle regarde vers +x monde. */
   turn: number;
+  /** Vitesse au sol (tuiles/s) pour laquelle le clip de marche est joué à vitesse normale. */
+  walkSpeed: number;
 }
 
 export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> = {
   // Chevalier à cape rouge : gardien, Rempart et Fils du tonnerre. Le fichier regarde vers +z.
-  guardian: { file: "characters/knight.glb", height: 1.05, turn: Math.PI / 2 },
+  guardian: { file: "characters/knight.glb", height: 1.05, turn: Math.PI / 2, walkSpeed: 0.65 },
 };
 
 /** Modèle d'un joueur selon sa classe active, ou null (forme simple). */

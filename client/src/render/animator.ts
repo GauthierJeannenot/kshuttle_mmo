@@ -14,8 +14,6 @@ import { CLIPS } from "./character-manifest";
 const MOVING_SPEED = 0.3;
 /** Délai (ms) pendant lequel on garde la marche après le dernier mouvement vu (évite le scintillement). */
 const MOVING_GRACE_MS = 150;
-/** Vitesse (tuiles/s) pour laquelle le clip de marche est joué à vitesse normale. */
-const WALK_REFERENCE_SPEED = 2;
 /** Un évènement plus vieux que ça (ms) n'est pas rejoué (entité apparue après coup). */
 const CUE_MAX_AGE_MS = 400;
 const FADE_S = 0.12;
@@ -27,9 +25,12 @@ export function freshCue(at: number, seen: number, now: number): boolean {
   return at > seen && now - at <= CUE_MAX_AGE_MS;
 }
 
-/** Vitesse de lecture de la marche selon la vitesse au sol, bornée. */
-export function walkTimeScale(speed: number): number {
-  return Math.min(2.2, Math.max(0.8, speed / WALK_REFERENCE_SPEED));
+/**
+ * Vitesse de lecture de la marche selon la vitesse au sol, bornée : au-delà de la borne haute,
+ * les pieds glissent un peu plutôt que de pédaler.
+ */
+export function walkTimeScale(speed: number, reference: number): number {
+  return Math.min(4, Math.max(0.6, speed / reference));
 }
 
 export interface AnimInput {
@@ -57,6 +58,8 @@ export class CharacterAnimator {
     readonly root: THREE.Object3D,
     clips: THREE.AnimationClip[],
     now: number,
+    /** Vitesse au sol du clip de marche à vitesse normale (tuiles/s). */
+    private readonly walkSpeed: number,
   ) {
     this.mixer = new THREE.AnimationMixer(root);
     for (const key of Object.keys(CLIPS) as ClipKey[]) {
@@ -114,7 +117,7 @@ export class CharacterAnimator {
         const moving = input.now < this.movingUntil;
         this.play(moving ? "walk" : "idle", FADE_S);
         const walk = this.actions.get("walk");
-        if (walk) walk.timeScale = walkTimeScale(this.speed);
+        if (walk) walk.timeScale = walkTimeScale(this.speed, this.walkSpeed);
       }
     }
     this.mixer.update(dt);

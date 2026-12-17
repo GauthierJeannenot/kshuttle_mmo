@@ -55,8 +55,8 @@ describe("indices d'animation", () => {
   });
 
   it("accélère la marche avec la vitesse, dans des bornes", () => {
-    expect(walkTimeScale(0)).toBe(0.8);
-    expect(walkTimeScale(4)).toBe(2);
-    expect(walkTimeScale(40)).toBe(2.2);
+    expect(walkTimeScale(0, 0.65)).toBe(0.6);
+    expect(walkTimeScale(1.3, 0.65)).toBe(2);
+    expect(walkTimeScale(40, 0.65)).toBe(4);
   });
 });
