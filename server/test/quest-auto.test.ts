@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { NPC } from "../../shared/protocol.ts";
+import { NPC, SERVER_TICK_HZ } from "../../shared/protocol.ts";
 import { createItem, newCharacterData, type CharacterData } from "../src/character.ts";
 import { botAllocate } from "./sim-helpers.ts";
 import { ZONES } from "../src/content/zones.ts";
@@ -148,6 +148,37 @@ describe("prise des quêtes et automatisation", () => {
     assert.ok(Math.hypot(p.pos.x - giver.pos.x, p.pos.y - giver.pos.y) <= NPC.range);
     assert.ok(zonesSeen.has("jarnvidr"));
     assert.ok(p.data.currency > 0);
+  });
+});
+
+describe("journal de diagnostic", () => {
+  it("journalise la prise, chaque arrêt avec sa raison, chaque reprise et un blocage", () => {
+    const logs: string[] = [];
+    const town = new World(zoneFromDef(ZONES.find((z) => z.id === "town")!), { now: () => NOW, spawnMonsters: false, log: (m) => logs.push(m) });
+    const p = town.addPlayer({ characterId: 1, name: "Ylva", data: strongStriker() });
+    p.pos = nearSigrun(town);
+    assert.equal(town.takeQuests(p.id), "ok");
+
+    // Pas au clavier : arrêt journalisé avec sa raison.
+    town.queueMove(p.id, 1, { x: 1, y: 0 });
+    town.step();
+    assert.ok(!p.data.quests.auto);
+    assert.ok(logs.some((l) => l.includes("arrêt pour Ylva") && l.includes("déplacement clavier")), logs.join("\n"));
+
+    // Reprise refusée puis acceptée : les deux sont journalisées.
+    p.respawnAt = town.time + 1000;
+    assert.equal(town.setQuestAuto(p.id, true), "dead");
+    assert.ok(logs.some((l) => l.includes("reprise demandée") && l.endsWith("→ dead")));
+    p.respawnAt = null;
+    assert.equal(town.setQuestAuto(p.id, true), "ok");
+    assert.ok(logs.some((l) => l.includes("reprise demandée") && l.includes("déjà active : false") && l.endsWith("→ ok")));
+
+    // Active mais immobile (ici : mort qui dure) : un seul message de blocage.
+    p.respawnAt = town.time + 1000;
+    for (let i = 0; i < 40 * SERVER_TICK_HZ; i++) town.step();
+    const stalls = logs.filter((l) => l.includes("bloquée depuis"));
+    assert.equal(stalls.length, 1, logs.join("\n"));
+    assert.ok(stalls[0]!.includes("mort=true"));
   });
 });
 

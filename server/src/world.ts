@@ -358,6 +358,8 @@ export interface Player {
   storageDirty: boolean;
   /** Quêtes automatisées : type de monstre chassé en ce moment (remplace le filtre de l'auto-combat). */
   questHunt: MonsterTypeId | null;
+  /** Surveillance de l'automatisation des quêtes : dernier progrès vu (diagnostic des blocages). */
+  questWatch: QuestWatch | null;
   /** Effets d'état en cours (contrat 2.12). */
   ailments: Map<StatusAilment, AilmentState>;
   confusion: ConfusionState;
@@ -436,7 +438,21 @@ export interface WorldOptions {
   partyOf?: PartyResolver;
   /** Horloge murale en ms Unix (jour des quêtes journalières) ; `Date.now` par défaut. */
   now?: () => number;
+  /** Journal de diagnostic (automatisation des quêtes) ; muet par défaut. */
+  log?: (msg: string) => void;
 }
+
+/** Dernier progrès de l'automatisation des quêtes : position, victoires et temps de simulation. */
+export interface QuestWatch {
+  at: number;
+  pos: Vec2;
+  kills: number;
+  zone: string;
+  reported: boolean;
+}
+
+/** Délai sans progrès (s) avant de journaliser un blocage de l'automatisation des quêtes. */
+const QUEST_STALL_SECONDS = 30;
 
 /** Membres du groupe d'un joueur, lui compris ; `null` s'il n'a pas de groupe. */
 export type PartyResolver = (id: EntityId) => readonly EntityId[] | null;
@@ -461,12 +477,14 @@ export class World {
   private nextMonsterId = 1;
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
   partyOf: PartyResolver;
+  private readonly log: (msg: string) => void;
 
   constructor(zone: Zone, options: WorldOptions = {}) {
     this.zone = zone;
     this.rng = options.rng ?? Math.random;
     this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
+    this.log = options.log ?? (() => {});
     if (options.spawnMonsters ?? true) {
       for (const spawn of zone.monsterSpawns) this.addMonster(spawn.type, spawn.pos);
       if (zone.boss) this.spawnBoss(zone.boss);
@@ -548,6 +566,7 @@ export class World {
       inventoryDirty: false,
       storageDirty: false,
       questHunt: null,
+      questWatch: null,
     };
     ensureQuests(data, this.now());
     this.players.set(player.id, player);
@@ -801,7 +820,7 @@ export class World {
     if (isBlockedTile(this.zone.info, Math.floor(pos.x), Math.floor(pos.y))) return "unreachable";
     const path = findPath(this.zone.info, p.pos, pos);
     if (!path) return "unreachable";
-    this.stopQuestAuto(p);
+    this.stopQuestAuto(p, "move_to");
     p.moveToPath = path;
     p.autoTarget = null;
     p.autoPath = null;
@@ -830,7 +849,7 @@ export class World {
     const p = this.players.get(playerId);
     if (!p) return;
     p.data.autoCombat.enabled = enabled;
-    this.stopQuestAuto(p);
+    this.stopQuestAuto(p, `auto_toggle ${enabled ? "on" : "off"}`);
     // Zone de chasse en rayon : autour du point où l'auto-combat est allumé.
     if (enabled) p.huntCenter = { ...p.pos };
     if (!enabled) {
@@ -847,7 +866,7 @@ export class World {
     Object.assign(config, normalizeBars(config.skillOrder, config.supportOrder, (id) => this.levelOf(p, SKILLS_BY_ID.get(id)!) > 0));
     p.data.autoCombat.config = config;
     p.huntCenter = { ...p.pos };
-    this.stopQuestAuto(p);
+    this.stopQuestAuto(p, "auto_config");
     // Les cibles autorisées ont pu changer : on rechoisit.
     p.autoTarget = null;
     p.autoPath = null;
@@ -867,7 +886,7 @@ export class World {
     const { skillOrder, supportOrder } = p.data.autoCombat.config;
     if (!skill.basic && !skillOrder.includes(skill.id) && !supportOrder.includes(skill.id)) return "not_on_bar";
     // Lancer une compétence soi-même, c'est reprendre la main.
-    this.stopQuestAuto(p);
+    this.stopQuestAuto(p, `compétence ${skill.id}`);
     let target: Player | Monster | null;
     if (targetId === null) {
       // `enemy` sans cible : la cible de l'auto-combat, à défaut le monstre autorisé le plus proche à portée.
@@ -1288,19 +1307,26 @@ export class World {
     const p = this.players.get(playerId);
     if (!p) return "quest_not_done";
     if (!enabled) {
-      this.stopQuestAuto(p);
+      this.stopQuestAuto(p, "quest_auto off");
       return "ok";
     }
-    if (p.respawnAt !== null) return "dead";
-    if (ensureQuests(p.data, this.now())) p.selfDirty = true;
-    if (!p.data.quests.taken) return "quests_not_taken";
-    if (!currentQuest(p.data)) return "quest_not_done";
+    const was = p.data.quests.auto;
+    let result: SkillResult = "ok";
+    if (p.respawnAt !== null) result = "dead";
+    else {
+      if (ensureQuests(p.data, this.now())) p.selfDirty = true;
+      if (!p.data.quests.taken) result = "quests_not_taken";
+      else if (!currentQuest(p.data)) result = "quest_not_done";
+    }
+    this.log(`quête auto : reprise demandée par ${this.questDiag(p)} (déjà active : ${was}) → ${result}`);
+    if (result !== "ok") return result;
     this.startQuestAuto(p);
     return "ok";
   }
 
   private startQuestAuto(p: Player): void {
     p.data.quests.auto = true;
+    p.questWatch = null;
     p.moveToPath = null;
     p.autoPath = null;
     p.autoTarget = null;
@@ -1553,7 +1579,7 @@ export class World {
         this.standUp(p);
       }
       if (moving) {
-        this.stopQuestAuto(p);
+        this.stopQuestAuto(p, `déplacement clavier (${move.dir.x.toFixed(2)}, ${move.dir.y.toFixed(2)}) seq ${move.seq}`);
         p.manualUntilTick = this.tick + config.player.autoResumeTicks;
         p.moveToPath = null;
         p.autoPath = null;
@@ -1562,6 +1588,8 @@ export class World {
         p.manualUntilTick = this.tick;
       }
     }
+
+    if (p.data.quests.auto) this.watchQuestAuto(p);
 
     if (p.respawnAt !== null) {
       if (this.time >= p.respawnAt) this.respawnPlayer(p);
@@ -1624,13 +1652,56 @@ export class World {
   }
 
   /** Coupe l'automatisation des quêtes (action active du joueur). */
-  stopQuestAuto(p: Player): void {
+  stopQuestAuto(p: Player, reason: string): void {
     if (!p.data.quests.auto) return;
+    this.log(`quête auto : arrêt pour ${this.questDiag(p)} : ${reason}`);
     p.data.quests.auto = false;
+    p.questWatch = null;
     p.questHunt = null;
     p.autoTarget = null;
     p.autoPath = null;
     p.selfDirty = true;
+  }
+
+  /** État utile au diagnostic de l'automatisation des quêtes, sur une ligne. */
+  private questDiag(p: Player): string {
+    const q = currentQuest(p.data);
+    const quest = q ? `${q.monsterType} ${q.kills}/${questTarget(q.monsterType, q.level)}` : "aucune";
+    return `${p.name} (${p.id}) zone ${this.zone.info.id} pos (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}) quête ${quest}`;
+  }
+
+  /**
+   * Journalise une fois un blocage : automatisation active, mais ni déplacement ni victoire depuis
+   * QUEST_STALL_SECONDS. Sert à comprendre une automatisation « arrêtée » qui se croit encore active.
+   */
+  private watchQuestAuto(p: Player): void {
+    const q = currentQuest(p.data);
+    const kills = q?.kills ?? -1;
+    const w = p.questWatch;
+    if (!w || distance(w.pos, p.pos) > 1 || w.kills !== kills || w.zone !== this.zone.info.id) {
+      p.questWatch = { at: this.time, pos: { ...p.pos }, kills, zone: this.zone.info.id, reported: false };
+      return;
+    }
+    if (w.reported || this.time - w.at < QUEST_STALL_SECONDS) return;
+    w.reported = true;
+    const target = p.autoTarget ? this.monsters.get(p.autoTarget) : undefined;
+    const targetText = target ? `${target.type.id}@(${target.pos.x.toFixed(1)}, ${target.pos.y.toFixed(1)})` : (p.autoTarget ?? "-");
+    this.log(
+      `quête auto : bloquée depuis ${QUEST_STALL_SECONDS} s pour ${this.questDiag(p)} ; ` +
+        `pris=${p.data.quests.taken} chasse=${p.questHunt ?? "-"} cible=${targetText} ` +
+        `chemin=${p.autoPath?.length ?? "-"} moveTo=${p.moveToPath?.length ?? "-"} pv=${Math.round(p.hp)}/${this.maxHpOf(p)} ` +
+        `mort=${p.respawnAt !== null} assis=${p.sitting} incante=${!!p.casting} neutralisé=${this.incapacitated(p)} ` +
+        `soutien=${p.supportQueue.length} main=${Math.max(0, p.manualUntilTick - this.tick)} ticks ` +
+        `autoCombat=${p.data.autoCombat.enabled} vivantsDansZone=${this.questMonstersAlive(q?.monsterType)}`,
+    );
+  }
+
+  /** Monstres vivants d'un type dans la zone (diagnostic). */
+  private questMonstersAlive(type: MonsterTypeId | undefined): number {
+    if (!type) return 0;
+    let n = 0;
+    for (const m of this.monsters.values()) if (m.type.id === type && m.respawnAt === null) n++;
+    return n;
   }
 
   /**
@@ -1642,13 +1713,13 @@ export class World {
     if (ensureQuests(p.data, this.now())) p.selfDirty = true;
     const q = currentQuest(p.data);
     if (!p.data.quests.taken || !q) {
-      this.stopQuestAuto(p);
+      this.stopQuestAuto(p, !p.data.quests.taken ? "quêtes plus prises (nouveau jour ?)" : "plus de quête en cours");
       return;
     }
     const done = q.kills >= questTarget(q.monsterType, q.level);
     const goalZone = done ? QUEST_GIVER_ZONE : monsterZone(q.monsterType);
     if (!goalZone) {
-      this.stopQuestAuto(p);
+      this.stopQuestAuto(p, `pas de zone pour ${q.monsterType}`);
       return;
     }
     if (goalZone !== this.zone.info.id) {
@@ -1656,7 +1727,7 @@ export class World {
       const gateId = gateToward(this.zone.info.id, goalZone);
       const gate = this.zone.gates.find((g) => g.id === gateId);
       if (!gate) {
-        this.stopQuestAuto(p);
+        this.stopQuestAuto(p, `pas de porte de ${this.zone.info.id} vers ${goalZone}`);
         return;
       }
       this.walkTo(p, gate.center, dt);
@@ -1666,7 +1737,7 @@ export class World {
       p.questHunt = null;
       const giver = this.zone.npcs.find((n) => n.role === "quests");
       if (!giver) {
-        this.stopQuestAuto(p);
+        this.stopQuestAuto(p, `pas de messagère dans ${this.zone.info.id}`);
         return;
       }
       if (distance(p.pos, giver.pos) <= NPC.range - 0.5) {
@@ -1675,9 +1746,9 @@ export class World {
         // Sac plein ou autre refus : on rend la main plutôt que de boucler.
         if (result !== "ok") {
           this.outbox.push({ to: p.id, msg: { t: "rejected", action: "quest_claim", reason: result } });
-          this.stopQuestAuto(p);
+          this.stopQuestAuto(p, `rendu refusé : ${result}`);
         } else if (!currentQuest(p.data)) {
-          this.stopQuestAuto(p);
+          this.stopQuestAuto(p, "toutes les quêtes rendues");
         }
         return;
       }
