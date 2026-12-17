@@ -8,7 +8,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import type { AccountStore, CharacterSummary, VerifiedIdentity } from "./accounts.ts";
+import type { AccountStore, CharacterSummary, LoginRecord } from "./accounts.ts";
 import {
   CURABLE_AILMENTS,
   ATTRIBUTE_MAX,
@@ -436,6 +436,15 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
 
 const PREFIXED_COLUMNS = CHARACTER_COLUMNS.split(", ").map((c) => `c.${c}`).join(", ");
 
+/** Ligne de la liste des comptes (commande d'administration). */
+export interface AccountOverview {
+  username: string;
+  createdAt: Date;
+  lastLoginAt: Date | null;
+  lockedUntil: Date | null;
+  character: { name: string; level: number } | null;
+}
+
 export class PgCharacterStore implements CharacterStore, AccountStore {
   private readonly pool: pg.Pool;
 
@@ -489,37 +498,101 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
 
   // --- Comptes (voir accounts.ts) -------------------------------------------
 
-  async accountForIdentity(identity: VerifiedIdentity): Promise<number> {
+  async createAccount(username: string, passwordHash: string): Promise<number | null> {
+    const res = await this.pool.query<{ id: string }>(
+      "INSERT INTO accounts (username, password_hash) VALUES ($1, $2) ON CONFLICT (username) DO NOTHING RETURNING id",
+      [username, passwordHash],
+    );
+    return res.rows[0] ? Number(res.rows[0].id) : null;
+  }
+
+  async findLogin(username: string): Promise<LoginRecord | null> {
+    const res = await this.pool.query<{ id: string; password_hash: string; locked_until: Date | null }>(
+      "SELECT id, password_hash, locked_until FROM accounts WHERE username = $1",
+      [username],
+    );
+    const r = res.rows[0];
+    return r ? { accountId: Number(r.id), passwordHash: r.password_hash, lockedUntil: r.locked_until } : null;
+  }
+
+  async recordLoginFailure(accountId: number, max: number, lockMs: number): Promise<void> {
+    await this.pool.query(
+      `UPDATE accounts SET
+         locked_until = CASE WHEN failed_logins + 1 >= $2 THEN now() + $3 * interval '1 millisecond' ELSE locked_until END,
+         failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END
+       WHERE id = $1`,
+      [accountId, max, lockMs],
+    );
+  }
+
+  async recordLoginSuccess(accountId: number): Promise<void> {
+    await this.pool.query("UPDATE accounts SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1", [accountId]);
+  }
+
+  async accountName(accountId: number): Promise<string | null> {
+    const res = await this.pool.query<{ username: string }>("SELECT username FROM accounts WHERE id = $1", [accountId]);
+    return res.rows[0]?.username ?? null;
+  }
+
+  async passwordHashOf(accountId: number): Promise<string | null> {
+    const res = await this.pool.query<{ password_hash: string }>("SELECT password_hash FROM accounts WHERE id = $1", [accountId]);
+    return res.rows[0]?.password_hash ?? null;
+  }
+
+  async setPassword(accountId: number, passwordHash: string, keepSession: string | null): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const found = await client.query<{ account_id: string }>(
-        "UPDATE account_identities SET email = COALESCE($3, email) WHERE provider = $1 AND subject = $2 RETURNING account_id",
-        [identity.provider, identity.subject, identity.email],
+      await client.query(
+        "UPDATE accounts SET password_hash = $2, password_changed_at = now(), failed_logins = 0, locked_until = NULL WHERE id = $1",
+        [accountId, passwordHash],
       );
-      let id: number;
-      if (found.rows[0]) {
-        id = Number(found.rows[0].account_id);
-        await client.query("UPDATE accounts SET last_login_at = now() WHERE id = $1", [id]);
-      } else {
-        const created = await client.query<{ id: string }>("INSERT INTO accounts DEFAULT VALUES RETURNING id");
-        id = Number(created.rows[0]!.id);
-        // Deux premières connexions simultanées : la seconde retrouve le compte de la première.
-        const inserted = await client.query<{ account_id: string }>(
-          `INSERT INTO account_identities (provider, subject, account_id, email) VALUES ($1, $2, $3, $4)
-           ON CONFLICT (provider, subject) DO UPDATE SET email = EXCLUDED.email RETURNING account_id`,
-          [identity.provider, identity.subject, id, identity.email],
-        );
-        id = Number(inserted.rows[0]!.account_id);
-      }
+      // Les autres sessions (et leurs jetons de jeu, par cascade) sont fermées.
+      await client.query("DELETE FROM account_sessions WHERE account_id = $1 AND token_hash IS DISTINCT FROM $2", [
+        accountId,
+        keepSession ? hashToken(keepSession) : null,
+      ]);
       await client.query("COMMIT");
-      return id;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       throw err;
     } finally {
       client.release();
     }
+  }
+
+  // --- Administration des comptes (src/admin.ts) ------------------------------
+
+  async findAccountId(username: string): Promise<number | null> {
+    return (await this.findLogin(username))?.accountId ?? null;
+  }
+
+  async listAccounts(): Promise<AccountOverview[]> {
+    const res = await this.pool.query<{
+      username: string;
+      created_at: Date;
+      last_login_at: Date | null;
+      locked_until: Date | null;
+      character: string | null;
+      level: number | null;
+    }>(
+      `SELECT a.username, a.created_at, a.last_login_at, a.locked_until, c.name AS character, c.level
+         FROM accounts a LEFT JOIN characters c ON c.account_id = a.id
+        ORDER BY a.username, c.id`,
+    );
+    return res.rows.map((r) => ({
+      username: r.username,
+      createdAt: r.created_at,
+      lastLoginAt: r.last_login_at,
+      lockedUntil: r.locked_until,
+      character: r.character ? { name: r.character, level: r.level ?? 1 } : null,
+    }));
+  }
+
+  /** Supprime le compte, ses sessions et son personnage (objets compris, par cascade). */
+  async deleteAccount(username: string): Promise<boolean> {
+    const res = await this.pool.query("DELETE FROM accounts WHERE username = $1", [username]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   async createSession(accountId: number, expiresAt: Date): Promise<string> {

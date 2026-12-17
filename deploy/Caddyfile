@@ -1,6 +1,6 @@
 # Caddy obtient et renouvelle seul le certificat HTTPS (Let's Encrypt) pour {$DOMAIN}.
 # - /ws : WebSocket du jeu, relayé vers le conteneur `server`.
-# - /api/* : API des comptes (connexion Google), servie par le même conteneur `server`.
+# - /api/* : API des comptes (connexion par mot de passe), servie par le même conteneur `server`.
 # - le reste : client statique construit par Vite.
 {
 	email {$ACME_EMAIL}
@@ -30,7 +30,6 @@
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
-		# Recommandé par Google pour le bouton « Se connecter avec Google » (no-referrer le casse).
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
 }

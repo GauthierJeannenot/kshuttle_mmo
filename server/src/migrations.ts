@@ -167,6 +167,26 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX character_tokens_session_idx ON character_tokens (session_hash);
     `,
   },
+  {
+    version: 9,
+    name: "comptes par nom et mot de passe : fin de Google, remise à zéro",
+    // Choix de Gauthier (17/12/2026) : la connexion Google est retirée, les comptes se créent à la main
+    // (src/admin.ts) avec un nom et un mot de passe. Les comptes Google et leurs personnages sont effacés
+    // (sessions et jetons de jeu suivent par cascade). Le mot de passe n'est stocké qu'haché (argon2id).
+    // failed_logins / locked_until : blocage temporaire après trop de mauvais mots de passe.
+    sql: `
+      TRUNCATE items, characters, accounts RESTART IDENTITY CASCADE;
+      DROP TABLE account_identities;
+
+      ALTER TABLE accounts ADD COLUMN username TEXT NOT NULL UNIQUE;
+      ALTER TABLE accounts ADD COLUMN password_hash TEXT NOT NULL;
+      ALTER TABLE accounts ADD COLUMN password_changed_at TIMESTAMPTZ NOT NULL DEFAULT now();
+      ALTER TABLE accounts ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE accounts ADD COLUMN locked_until TIMESTAMPTZ;
+      ALTER TABLE accounts ALTER COLUMN last_login_at DROP NOT NULL;
+      ALTER TABLE accounts ALTER COLUMN last_login_at DROP DEFAULT;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

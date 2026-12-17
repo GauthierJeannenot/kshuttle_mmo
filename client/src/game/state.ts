@@ -662,6 +662,6 @@ export function errorText(e: ServerError): string {
     case "bad_message":
       return `Message refusé par le serveur : ${e.message}`;
     case "unauthorized":
-      return "Session expirée : reconnecte-toi avec Google.";
+      return "Session expirée : reconnecte-toi.";
   }
 }

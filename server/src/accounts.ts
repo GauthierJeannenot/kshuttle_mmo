@@ -1,28 +1,34 @@
 /**
- * Comptes joueurs : connexion Google, sessions de compte et personnages rattachés.
+ * Comptes joueurs : connexion par nom de compte et mot de passe, sessions de compte et personnages
+ * rattachés.
+ *
+ * Les comptes sont créés à la main par l'administrateur (`src/admin.ts`, lancé sur le VPS par
+ * `deploy/account.sh`) : il n'y a pas d'inscription par le site (choix de Gauthier, 17/12/2026).
  *
  * Tout passe par une petite API HTTP (`/api/...`) servie sur le même port que le WebSocket ;
  * le contrat WebSocket (`shared/protocol.ts`) ne change pas. Le client obtient, pour le personnage
  * choisi, un jeton de jeu qu'il envoie tel quel dans `hello.token`.
  *
  * Parcours :
- * 1. `GET /api/config` : identifiant client Google (public), nombre maximal de personnages, mode invité.
- * 2. `POST /api/auth/google` `{ credential }` : le serveur vérifie le jeton d'identité signé par
- *    Google, trouve ou crée le compte et renvoie un jeton de session (30 jours) avec la liste des
- *    personnages du compte (un seul personnage par compte aujourd'hui).
+ * 1. `GET /api/config` : nombre maximal de personnages, mode invité.
+ * 2. `POST /api/auth/login` `{ username, password }` : renvoie un jeton de session (30 jours), le nom
+ *    du compte et ses personnages (un seul par compte). Après 5 mauvais mots de passe d'affilée, le
+ *    compte est bloqué 15 minutes (en plus de la limite de débit par adresse IP).
  * 3. `GET /api/characters`, `POST /api/characters` `{ name, job }`, `POST /api/characters/:id/token` :
  *    liste, création, jeton de jeu d'un personnage du compte.
- * 4. `POST /api/auth/logout` : ferme la session (et invalide ses jetons de jeu).
+ * 4. `POST /api/auth/password` `{ current, next }` : changement de mot de passe par le joueur ; les
+ *    autres sessions du compte sont fermées.
+ * 5. `POST /api/auth/logout` : ferme la session (et invalide ses jetons de jeu).
  *
  * Authentification : en-tête `Authorization: Bearer <session>`. Pas de cookie, donc pas de CSRF ;
  * le CORS est ouvert pour le développement (client Vite sur un autre port).
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import { BASE_CLASSES, type BaseClass, type Job } from "../../shared/protocol.ts";
 import type { CharacterData } from "./character.ts";
 import type { Logger } from "./gateway.ts";
+import { hashPassword, normalizeUsername, passwordProblem, PASSWORD_MAX, verifyDummy, verifyPassword } from "./passwords.ts";
 import { TokenBucket } from "./rateLimit.ts";
 import { normalizeName } from "./validate.ts";
 
@@ -35,18 +41,27 @@ export interface CharacterSummary {
   zone: string;
 }
 
-/** Identité vérifiée auprès d'un fournisseur (Google aujourd'hui). */
-export interface VerifiedIdentity {
-  provider: "google";
-  /** Identifiant stable et unique chez le fournisseur (`sub`). */
-  subject: string;
-  email: string | null;
+/** Ce qu'il faut pour vérifier une connexion. */
+export interface LoginRecord {
+  accountId: number;
+  passwordHash: string;
+  /** Fin du blocage après trop d'échecs, ou null. */
+  lockedUntil: Date | null;
 }
 
 /** Stockage des comptes : PostgreSQL en vrai (`PgCharacterStore`), en mémoire dans les tests. */
 export interface AccountStore {
-  /** Trouve le compte lié à cette identité, ou le crée. Met à jour la date de dernière connexion. */
-  accountForIdentity(identity: VerifiedIdentity): Promise<number>;
+  /** Crée un compte ; null si le nom est déjà pris. */
+  createAccount(username: string, passwordHash: string): Promise<number | null>;
+  findLogin(username: string): Promise<LoginRecord | null>;
+  /** Compte un échec ; au `max`-ième d'affilée, bloque le compte `lockMs` et remet le compteur à zéro. */
+  recordLoginFailure(accountId: number, max: number, lockMs: number): Promise<void>;
+  /** Remet le compteur d'échecs à zéro et note la date de connexion. */
+  recordLoginSuccess(accountId: number): Promise<void>;
+  accountName(accountId: number): Promise<string | null>;
+  passwordHashOf(accountId: number): Promise<string | null>;
+  /** Remplace le mot de passe, lève le blocage et ferme toutes les sessions sauf `keepSession`. */
+  setPassword(accountId: number, passwordHash: string, keepSession: string | null): Promise<void>;
   createSession(accountId: number, expiresAt: Date): Promise<string>;
   /** Compte de la session, si elle existe et n'a pas expiré. */
   findSession(token: string): Promise<number | null>;
@@ -58,32 +73,8 @@ export interface AccountStore {
   issuePlayToken(sessionToken: string, accountId: number, characterId: number): Promise<string | null>;
 }
 
-export type VerifyCredential = (credential: string) => Promise<VerifiedIdentity | null>;
-
-/** Vérifie un jeton d'identité Google (JWT signé, émetteur Google, audience = notre identifiant client). */
-export function googleVerifier(clientId: string): VerifyCredential {
-  const jwks = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
-  return async (credential) => {
-    try {
-      const { payload } = await jwtVerify(credential, jwks, {
-        issuer: ["https://accounts.google.com", "accounts.google.com"],
-        audience: clientId,
-      });
-      if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
-      const email = typeof payload.email === "string" && payload.email_verified === true ? payload.email : null;
-      return { provider: "google", subject: payload.sub, email };
-    } catch {
-      return null;
-    }
-  };
-}
-
 export interface AccountApiOptions {
   store: AccountStore;
-  /** Identifiant client OAuth Google (public). Sans lui, la connexion Google est désactivée. */
-  googleClientId: string | null;
-  /** Vérification du jeton Google ; par défaut, `googleVerifier(googleClientId)`. Remplacée dans les tests. */
-  verify?: VerifyCredential;
   /** Données d'un nouveau personnage (zone et point de départ du serveur). */
   starter: (job: BaseClass) => CharacterData;
   logger: Logger;
@@ -93,6 +84,8 @@ export interface AccountApiOptions {
   sessionDays?: number;
   /** Débit par adresse IP (requêtes par seconde, rafale). */
   rate?: { perSecond: number; burst: number };
+  /** Blocage d'un compte après trop de mauvais mots de passe. */
+  lockout?: { maxFailures: number; lockMs: number };
 }
 
 /** Un seul personnage par compte (choix de Gauthier, 16/12/2026). */
@@ -101,6 +94,8 @@ const SESSION_DAYS = 30;
 const MAX_BODY_BYTES = 8 * 1024;
 /** Débit par adresse : 1 requête/s en moyenne, rafale de 30 (un parcours de connexion en fait 4 ou 5). */
 const DEFAULT_RATE = { perSecond: 1, burst: 30 };
+/** 5 mauvais mots de passe d'affilée : compte bloqué 15 minutes (choix de Gauthier, 17/12/2026). */
+export const DEFAULT_LOCKOUT = { maxFailures: 5, lockMs: 15 * 60 * 1000 };
 
 class HttpError extends Error {
   constructor(
@@ -114,8 +109,6 @@ class HttpError extends Error {
 
 export class AccountApi {
   private readonly store: AccountStore;
-  private readonly googleClientId: string | null;
-  private readonly verify: VerifyCredential | null;
   private readonly starter: (job: BaseClass) => CharacterData;
   private readonly logger: Logger;
   private readonly maxCharacters: number;
@@ -123,16 +116,16 @@ export class AccountApi {
   private readonly sessionMs: number;
   private readonly buckets = new Map<string, TokenBucket>();
   private readonly rate: { perSecond: number; burst: number };
+  private readonly lockout: { maxFailures: number; lockMs: number };
 
   constructor(options: AccountApiOptions) {
     this.store = options.store;
-    this.googleClientId = options.googleClientId || null;
-    this.verify = options.verify ?? (this.googleClientId ? googleVerifier(this.googleClientId) : null);
     this.starter = options.starter;
     this.logger = options.logger;
     this.maxCharacters = options.maxCharacters ?? MAX_CHARACTERS_PER_ACCOUNT;
     this.guests = options.guests ?? false;
     this.rate = options.rate ?? DEFAULT_RATE;
+    this.lockout = options.lockout ?? DEFAULT_LOCKOUT;
     this.sessionMs = (options.sessionDays ?? SESSION_DAYS) * 24 * 3600 * 1000;
   }
 
@@ -165,9 +158,9 @@ export class AccountApi {
     const method = req.method ?? "GET";
 
     if (method === "GET" && path === "/api/config") {
-      return { googleClientId: this.verify ? this.googleClientId : null, maxCharacters: this.maxCharacters, guests: this.guests };
+      return { maxCharacters: this.maxCharacters, guests: this.guests };
     }
-    if (method === "POST" && path === "/api/auth/google") return this.loginGoogle(await readJson(req));
+    if (method === "POST" && path === "/api/auth/login") return this.login(await readJson(req));
     if (method === "POST" && path === "/api/auth/logout") {
       const token = bearer(req);
       if (token) await this.store.deleteSession(token);
@@ -179,8 +172,9 @@ export class AccountApi {
     if (!session || accountId === null) throw new HttpError(401, "unauthorized", "session absente ou expirée");
 
     if (method === "GET" && path === "/api/characters") {
-      return { characters: await this.store.listCharacters(accountId) };
+      return { username: await this.store.accountName(accountId), characters: await this.store.listCharacters(accountId) };
     }
+    if (method === "POST" && path === "/api/auth/password") return this.changePassword(accountId, session, await readJson(req));
     if (method === "POST" && path === "/api/characters") return this.createCharacter(accountId, await readJson(req));
     const play = /^\/api\/characters\/(\d{1,15})\/token$/.exec(path);
     if (method === "POST" && play) {
@@ -191,25 +185,48 @@ export class AccountApi {
     throw new HttpError(404, "not_found", "route inconnue");
   }
 
-  private async loginGoogle(body: Record<string, unknown>): Promise<unknown> {
-    if (!this.verify) throw new HttpError(503, "google_disabled", "connexion Google non configurée sur ce serveur");
-    const credential = body.credential;
-    if (typeof credential !== "string" || credential.length === 0 || credential.length > 4096) {
-      throw new HttpError(400, "bad_request", "credential attendu");
+  private async login(body: Record<string, unknown>): Promise<unknown> {
+    const username = normalizeUsername(body.username);
+    const password = body.password;
+    if (typeof password !== "string" || password.length === 0 || password.length > PASSWORD_MAX * 4) {
+      throw new HttpError(400, "bad_request", "nom de compte et mot de passe attendus");
     }
-    const identity = await this.verify(credential);
-    if (!identity) throw new HttpError(401, "invalid_credential", "jeton Google refusé");
-    const accountId = await this.store.accountForIdentity(identity);
+    const record = username ? await this.store.findLogin(username) : null;
+    if (!record) {
+      // Même durée qu'une vraie vérification : le temps de réponse ne dit pas si le nom existe.
+      await verifyDummy(password);
+      throw new HttpError(401, "invalid_credentials", "nom de compte ou mot de passe incorrect");
+    }
+    if (record.lockedUntil && record.lockedUntil.getTime() > Date.now()) throw lockedError(record.lockedUntil);
+    if (!(await verifyPassword(record.passwordHash, password))) {
+      await this.store.recordLoginFailure(record.accountId, this.lockout.maxFailures, this.lockout.lockMs);
+      this.logger.info(`connexion refusée pour le compte ${record.accountId} (mauvais mot de passe)`);
+      throw new HttpError(401, "invalid_credentials", "nom de compte ou mot de passe incorrect");
+    }
+    await this.store.recordLoginSuccess(record.accountId);
     const expiresAt = new Date(Date.now() + this.sessionMs);
-    const session = await this.store.createSession(accountId, expiresAt);
+    const session = await this.store.createSession(record.accountId, expiresAt);
 
-    this.logger.info(`connexion Google du compte ${accountId}`);
+    this.logger.info(`connexion du compte ${record.accountId}`);
     return {
       session,
       expiresAt: expiresAt.toISOString(),
-      email: identity.email,
-      characters: await this.store.listCharacters(accountId),
+      username,
+      characters: await this.store.listCharacters(record.accountId),
     };
+  }
+
+  private async changePassword(accountId: number, session: string, body: Record<string, unknown>): Promise<unknown> {
+    const { current, next } = body;
+    if (typeof current !== "string" || current.length > PASSWORD_MAX * 4) throw new HttpError(400, "bad_request", "mot de passe actuel attendu");
+    const problem = passwordProblem(next);
+    if (problem) throw new HttpError(400, "weak_password", problem);
+    const hash = await this.store.passwordHashOf(accountId);
+    // 403 et non 401 : la session reste valide, seul le mot de passe actuel est faux.
+    if (!hash || !(await verifyPassword(hash, current))) throw new HttpError(403, "wrong_password", "mot de passe actuel incorrect");
+    await this.store.setPassword(accountId, await hashPassword(next as string), session);
+    this.logger.info(`mot de passe changé par le compte ${accountId}`);
+    return { ok: true };
   }
 
   private async createCharacter(accountId: number, body: Record<string, unknown>): Promise<unknown> {
@@ -240,6 +257,11 @@ export class AccountApi {
   private json(res: ServerResponse, status: number, body: unknown): void {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(body));
   }
+}
+
+function lockedError(until: Date): HttpError {
+  const minutes = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60_000));
+  return new HttpError(429, "account_locked", `trop d'essais : compte bloqué encore ${minutes} min`);
 }
 
 function bearer(req: IncomingMessage): string | null {
