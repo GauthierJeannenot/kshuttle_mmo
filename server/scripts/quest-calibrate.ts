@@ -2,22 +2,26 @@
  * Calibrage des quêtes journalières : pour chaque niveau de joueur (1 à 30), prend les types de
  * monstres par proximité de niveau, simule un joueur seul en auto-combat sur ce seul type pendant
  * `DAILY_QUESTS.minutes` et compte ses victoires (trois rôles), jusqu'à trouver 3 monstres faisables.
- * Équipement : celui du bot d'équilibrage (aucun avant 10, palier 2 de 10 à 19, palier 3 ensuite),
- * plus une réserve de potions de sa tranche, bues automatiquement sous 40 % de PV.
+ * Le bot joue comme un vrai joueur (niveau de métier compris, compétences apprises au fil des niveaux), pas comme le bot d'équilibrage : avant le niveau 10, seulement l'arme
+ * de départ de sa classe et aucune réserve de potions ; ensuite l'équipement de palier 2 (10 à 19) ou 3
+ * (20 et plus) et une réserve de potions de sa tranche, bues automatiquement sous 40 % de PV.
+ * Un monstre est retenu si les trois rôles en tuent assez ; victoires demandées : celles du rôle le plus lent,
+ * pour que la quête tienne en `minutes` pour tous.
+ * S'il y a moins de monstres faisables que de quêtes, il y a moins de quêtes ce jour-là (pas de quête allongée).
  * Trois classes de départ (archer, gardien, acolyte), attributs et compétences du bot d'équilibrage.
  * Niveaux calibrés : ceux des zones actuelles (1 à 30) ; au-delà, repli sur la proximité de niveau.
  * Écrit `src/content/quest-kills.ts`. Lancer : `npm run quest-calibrate`.
  */
 import { writeFileSync } from "node:fs";
-import { DAILY_QUESTS, type Attribute, type ItemDefId, type Job, type MonsterTypeId } from "../../shared/protocol.ts";
-import { addXp, createItem } from "../src/character.ts";
+import { baseClassOf, CURABLE_AILMENTS, DAILY_QUESTS, type Attribute, type ItemDefId, type Job, type MonsterTypeId } from "../../shared/protocol.ts";
+import { addJobXp, addXp, createItem, STARTER_WEAPON } from "../src/character.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
 import { botAllocate, botLearn, botBars, equipGear, jobCharacter } from "../test/sim-helpers.ts";
-import { TIER1_GEAR, TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
+import { TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
 
 const ROLES: Job[] = ["archer", "guardian", "support"];
 
@@ -27,10 +31,11 @@ function zoneOfType(type: MonsterTypeId) {
   return zoneFromDef(def);
 }
 
+/** Équipement d'un joueur de ce niveau : rien de plus que l'arme de départ avant 10. */
 function gearFor(level: number, build: Job): ItemDefId[] {
   if (level >= 20) return TIER3_GEAR[build];
   if (level >= 10) return TIER2_GEAR[build];
-  return TIER1_GEAR[build];
+  return [];
 }
 
 /** Dernier niveau calibré : le plus haut des zones de chasse actuelles (leurs monstres peuvent être plus bas). */
@@ -43,23 +48,40 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   const zone = zoneOfType(type);
   const world = new World(zone, { rng });
   const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
-  while (data.level < level) addXp(data, xpToNext(data.level) - data.xp);
+  data.equipment.weapon = createItem(STARTER_WEAPON[baseClassOf(role)]);
+  // Niveau de métier d'un vrai joueur : l'XP de métier gagnée en chassant vaut environ JOB_XP_RATIO × l'XP de base.
+  let baseXp = 0;
+  while (data.level < level) {
+    baseXp += xpToNext(data.level) - data.xp;
+    addXp(data, xpToNext(data.level) - data.xp);
+  }
   data.xp = 0;
+  addJobXp(data, Math.round(baseXp * JOB_XP_RATIO));
   data.hp = Number.MAX_SAFE_INTEGER;
   equipGear(data, gearFor(level, role));
-  data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : level >= 10 ? "mead_horn" : "mead_sip", { quantity: 999 }));
+  if (level >= 10) data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : "mead_horn", { quantity: 999 }));
   botAllocate(data);
   botLearn(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
-  world.setAutoConfig(p.id, { ...botBars(p.data), targets: [type], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" } });
+  const configure = () =>
+    world.setAutoConfig(p.id, { ...botBars(p.data), targets: [type], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" });
+  configure();
   let kills = 0;
   let lastLevel = p.data.level;
+  let lastJobLevel = p.data.jobs[p.data.job]?.level ?? 1;
   for (let i = 0; i < minutes * 60 * 20; i++) {
     if (lastLevel !== p.data.level) {
       lastLevel = p.data.level;
       const copy = structuredClone(p.data);
       for (const [a, n] of Object.entries(botAllocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
+    }
+    // Niveau de métier gagné en chassant : le bot dépense ses points de compétence et refait sa barre.
+    const jobLevel = p.data.jobs[p.data.job]?.level ?? 1;
+    if (jobLevel !== lastJobLevel) {
+      lastJobLevel = jobLevel;
+      for (const id of botLearn(structuredClone(p.data))) world.learn(p.id, id);
+      configure();
     }
     world.step();
     for (const ev of world.drainEvents()) if (ev.kind === "death" && ev.target !== p.id) kills++;
@@ -68,12 +90,15 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   return kills;
 }
 
+/** XP de métier gagnée par point d'XP de base en chassant (mesure du fil acolyte : métier 9 au niveau 12, 19 au niveau 25). */
+const JOB_XP_RATIO = 0.7;
+
 /** Un monstre est retenu si chaque rôle en tue au moins `MIN_KILLS` dans le temps visé (sinon : trop fort seul). */
 const MIN_KILLS = 10;
 
 /** Types de monstres par proximité de niveau avec `level` (à égalité : le plus faible). */
 function byCloseness(level: number): MonsterTypeId[] {
-  return [...MONSTER_TYPES].sort((a, b) => Math.abs(a.level - level) - Math.abs(b.level - level) || a.level - b.level).map((t) => t.id);
+  return MONSTER_TYPES.filter((t) => !t.mvp && !t.escort).sort((a, b) => Math.abs(a.level - level) - Math.abs(b.level - level) || a.level - b.level).map((t) => t.id);
 }
 
 const table: Record<number, Array<[MonsterTypeId, number]>> = {};
@@ -83,17 +108,15 @@ for (let level = 1; level <= LAST_LEVEL; level++) {
   for (const type of byCloseness(level)) {
     if (chosen.length >= DAILY_QUESTS.perDay) break;
     const counts = ROLES.map((r, i) => killsIn(level, type, r, DAILY_QUESTS.minutes, 11 + i));
-    if (Math.min(...counts) < MIN_KILLS) {
+    const slowest = Math.min(...counts);
+    if (slowest < MIN_KILLS) {
       parts.push(`${type} écarté (${counts.join("/")})`);
       continue;
     }
-    chosen.push([type, counts.reduce((a, b) => a + b, 0) / counts.length]);
+    chosen.push([type, slowest]);
     parts.push(`${type} (${counts.join("/")})`);
   }
-  // Moins de monstres faisables que de quêtes : chaque quête dure d'autant plus longtemps.
-  const scale = DAILY_QUESTS.perDay / chosen.length;
   table[level] = chosen
-    .map(([t, k]) => [t, Math.round(k * scale)] as [MonsterTypeId, number])
     .sort((a, b) => MONSTER_TYPES_BY_ID.get(a[0])!.level - MONSTER_TYPES_BY_ID.get(b[0])!.level);
   console.log(`niveau ${level} : ${table[level]!.map(([t, k]) => `${t} ${k}`).join(" · ")}   [${parts.join(" · ")}]`);
 }
@@ -105,9 +128,10 @@ writeFileSync(
   new URL("../src/content/quest-kills.ts", import.meta.url),
   `/**
  * Quêtes journalières par niveau du joueur quand elles sont données : types de monstres et victoires
- * demandées, pour environ \`DAILY_QUESTS.minutes\` d'auto-combat seul par quête (moyenne des trois classes).
- * Un monstre que l'un des rôles ne tue pas assez seul est écarté au profit du suivant par proximité de
- * niveau ; s'il reste moins de \`DAILY_QUESTS.perDay\` monstres, chaque quête est allongée d'autant.
+ * demandées, pour environ \`DAILY_QUESTS.minutes\` d'auto-combat seul par quête (rôle le plus lent, équipement
+ * d'un vrai joueur : arme de départ seule avant le niveau 10). Un monstre que l'un des rôles ne tue pas assez seul
+ * est écarté au profit du suivant par proximité de niveau ; s'il en reste moins que \`DAILY_QUESTS.perDay\`, il y a
+ * moins de quêtes ce jour-là.
  * Fichier généré par \`npm run quest-calibrate\` (scripts/quest-calibrate.ts) : ne pas modifier à la main.
  */
 
