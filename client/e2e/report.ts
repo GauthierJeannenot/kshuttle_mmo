@@ -16,7 +16,7 @@ if (reports.length === 0) {
   lines.push("Aucun rapport (les parcours n'ont pas démarré).");
 } else {
   lines.push(
-    "| Parcours | Build | Niveau | Durée (min) | Hors ville (min) | Victoires | Victoires/min | XP/min | Monnaie | Morts | Potions | PV min | Quêtes rendues |",
+    "| Parcours | Métier | Niveau | Durée (min) | Hors ville (min) | Victoires | Victoires/min | XP/min | Monnaie | Morts | Potions | PV min | Quêtes rendues |",
     "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
   );
   for (const r of reports) {

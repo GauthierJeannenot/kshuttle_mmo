@@ -13,8 +13,10 @@ import {
   type EntityId,
   type Element,
   type EquipSlot,
+  type Evolution,
   type ItemUid,
-  type Build,
+  type Job,
+  type SkillTree,
   type ServerMessage,
   type SkillId,
   type Vec2,
@@ -27,7 +29,7 @@ import { COMMAND_HELP, parseCommand } from "./commands";
 import { FocusController } from "./focus";
 import { bestPotion, checkBuy } from "./potions";
 import { REJECT_TEXT } from "./labels";
-import { barSkills, cooldownRemaining } from "./skills";
+import { barSkills, cooldownRemaining, learnedLevel, levelInfo } from "./skills";
 import { GameState, type GameStateHooks } from "./state";
 import { cleanChat, TokenBucket } from "./text";
 
@@ -148,7 +150,7 @@ export class GameSession {
   slotSkill(key: number): SkillId | null {
     const me = this.state.me;
     if (!me) return null;
-    return barSkills(this.state.skills, me.build)[key - 1]?.id ?? null;
+    return barSkills(this.state.skills, me)[key - 1]?.id ?? null;
   }
 
   /**
@@ -165,8 +167,15 @@ export class GameSession {
     const skill = s.skill(id);
     const me = s.me;
     if (!skill || !me) return "unknown";
-    if (me.level < skill.unlockLevel) {
-      s.notify("rejected", `${skill.name} : niveau ${skill.unlockLevel} requis`, now);
+    const level = learnedLevel(me, skill);
+    if (level === 0 || skill.target === "passive") {
+      s.notify("rejected", `${skill.name} : ${level === 0 ? "pas encore apprise" : "passive"}`, now);
+      return "locked";
+    }
+    // Barre unique (Ragnarok 3) : seulement la barre et la liste de soutien.
+    const { skillOrder, supportOrder } = me.autoCombat.config;
+    if (!skill.basic && !skillOrder.includes(id) && !(supportOrder ?? []).includes(id)) {
+      s.notify("rejected", `${skill.name} : ${REJECT_TEXT.not_on_bar.toLowerCase()}`, now);
       return "locked";
     }
     if (s.you && s.isDead(s.you)) {
@@ -178,12 +187,28 @@ export class GameSession {
       s.notify("rejected", `${skill.name} : ${REJECT_TEXT.cooldown.toLowerCase()}`, now);
       return "cooldown";
     }
-    const target = this.skillTarget(skill.target, skill.range);
+    const target = this.skillTarget(skill.target, levelInfo(skill, level).range);
     if (target === undefined) {
       s.notify("rejected", `${skill.name} : aucun monstre à portée`, now);
       return "no_target";
     }
     return this.send({ t: "use_skill", skill: id, target }) ? "sent" : "offline";
+  }
+
+  /** Bouton de soutien : le serveur lance à la suite les renforts de la liste de soutien. */
+  useSupport(now = this.now): SkillUseResult {
+    const s = this.state;
+    const me = s.me;
+    if (!me) return "unknown";
+    if ((me.autoCombat.config.supportOrder ?? []).length === 0) {
+      s.notify("rejected", "Soutien : liste vide (réglages de l'auto-combat)", now);
+      return "locked";
+    }
+    if (s.you && s.isDead(s.you)) {
+      s.notify("rejected", REJECT_TEXT.dead, now);
+      return "dead";
+    }
+    return this.send({ t: "use_support" }) ? "sent" : "offline";
   }
 
   /** Cible d'une compétence ; `undefined` = aucune cible possible (rien n'est envoyé). */
@@ -368,15 +393,33 @@ export class GameSession {
     return result;
   }
 
-  /** Change de build (et donc de rôle, avec son préréglage complet). Refusé localement en combat. */
-  setBuild(build: Build, now = this.now): boolean {
+  /** Change de classe (préréglage complet de la classe). Refusé localement en combat. */
+  setJob(job: Job, now = this.now): boolean {
     const me = this.state.me;
-    if (!me || me.build === build) return false;
-    if (me.inCombat) {
-      this.state.notify("rejected", REJECT_TEXT.in_combat, now);
-      return false;
-    }
-    return this.send({ t: "set_build", build });
+    if (!me || me.job === job) return false;
+    if (me.inCombat) return this.localReject("in_combat", now, false);
+    return this.send({ t: "set_job", job });
+  }
+
+  /** Évolue vers `job` (classe de départ au métier maximal). Refusé localement en combat. */
+  evolve(job: Evolution, now = this.now): boolean {
+    const me = this.state.me;
+    if (!me) return false;
+    if (me.inCombat) return this.localReject("in_combat", now, false);
+    return this.send({ t: "evolve", job });
+  }
+
+  /** Monte une compétence d'un niveau (1 point de son arbre). */
+  learnSkill(skill: SkillId): boolean {
+    return this.send({ t: "learn_skill", skill });
+  }
+
+  /** Remet un arbre à zéro (gratuit, hors combat). */
+  resetSkills(tree: SkillTree, now = this.now): boolean {
+    const me = this.state.me;
+    if (!me) return false;
+    if (me.inCombat) return this.localReject("in_combat", now, false);
+    return this.send({ t: "reset_skills", tree });
   }
 
   /** Monte un attribut de `amount` crans (coût croissant de Ragnarok). Refusé localement si impossible. */

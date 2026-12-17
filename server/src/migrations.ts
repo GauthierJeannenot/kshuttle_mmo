@@ -112,6 +112,61 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 7,
+    name: "métiers : niveaux de métier et compétences apprises",
+    // jobs : { "<job>": { level, xp } } ; skills (classe active) et presets.<job>.skills : { base, evolution }
+    // ({ "<skill>": niveau }). build porte désormais la classe active, role sa classe de départ.
+    // jobs = {} : personnage d'avant le contrat 2.11, converti au chargement (build → évolution du même nom).
+    sql: `
+      ALTER TABLE characters ADD COLUMN jobs JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE characters ADD COLUMN skills JSONB NOT NULL DEFAULT '{}'::jsonb;
+    `,
+  },
+  {
+    version: 8,
+    name: "comptes Google : remise à zéro des personnages",
+    // Choix de Gauthier (16/12/2026) : le passage aux comptes repart d'une base vide, les personnages
+    // anonymes d'avant sont supprimés. Un compte = une identité Google (sub) ; ses sessions (jeton haché,
+    // 30 jours) et les jetons de jeu de ses personnages (envoyés dans hello.token) meurent avec elles.
+    // characters.account_id reste NULL pour les personnages du mode invité (tests uniquement).
+    sql: `
+      TRUNCATE items, characters RESTART IDENTITY CASCADE;
+
+      CREATE TABLE accounts (
+        id            BIGSERIAL PRIMARY KEY,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_login_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE account_identities (
+        provider    TEXT NOT NULL,
+        subject     TEXT NOT NULL,
+        account_id  BIGINT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        email       TEXT,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (provider, subject)
+      );
+
+      CREATE TABLE account_sessions (
+        token_hash  TEXT PRIMARY KEY,
+        account_id  BIGINT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at  TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX account_sessions_account_idx ON account_sessions (account_id);
+
+      ALTER TABLE characters ADD COLUMN account_id BIGINT REFERENCES accounts(id) ON DELETE CASCADE;
+      CREATE INDEX characters_account_idx ON characters (account_id);
+
+      CREATE TABLE character_tokens (
+        token_hash    TEXT PRIMARY KEY,
+        character_id  BIGINT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+        session_hash  TEXT NOT NULL REFERENCES account_sessions(token_hash) ON DELETE CASCADE
+      );
+      CREATE INDEX character_tokens_session_idx ON character_tokens (session_hash);
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

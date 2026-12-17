@@ -12,14 +12,15 @@ import {
   FORGE_STAR_ATK,
   REFINE,
   type Affix,
-  type Build,
+  type Job,
   type Element,
   type EquipInfo,
   type ItemDefId,
   type ItemInstance,
   type Rarity,
   type StatKey,
-  BUILD_WEAPONS,
+  JOB_WEAPONS,
+  type StatusAilment,
 } from "../../shared/protocol.ts";
 import { ITEMS_BY_ID, equipmentDef, type EquipmentDef, type SoulDef } from "./content/items.ts";
 import { baseMaterials, type RecipeDef } from "./content/recipes.ts";
@@ -106,7 +107,7 @@ export function bestRarity(affixes: Affix[]): Rarity {
 export function equipmentInstance(def: EquipmentDef, state: EquipState, uid: string): ItemInstance {
   const equip: EquipInfo = {
     locations: [...def.locations],
-    builds: [...def.builds],
+    jobs: [...def.jobs],
     minLevel: def.minLevel,
     tier: def.tier,
     bonus: { ...def.bonus },
@@ -152,10 +153,10 @@ export function freshState(def: EquipmentDef, slotted: boolean): EquipState {
 // Port
 // ---------------------------------------------------------------------------
 
-/** Le build peut-il porter l'objet (liste de builds et type d'arme) ? */
-export function buildCanWear(def: EquipmentDef, build: Build): boolean {
-  if (!def.builds.includes(build)) return false;
-  if (def.weapon && !BUILD_WEAPONS[build].includes(def.weapon.type)) return false;
+/** La classe peut-elle porter l'objet (liste de classes et type d'arme) ? */
+export function jobCanWear(def: EquipmentDef, job: Job): boolean {
+  if (!def.jobs.includes(job)) return false;
+  if (def.weapon && !JOB_WEAPONS[job].includes(def.weapon.type)) return false;
   return true;
 }
 
@@ -232,11 +233,26 @@ export function rollAffix(def: EquipmentDef, taken: readonly StatKey[], dex: num
   return { stat, value, rarity };
 }
 
-/** « Forger un affixe » : en ajoute un s'il reste de la place, sinon re-tire tous les affixes. */
-export function forgeAffixes(def: EquipmentDef, affixes: readonly Affix[], dex: number, luk: number, rng: Rng): Affix[] {
-  if (affixes.length < AFFIXES.max) return [...affixes.map((a) => ({ ...a })), rollAffix(def, affixes.map((a) => a.stat), dex, luk, rng)];
+/** Un objet ne passe qu'une fois à la forge d'affixes (règle de Gauthier, 16/12) : sans affixe, il le peut encore. */
+export function canForgeAffixes(affixes: readonly Affix[]): boolean {
+  return affixes.length === 0;
+}
+
+/** Nombre d'affixes d'un passage à la forge : 1 à `AFFIXES.max`, selon `AFFIXES.countWeights`. */
+export function rollAffixCount(rng: Rng): number {
+  let x = rng() * 100;
+  for (let i = 0; i < AFFIXES.countWeights.length; i++) {
+    x -= AFFIXES.countWeights[i]!;
+    if (x < 0) return i + 1;
+  }
+  return 1;
+}
+
+/** « Forger les affixes » : tire de 1 à `AFFIXES.max` affixes d'un coup, sur des statistiques distinctes. */
+export function forgeAffixes(def: EquipmentDef, dex: number, luk: number, rng: Rng): Affix[] {
   const out: Affix[] = [];
-  for (let i = 0; i < AFFIXES.max; i++) out.push(rollAffix(def, out.map((a) => a.stat), dex, luk, rng));
+  const count = rollAffixCount(rng);
+  for (let i = 0; i < count; i++) out.push(rollAffix(def, out.map((a) => a.stat), dex, luk, rng));
   return out;
 }
 
@@ -260,17 +276,26 @@ export function soulFits(soul: SoulDef, def: EquipmentDef): boolean {
  * Chance de réussite d'une fabrication, en %, sans le dé (forge de Ragnarok, sans niveau de classe ni
  * compétences de forgeron, remplacés par une maîtrise fixe de 25) : `25 + 0,2 × niveau + 0,1 × (DEX + CHA)
  * + bonus` ; bonus = {40, 20, 10} selon le niveau d'arme, ou {40, 20, 10, 0} selon le palier d'une armure ;
- * −25 avec une pierre élémentaire, −15 par éclat d'étoile.
+ * −25 avec une pierre élémentaire, −15 par éclat d'étoile. `skillPct` : compétences de fabrication (contrat 2.11).
  */
-export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0, element = false): number {
+export function craftBaseChance(def: EquipmentDef, level: number, dex: number, luk: number, stars = 0, element = false, skillPct = 0): number {
   const bonus = def.weapon ? [0, 40, 20, 10][def.weapon.level]! : [0, 40, 20, 10, 0][def.tier]!;
-  return 25 + 0.2 * level + 0.1 * (dex + luk) + bonus - 15 * stars - (element ? 25 : 0);
+  return 25 + 0.2 * level + 0.1 * (dex + luk) + bonus - 15 * stars - (element ? 25 : 0) + skillPct;
 }
 
 /** Chance réelle d'une tentative (dé de 1 à 10 compris), bornée à 1–100. */
-export function rollCraftChance(def: EquipmentDef, level: number, dex: number, luk: number, stars: number, element: boolean, rng: Rng): number {
+export function rollCraftChance(
+  def: EquipmentDef,
+  level: number,
+  dex: number,
+  luk: number,
+  stars: number,
+  element: boolean,
+  rng: Rng,
+  skillPct = 0,
+): number {
   const die = 1 + Math.floor(rng() * 10);
-  return Math.min(100, Math.max(1, Math.round(craftBaseChance(def, level, dex, luk, stars, element) + die)));
+  return Math.min(100, Math.max(1, Math.round(craftBaseChance(def, level, dex, luk, stars, element, skillPct) + die)));
 }
 
 /**
@@ -298,10 +323,14 @@ export interface WornSoulEffects {
   reduceFromRace: Record<string, number>;
   reduceFromElement: Record<string, number>;
   grantSkills: Array<{ skill: string; level: number }>;
+  /** Réduction de chance de subir chaque état, en % (contrat 2.12). */
+  resist: Partial<Record<StatusAilment, number>>;
+  /** États infligés en attaquant ou à l'attaquant quand on est frappé (contrat 2.12). */
+  inflict: Array<{ ailment: StatusAilment; chancePct: number; on: "attack" | "hit_taken" }>;
 }
 
 export function wornSoulEffects(items: readonly ItemInstance[]): WornSoulEffects {
-  const out: WornSoulEffects = { hpRegenPct: 0, slowImmune: false, damageVsRace: {}, damageVsElement: {}, reduceFromRace: {}, reduceFromElement: {}, grantSkills: [] };
+  const out: WornSoulEffects = { hpRegenPct: 0, slowImmune: false, damageVsRace: {}, damageVsElement: {}, reduceFromRace: {}, reduceFromElement: {}, grantSkills: [], resist: {}, inflict: [] };
   const add = (into: Record<string, number>, from?: Record<string, number>) => {
     for (const [k, v] of Object.entries(from ?? {})) into[k] = (into[k] ?? 0) + v;
   };
@@ -317,6 +346,8 @@ export function wornSoulEffects(items: readonly ItemInstance[]): WornSoulEffects
       add(out.reduceFromRace, e.reduceFromRace);
       add(out.reduceFromElement, e.reduceFromElement);
       if (e.grantSkill) out.grantSkills.push({ ...e.grantSkill });
+      if (e.resist) out.resist[e.resist.ailment] = (out.resist[e.resist.ailment] ?? 0) + e.resist.pct;
+      if (e.inflict) out.inflict.push({ ...e.inflict });
     }
   }
   return out;

@@ -3,19 +3,78 @@
  */
 
 import { WebSocket } from "ws";
-import type { ClientMessage, ServerMessage } from "../../shared/protocol.ts";
-import type { CharacterData } from "../src/character.ts";
+import { baseClassOf, isEvolution, MAX_JOB_LEVEL, type ClientMessage, type Evolution, type Job, type ServerMessage, type Vec2 } from "../../shared/protocol.ts";
+import { computeStats, createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
+import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
+import type { AccountStore, CharacterSummary, VerifiedIdentity } from "../src/accounts.ts";
 import { generateToken, hashToken, type CharacterRecord, type CharacterStore } from "../src/persistence.ts";
 
 /** Stockage en mémoire, réservé aux tests (le serveur réel exige PostgreSQL). */
-export class MemoryCharacterStore implements CharacterStore {
+export class MemoryCharacterStore implements CharacterStore, AccountStore {
   private nextId = 1;
   readonly rows = new Map<string, CharacterRecord>();
   saves = 0;
 
   async findByToken(token: string): Promise<CharacterRecord | null> {
+    const play = this.playTokens.get(hashToken(token));
+    if (play) {
+      const account = this.sessions.get(play.session);
+      const r = this.byId(play.characterId);
+      return account && account.expiresAt > new Date() && r && this.owner.get(r.id) === account.accountId ? structuredClone(r) : null;
+    }
     const r = this.rows.get(hashToken(token));
-    return r ? structuredClone(r) : null;
+    return r && !this.owner.has(r.id) ? structuredClone(r) : null;
+  }
+
+  // --- Comptes ---------------------------------------------------------------
+  private nextAccount = 1;
+  readonly identities = new Map<string, number>();
+  readonly sessions = new Map<string, { accountId: number; expiresAt: Date }>();
+  readonly owner = new Map<number, number>();
+  readonly playTokens = new Map<string, { characterId: number; session: string }>();
+
+  async accountForIdentity(identity: VerifiedIdentity): Promise<number> {
+    const key = `${identity.provider}:${identity.subject}`;
+    let id = this.identities.get(key);
+    if (id === undefined) this.identities.set(key, (id = this.nextAccount++));
+    return id;
+  }
+
+  async createSession(accountId: number, expiresAt: Date): Promise<string> {
+    const token = generateToken();
+    this.sessions.set(hashToken(token), { accountId, expiresAt });
+    return token;
+  }
+
+  async findSession(token: string): Promise<number | null> {
+    const s = this.sessions.get(hashToken(token));
+    return s && s.expiresAt > new Date() ? s.accountId : null;
+  }
+
+  async deleteSession(token: string): Promise<void> {
+    const h = hashToken(token);
+    this.sessions.delete(h);
+    for (const [k, v] of this.playTokens) if (v.session === h) this.playTokens.delete(k);
+  }
+
+  async listCharacters(accountId: number): Promise<CharacterSummary[]> {
+    return [...this.rows.values()]
+      .filter((r) => this.owner.get(r.id) === accountId)
+      .map((r) => ({ id: r.id, name: r.name, level: r.data.level, job: r.data.job, zone: r.data.zone }));
+  }
+
+  async createForAccount(accountId: number, name: string, data: CharacterData, max: number): Promise<number | null> {
+    if ((await this.listCharacters(accountId)).length >= max) return null;
+    const { record } = await this.create(name, data);
+    this.owner.set(record.id, accountId);
+    return record.id;
+  }
+
+  async issuePlayToken(sessionToken: string, accountId: number, characterId: number): Promise<string | null> {
+    if (this.owner.get(characterId) !== accountId) return null;
+    const token = generateToken();
+    this.playTokens.set(hashToken(token), { characterId, session: hashToken(sessionToken) });
+    return token;
   }
 
   async create(name: string, data: CharacterData): Promise<{ record: CharacterRecord; token: string }> {
@@ -125,3 +184,21 @@ export const is =
   <K extends ServerMessage["t"]>(t: K) =>
   (m: ServerMessage): m is Extract<ServerMessage, { t: K }> =>
     m.t === t;
+
+/**
+ * Personnage de test d'une classe donnée, avec l'arme de départ de sa classe et des compétences apprises d'office.
+ * Une évolution part de sa classe de départ au métier maximal.
+ */
+export function jobData(zone: string, pos: Vec2, job: Job, skills: Record<string, number> = {}): CharacterData {
+  const data = newCharacterData(zone, pos, baseClassOf(job));
+  if (isEvolution(job)) {
+    data.jobs[baseClassOf(job)] = { level: MAX_JOB_LEVEL, xp: 0 };
+    evolve(data, job as Evolution);
+  }
+  for (const [skill, lv] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, job)!][skill] = lv;
+  // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).
+  Object.assign(data.autoCombat.config, normalizeBars(Object.keys(skills), []));
+  data.equipment.weapon = createItem(STARTER_WEAPON[baseClassOf(job)]);
+  data.hp = computeStats(data).derived.maxHp;
+  return data;
+}

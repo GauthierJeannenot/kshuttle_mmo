@@ -3,10 +3,10 @@
  * de l'itémisation (contrat 2.9 : dix emplacements, raffinage, affixes, âmes, recyclage).
  */
 import {
-  BUILD_WEAPONS,
+  JOB_WEAPONS,
   REFINE,
   TWO_HANDED,
-  type Build,
+  type Job,
   type EquipSlot,
   type ItemInstance,
   type Recipe,
@@ -14,7 +14,7 @@ import {
   type StatKey,
 } from "../../../shared/protocol";
 import { ELEMENT_NAMES } from "./monster-traits";
-import { BUILD_LABELS, formatStat, LOCATION_LABELS, RARITY_LABELS, RARITY_RANK, SLOT_ORDER, STAT_ORDER, WEAPON_TYPE_LABELS } from "./labels";
+import { formatStat, JOB_LABELS, LOCATION_LABELS, RARITY_LABELS, RARITY_RANK, SLOT_ORDER, STAT_ORDER, WEAPON_TYPE_LABELS } from "./labels";
 
 const KIND_ORDER: Record<ItemInstance["kind"], number> = { equipment: 0, consumable: 1, material: 2, soul: 3 };
 
@@ -32,12 +32,12 @@ export function isEquippable(item: ItemInstance): item is ItemInstance & { equip
   return item.kind === "equipment" && !!item.equip && item.equip.locations.length > 0;
 }
 
-/** Le build peut-il porter l'objet (liste de builds, type d'arme) ? Le niveau est vérifié à part. */
-export function buildCanWear(item: ItemInstance, build: Build): boolean {
+/** La classe peut-elle porter l'objet (liste de classes, type d'arme) ? Le niveau est vérifié à part. */
+export function jobCanWear(item: ItemInstance, job: Job): boolean {
   const e = item.equip;
   if (!e) return false;
-  if (!e.builds.includes(build)) return false;
-  return !e.weapon || BUILD_WEAPONS[build].includes(e.weapon.type);
+  if (!e.jobs.includes(job)) return false;
+  return !e.weapon || JOB_WEAPONS[job].includes(e.weapon.type);
 }
 
 /**
@@ -111,7 +111,7 @@ export function itemLines(item: ItemInstance): string[] {
     lines.push(`Total : ${formatStats(e.total) || "—"}`);
     for (const a of e.affixes) lines.push(`Affixe ${RARITY_LABELS[a.rarity].toLowerCase()} : ${formatStat(a.stat, a.value)}`);
     if (e.souls.length > 0) lines.push(`Âmes : ${e.souls.map((s) => s?.name ?? "emplacement libre").join(", ")}`);
-    lines.push(`Niveau ${e.minLevel} · ${e.builds.map((b) => BUILD_LABELS[b]).join(", ")}`);
+    lines.push(`Niveau ${e.minLevel} · ${jobsText(e.jobs)}`);
   }
   if (item.soul) lines.push(`S'enchâsse : ${LOCATION_LABELS[item.soul.location]}`);
   if (item.description && !item.soul) lines.push(item.description);
@@ -160,6 +160,11 @@ export function fittingSouls(items: readonly ItemInstance[], item: ItemInstance)
   return items.filter((s) => s.kind === "soul" && soulFits(s, item));
 }
 
+/** Un objet ne passe qu'une fois à la forge d'affixes : possible tant qu'il n'en a aucun. */
+export function canForgeAffixes(item: ItemInstance): boolean {
+  return !!item.equip && item.equip.affixes.length === 0;
+}
+
 // ---------------------------------------------------------------------------
 // Fabrication
 // ---------------------------------------------------------------------------
@@ -177,9 +182,15 @@ export function missingMaterials(recipe: Recipe, items: readonly ItemInstance[])
 }
 
 /** Recettes à afficher pour un build : celles de ses objets, version ordinaire avant la version à emplacements. */
-export function recipesForBuild(recipes: readonly Recipe[], build: Build | null): Recipe[] {
+/** Classes qui portent un objet, en texte court (« toutes les classes » si aucune n'est exclue). */
+export function jobsText(jobs: readonly Job[]): string {
+  if (jobs.length >= Object.keys(JOB_WEAPONS).length) return "toutes les classes";
+  return jobs.map((j) => JOB_LABELS[j]).join(", ");
+}
+
+export function recipesForJob(recipes: readonly Recipe[], job: Job | null): Recipe[] {
   return recipes
-    .filter((r) => !build || buildCanWear(r.item, build))
+    .filter((r) => !job || jobCanWear(r.item, job))
     .sort((a, b) => a.minLevel - b.minLevel || a.item.name.localeCompare(b.item.name, "fr") || Number(a.slotted) - Number(b.slotted));
 }
 

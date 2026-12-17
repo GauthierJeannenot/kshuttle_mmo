@@ -95,6 +95,8 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DB_URL }}
           PORT: "8080"
+          # Le test de fumée joue sans compte Google : mode invité réservé aux tests.
+          ALLOW_GUESTS: "1"
         run: |
           nohup npx tsx src/main.ts > server.log 2>&1 &
           # Attendre que le serveur écoute (migrations comprises), 30 s au plus.
@@ -171,10 +173,15 @@ jobs:
         run: |
           cp deploy/.env.example deploy/.env
           sed -i -e 's/^DOMAIN=.*/DOMAIN=localhost/' -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' deploy/.env
+          # Le test de fumée joue sans compte Google.
+          echo "ALLOW_GUESTS=1" >> deploy/.env
       - name: Construire et démarrer la pile
         run: $COMPOSE up -d --build --wait --wait-timeout 120
       - name: Le client est servi en HTTPS
-        run: curl -fsSk https://localhost/ | grep -q '<html'
+        # Caddy peut encore préparer son certificat local juste après `up --wait` : quelques essais.
+        run: curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/ | grep -q '<html'
+      - name: L'API des comptes répond à travers Caddy
+        run: curl -fsSk --retry 5 --retry-delay 2 --retry-all-errors https://localhost/api/config | grep -q '"maxCharacters"'
       - name: Test de fumée à travers Caddy (wss://localhost/ws)
         working-directory: client
         env:

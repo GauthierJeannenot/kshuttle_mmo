@@ -10,7 +10,7 @@
  * Valeur de référence (`value`) : prix de Ragnarok ÷ 20 (1 ◉ ≈ 20 zénys) ; le recyclage en rend la moitié.
  */
 
-import type { Build, EquipLocation, ItemDefId, ItemInstance, Rarity, StatKey, WeaponType } from "../../../shared/protocol.ts";
+import { JOB_WEAPONS, JOBS, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type StatusAilment, type WeaponType } from "../../../shared/protocol.ts";
 
 interface BaseDef {
   id: ItemDefId;
@@ -27,7 +27,7 @@ export interface MaterialDef extends BaseDef {
 
 /**
  * Effet d'une âme, repris de la carte Ragnarok du monstre modèle. Les effets qui dépendent de la race ou de
- * l'élément des monstres (contrat 2.8), des effets d'état (2.11) ou des compétences (2.10) sont décrits ici
+ * l'élément des monstres (contrat 2.8), des effets d'état (2.12) ou des compétences (2.11) sont décrits ici
  * et appliqués par la simulation quand ces systèmes existent.
  */
 export interface SoulEffect {
@@ -47,9 +47,9 @@ export interface SoulEffect {
   /** Compétence connue tant que l'âme est portée. */
   grantSkill?: { skill: string; level: number };
   /** Chance d'infliger un état en attaquant (`attack`) ou à l'attaquant quand on est frappé (`hit_taken`), en %. */
-  inflict?: { ailment: string; chancePct: number; on: "attack" | "hit_taken" };
+  inflict?: { ailment: StatusAilment; chancePct: number; on: "attack" | "hit_taken" };
   /** Réduction de la chance de subir un état, en %. */
-  resist?: { ailment: string; pct: number };
+  resist?: { ailment: StatusAilment; pct: number };
 }
 
 export interface SoulDef extends BaseDef {
@@ -64,7 +64,7 @@ export interface SoulDef extends BaseDef {
 export interface EquipmentDef extends BaseDef {
   kind: "equipment";
   locations: EquipLocation[];
-  builds: readonly Build[];
+  jobs: readonly Job[];
   minLevel: number;
   /** Palier 1 à 4 (Járnviðr bas, Járnviðr haut, Hrímheiðr, Niðafjöll). */
   tier: 1 | 2 | 3 | 4;
@@ -77,13 +77,17 @@ export interface EquipmentDef extends BaseDef {
   slots: number;
 }
 
-/** Potion de soin : rend `heal` PV d'un coup. Recharge commune à toutes les potions. */
+/**
+ * Potion : rend `heal` PV d'un coup et soigne les états `cures` (contrat 2.12). Recharge commune à toutes les potions.
+ */
 export interface ConsumableDef extends BaseDef {
   kind: "consumable";
   rarity: Rarity;
   heal: number;
   /** Niveau requis pour la boire. */
   minLevel: number;
+  /** États soignés (potions d'état de Ragnarok). */
+  cures?: StatusAilment[];
 }
 
 export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
@@ -94,24 +98,41 @@ export const POTION_COOLDOWN_MS = 10_000;
 /** Texte d'aide d'un consommable, affiché dans la boutique et l'inventaire. */
 export function consumableDescription(def: ConsumableDef): string {
   const level = def.minLevel > 1 ? ` Niveau ${def.minLevel} requis.` : "";
-  return `Rend ${def.heal} PV.${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
+  const parts: string[] = [];
+  if (def.heal > 0) parts.push(`Rend ${def.heal} PV.`);
+  if (def.cures?.length) parts.push(`Soigne : ${def.cures.map((a) => CURE_NAMES[a]).join(", ")}.`);
+  return `${parts.join(" ")}${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
 }
+
+const CURE_NAMES: Partial<Record<StatusAilment, string>> = {
+  poison: "poison",
+  silence: "silence",
+  blind: "cécité",
+  confusion: "confusion",
+  curse: "malédiction",
+};
 
 /** Zone d'un palier : 1 et 2 → Járnviðr, 3 → Hrímheiðr, 4 → Niðafjöll. */
 export function tierZone(tier: number): 1 | 2 | 3 {
   return tier <= 2 ? 1 : tier === 3 ? 2 : 3;
 }
 
-const ALL: readonly Build[] = ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"];
-/** Armures lourdes : Rempart, Fils du tonnerre, Valkyrie. */
-const PLATE: readonly Build[] = ["bulwark", "thunder", "valkyrie"];
-/** Lanceurs de sorts : Runiste, Völva. */
-const CASTERS: readonly Build[] = ["runecaster", "volva"];
-/** Porteurs de bouclier possibles (tous sauf le Chasseur, à l'arc). */
-const SHIELDS: readonly Build[] = ["bulwark", "thunder", "runecaster", "volva", "valkyrie"];
-const SWORD_SPEAR: readonly Build[] = ["bulwark", "valkyrie"];
-const MACE: readonly Build[] = ["thunder", "volva"];
-const STAFF: readonly Build[] = ["runecaster", "volva"];
+const ALL: readonly Job[] = JOBS;
+/** Armures lourdes : lignée du gardien, Valkyrie, lignée du marchand. */
+const PLATE: readonly Job[] = ["guardian", "bulwark", "thunder", "valkyrie", "merchant", "smith", "alchemist"];
+/** Lanceurs de sorts : lignées du mage et du soutien. */
+const CASTERS: readonly Job[] = ["mage", "runecaster", "vitki", "support", "volva", "valkyrie"];
+/** Armures légères : lignées de l'archer et du voleur. */
+const LIGHT: readonly Job[] = ["archer", "hunter", "skald", "thief", "shadowblade", "vargr"];
+/** Porteurs de bouclier : tous sauf la lignée de l'archer (arcs à deux mains). */
+const SHIELDS: readonly Job[] = JOBS.filter((j) => !["archer", "hunter", "skald"].includes(j));
+/** Tous sauf les lanceurs de sorts. */
+const NON_CASTERS: readonly Job[] = JOBS.filter((j) => !["mage", "runecaster", "vitki"].includes(j));
+
+/** Classes qui manient ce type d'arme (`JOB_WEAPONS`). */
+function wielders(type: WeaponType): Job[] {
+  return JOBS.filter((j) => JOB_WEAPONS[j].includes(type));
+}
 
 function weapon(
   id: string,
@@ -120,12 +141,12 @@ function weapon(
   level: 1 | 2 | 3,
   minLevel: number,
   atk: number,
-  builds: readonly Build[],
   value: number,
   bonus: Partial<Record<StatKey, number>> = {},
 ): EquipmentDef {
   const tier = minLevel < 5 ? 1 : minLevel < 10 ? 2 : minLevel < 20 ? 3 : 4;
-  return { id, name, kind: "equipment", locations: ["weapon"], builds, minLevel, tier, bonus, weapon: { type, level, atk }, slots: [0, 3, 2, 1][level]!, value };
+  const jobs = wielders(type);
+  return { id, name, kind: "equipment", locations: ["weapon"], jobs, minLevel, tier, bonus, weapon: { type, level, atk }, slots: [0, 3, 2, 1][level]!, value };
 }
 
 function gear(
@@ -134,13 +155,13 @@ function gear(
   locations: EquipLocation[],
   minLevel: number,
   def: number,
-  builds: readonly Build[],
+  jobs: readonly Job[],
   value: number,
   slots: number,
   bonus: Partial<Record<StatKey, number>> = {},
 ): EquipmentDef {
   const tier = minLevel < 5 ? 1 : minLevel < 10 ? 2 : minLevel < 20 ? 3 : 4;
-  return { id, name, kind: "equipment", locations, builds, minLevel, tier, bonus, def: def || undefined, slots, value };
+  return { id, name, kind: "equipment", locations, jobs, minLevel, tier, bonus, def: def || undefined, slots, value };
 }
 
 export const ITEMS: ItemDef[] = [
@@ -176,50 +197,65 @@ export const ITEMS: ItemDef[] = [
 
   // --- Armes (Ragnarok : ATK d'arme, niveau d'arme, niveau requis) -----------
   // Armes de niveau 1 : niveau requis ramené à 1 (Ragnarok : 2 à 4, mais on y joue d'abord en novice ;
-  // ici le build est choisi dès le niveau 1).
-  weapon("ash_blade", "Lame de frêne", "sword_1h", 1, 1, 25, SWORD_SPEAR, 5), // Sword [3]
-  weapon("jarnvidr_glaive", "Glaive de Járnviðr", "sword_1h", 1, 1, 39, SWORD_SPEAR, 75), // Falchion [3]
-  weapon("barrow_runesword", "Épée runique du tertre", "sword_1h", 2, 14, 85, SWORD_SPEAR, 850), // Scimitar [2]
-  weapon("black_iron_blade", "Lame de fer noir", "sword_1h", 3, 27, 130, SWORD_SPEAR, 2550), // Tsurugi [1]
-  weapon("ironwood_spear", "Lance de bois-de-fer", "spear_1h", 1, 1, 44, SWORD_SPEAR, 85), // Spear [3]
-  weapon("rime_pike", "Pique de givre", "spear_1h", 2, 18, 80, SWORD_SPEAR, 600), // entre Pike et Partizan [2]
-  weapon("dvergr_lance", "Lance de dvergr", "spear_1h", 3, 27, 125, SWORD_SPEAR, 2200), // Glaive/Partizan [1]
-  weapon("oak_cudgel", "Gourdin de chêne", "mace", 1, 1, 37, MACE, 80), // Mace [3]
-  weapon("cairn_flail", "Fléau des cairns", "mace", 2, 14, 69, MACE, 800), // Flail [2]
-  weapon("dvergr_hammer", "Marteau de dvergr", "mace", 3, 27, 110, MACE, 2050), // Morning Star [1]
-  weapon("boarding_axe", "Hache d'abordage", "axe_2h", 1, 1, 80, ["thunder"], 270), // Battle Axe [3]
-  weapon("rime_axe", "Hache de givre", "axe_2h", 2, 16, 120, ["thunder"], 775), // Hammer [2]
-  weapon("troll_greataxe", "Grande hache du troll", "axe_2h", 3, 28, 155, ["thunder"], 1700), // Buster [1]
-  weapon("ash_bow", "Arc de frêne", "bow", 1, 1, 29, ["hunter"], 125), // Composite Bow [3]
-  weapon("moor_greatbow", "Grand arc de la lande", "bow", 2, 18, 50, ["hunter"], 500, { dex: 1 }), // Great Bow [2]
-  weapon("ullr_bow", "Arc d'Ullr", "bow", 3, 28, 100, ["hunter"], 2100), // Kakkung [1]
-  weapon("seidr_wand", "Baguette de seiðr", "staff", 1, 1, 15, STAFF, 3, { matkPct: 15 }), // Rod [3]
-  weapon("cairn_staff", "Bâton de cairn", "staff", 2, 12, 40, STAFF, 475, { int: 2, matkPct: 15 }), // Staff [2]
-  weapon("ember_rod", "Sceptre de braise", "staff", 3, 24, 60, STAFF, 2250, { int: 3, matkPct: 15 }), // Arc Wand [1]
+  // ici la classe est choisie dès le niveau 1). Les classes qui les portent se déduisent de `JOB_WEAPONS`.
+  weapon("ash_blade", "Lame de frêne", "sword_1h", 1, 1, 25, 5), // Sword [3]
+  weapon("jarnvidr_glaive", "Glaive de Járnviðr", "sword_1h", 1, 1, 39, 75), // Falchion [3]
+  weapon("barrow_runesword", "Épée runique du tertre", "sword_1h", 2, 14, 85, 850), // Scimitar [2]
+  weapon("black_iron_blade", "Lame de fer noir", "sword_1h", 3, 27, 130, 2550), // Tsurugi [1]
+  weapon("ironwood_spear", "Lance de bois-de-fer", "spear_1h", 1, 1, 44, 85), // Spear [3]
+  weapon("rime_pike", "Pique de givre", "spear_1h", 2, 18, 80, 600), // entre Pike et Partizan [2]
+  weapon("dvergr_lance", "Lance de dvergr", "spear_1h", 3, 27, 125, 2200), // Glaive/Partizan [1]
+  weapon("oak_cudgel", "Gourdin de chêne", "mace", 1, 1, 37, 80), // Mace [3]
+  weapon("cairn_flail", "Fléau des cairns", "mace", 2, 14, 69, 800), // Flail [2]
+  weapon("dvergr_hammer", "Marteau de dvergr", "mace", 3, 27, 110, 2050), // Morning Star [1]
+  weapon("boarding_axe", "Hache d'abordage", "axe_2h", 1, 1, 80, 270), // Battle Axe [3]
+  weapon("rime_axe", "Hache de givre", "axe_2h", 2, 16, 120, 775), // Hammer [2]
+  weapon("troll_greataxe", "Grande hache du troll", "axe_2h", 3, 28, 155, 1700), // Buster [1]
+  weapon("ash_bow", "Arc de frêne", "bow", 1, 1, 29, 125), // Composite Bow [3]
+  weapon("moor_greatbow", "Grand arc de la lande", "bow", 2, 18, 50, 500, { dex: 1 }), // Great Bow [2]
+  weapon("ullr_bow", "Arc d'Ullr", "bow", 3, 28, 100, 2100), // Kakkung [1]
+  weapon("seidr_wand", "Baguette de seiðr", "staff", 1, 1, 15, 3, { matkPct: 15 }), // Rod [3]
+  weapon("cairn_staff", "Bâton de cairn", "staff", 2, 12, 40, 475, { int: 2, matkPct: 15 }), // Staff [2]
+  weapon("ember_rod", "Sceptre de braise", "staff", 3, 24, 60, 2250, { int: 3, matkPct: 15 }), // Arc Wand [1]
+  // Contrat 2.11 : armes des nouvelles classes.
+  weapon("birch_knife", "Couteau de bouleau", "dagger", 1, 1, 17, 3), // Knife [3]
+  weapon("bog_cutter", "Coutelas des tourbières", "dagger", 1, 6, 30, 63), // Cutter [3]
+  weapon("rime_dirk", "Dague de givre", "dagger", 2, 12, 47, 975), // Stiletto [2]
+  weapon("black_iron_dirk", "Dague de fer noir", "dagger", 3, 24, 70, 2300), // Gladius [2]
+  weapon("fang_katar", "Katar à crocs", "katar", 2, 27, 125, 2550), // Jur [2]
+  weapon("wyrm_katar", "Katar de wyrm", "katar", 2, 30, 148, 2050), // Katar [1]
+  weapon("maple_fiddle", "Vièle d'érable", "instrument", 2, 1, 50, 150), // Violin [3]
+  weapon("frost_mandolin", "Mandoline de givre", "instrument", 2, 14, 80, 1300), // Mandolin [2]
+  weapon("skald_lute", "Luth du skald", "instrument", 3, 27, 115, 2400), // Lute [1]
+  weapon("rune_codex", "Codex runique", "book", 2, 1, 85, 50), // Book [3]
+  weapon("galdr_tome", "Grimoire du galdr", "book", 3, 24, 115, 1700), // Bible [2]
+  weapon("hand_axe", "Hache de main", "axe_1h", 1, 1, 38, 25), // Axe [3]
+  weapon("cairn_hatchet", "Hachette des cairns", "axe_1h", 2, 12, 75, 1200), // Orcish Axe [2]
+  weapon("dvergr_cleaver", "Couperet de dvergr", "axe_1h", 3, 24, 90, 2000), // Cleaver [1]
 
   // --- Armures (DEF dure, MDEF, bonus ; emplacements de la version rare) ------
   gear("linen_tunic", "Tunique de lin", ["armor"], 1, 1, ALL, 1, 0), // Cotton Shirt
   gear("rime_tunic", "Tunique de givre", ["armor"], 5, 4, ALL, 500, 1), // Mantle [1]
   gear("seidr_robe", "Robe de seiðr", ["armor"], 10, 3, CASTERS, 400, 0, { mdef: 10 }), // Silk Robe
   gear("frostweave_mail", "Cotte tissée de givre", ["armor"], 12, 8, PLATE, 3250, 0), // Chain Mail
-  gear("moor_jerkin", "Justaucorps de la lande", ["armor"], 12, 5, ["hunter"], 1100, 1), // Coat [1]
+  gear("moor_jerkin", "Justaucorps de la lande", ["armor"], 12, 5, LIGHT, 1100, 1), // Coat [1]
   gear("trollhide_coat", "Manteau en peau de troll", ["armor"], 24, 6, ALL, 2000, 1), // Mink Coat [1]
   gear("black_iron_plate", "Plates de fer noir", ["armor"], 28, 10, PLATE, 4000, 0), // Full Plate
   gear("linden_shield", "Bouclier de tilleul", ["shield"], 1, 3, SHIELDS, 25, 1), // Guard [1]
-  gear("barrow_targe", "Écu du tertre", ["shield"], 14, 4, ["bulwark", "thunder", "volva", "valkyrie"], 700, 1), // Buckler [1]
-  gear("black_iron_pavise", "Pavois de fer noir", ["shield"], 24, 6, SWORD_SPEAR, 1400, 0), // Shield
+  gear("barrow_targe", "Écu du tertre", ["shield"], 14, 4, SHIELDS, 700, 1), // Buckler [1]
+  gear("black_iron_pavise", "Pavois de fer noir", ["shield"], 24, 6, ["guardian", "bulwark", "thunder", "valkyrie"], 1400, 0), // Shield
   gear("wool_hood", "Capuchon de laine", ["garment"], 1, 1, ALL, 50, 1), // Hood [1]
   gear("rime_scarf", "Écharpe de givre", ["garment"], 10, 2, ALL, 250, 1), // Muffler [1]
-  gear("hrimheidr_cloak", "Cape de Hrímheiðr", ["garment"], 20, 4, ["bulwark", "thunder", "hunter", "valkyrie"], 1600, 1), // Manteau [1]
+  gear("hrimheidr_cloak", "Cape de Hrímheiðr", ["garment"], 20, 4, NON_CASTERS, 1600, 1), // Manteau [1]
   gear("bark_sandals", "Sandales d'écorce", ["shoes"], 1, 1, ALL, 20, 1), // Sandals [1]
   gear("rime_boots", "Bottes de givre", ["shoes"], 5, 2, ALL, 175, 1), // Shoes [1]
-  gear("moor_boots", "Bottes de la lande", ["shoes"], 14, 4, ["bulwark", "thunder", "hunter", "valkyrie"], 900, 1), // Boots [1]
+  gear("moor_boots", "Bottes de la lande", ["shoes"], 14, 4, NON_CASTERS, 900, 1), // Boots [1]
   gear("deepstone_boots", "Bottes de pierre-profonde", ["shoes"], 24, 3, ALL, 1700, 1, { mdef: 3, luk: 3 }), // Slipper [1]
   gear("moss_hood", "Capuche de mousse", ["head_top"], 1, 1, ALL, 20, 1), // Bandana [1]
   gear("barrow_helm", "Heaume du tertre", ["head_top"], 14, 4, PLATE, 600, 1), // Cap [1]
   gear("black_iron_helm", "Heaume de fer noir", ["head_top"], 24, 6, PLATE, 2200, 1), // Helm [1]
   gear("volva_diadem", "Diadème de la völva", ["head_top"], 14, 3, CASTERS, 600, 0, { mdef: 1, int: 1 }), // Circlet
-  gear("archer_band", "Bandeau d'archer", ["head_top"], 14, 1, ["hunter"], 300, 0, { dex: 2 }), // Cap of Concentration
+  gear("archer_band", "Bandeau d'archer", ["head_top"], 14, 1, ["archer", "hunter", "skald"], 300, 0, { dex: 2 }), // Cap of Concentration
   gear("cairn_mask", "Masque de cairn", ["head_top", "head_mid"], 20, 3, ALL, 1000, 0), // masque couvrant
   gear("rime_glasses", "Lunettes de givre", ["head_mid"], 5, 1, ALL, 200, 0), // Glasses
   gear("yggdrasil_twig", "Brindille d'Yggdrasil", ["head_low"], 1, 0, ALL, 25, 0), // Flower (réduit les dégâts des plantes, contrat 2.8)
@@ -241,6 +277,11 @@ export const ITEMS: ItemDef[] = [
   { id: "mead_sip", name: "Gorgée d'hydromel", kind: "consumable", rarity: "common", heal: 100, minLevel: 1, value: 10 },
   { id: "mead_horn", name: "Corne d'hydromel", kind: "consumable", rarity: "common", heal: 250, minLevel: 10, value: 40 },
   { id: "heidrun_mead", name: "Hydromel de Heiðrún", kind: "consumable", rarity: "uncommon", heal: 500, minLevel: 20, value: 90 },
+  // Potions d'état (contrat 2.12), prix de Ragnarok ÷ 20.
+  { id: "angelica_sprig", name: "Brin d'angélique", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["poison"] }, // Green Herb
+  { id: "sage_infusion", name: "Infusion de sauge", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 2, cures: ["poison", "silence", "blind", "confusion"] }, // Green Potion
+  { id: "urd_water", name: "Eau de la source d'Urd", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["curse"] }, // Holy Water
+  { id: "eir_elixir", name: "Élixir d'Eir", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 25, cures: ["poison", "silence", "blind", "confusion", "curse"] }, // Panacea
 
   // --- Âmes (cartes de Ragnarok des monstres modèles) ------------------------
   soul("soul_moss_wight", "Âme de vættelin des mousses", "rare", "armor", { bonus: { luk: 2, perfectDodge: 10 } }, "Armure : CHA +2, esquive parfaite +1 %."), // Poring
@@ -252,7 +293,7 @@ export const ITEMS: ItemDef[] = [
   soul("soul_fallen_dvergr", "Âme de dvergr déchu", "rare", "accessory", { bonus: { dex: 3 } }, "Accessoire : DEX +3."), // Zerom
   soul("soul_cave_troll", "Âme de troll des cavernes", "rare", "armor", { bonus: { vit: 3 } }, "Armure : VIT +3."), // Savage
   soul("soul_abyss_wyrmling", "Âme de wyrmeau des abîmes", "rare", "weapon", { damageVsElement: { poison: 20 } }, "Arme : +20 % de dégâts contre les monstres de poison."), // Anacondaq
-  // Boss (contrat 2.12) : réservées ici.
+  // Boss (contrat 2.13) : réservées ici.
   soul("soul_eldklo", "Âme d'Eldklo", "epic", "shoes", { bonus: { maxHpPct: -25 }, slowImmune: true }, "Chaussures : PV max −25 %, insensible aux ralentissements."), // Eddga
   soul("soul_hati", "Âme de Hati", "epic", "armor", { inflict: { ailment: "freeze", chancePct: 50, on: "hit_taken" } }, "Armure : 50 % de geler l'attaquant quand on est frappé."), // Garm
   soul("soul_brokkr", "Âme de Brokkr", "epic", "head_top", { bonus: { vit: 3 }, resist: { ailment: "stun", pct: 100 } }, "Tête : VIT +3, insensible à l'étourdissement."), // Orc Hero

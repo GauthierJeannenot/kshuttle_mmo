@@ -99,11 +99,13 @@ function huntFor(monsterType: MonsterTypeId, level: number): HuntDef {
   };
 }
 
-export const HUNTS: ReadonlyMap<MonsterTypeId, HuntDef> = new Map(MONSTER_TYPES.map((m) => [m.id, huntFor(m.id, m.level)]));
+/** Serviteurs de boss (contrat 2.13) : aucun palier, ils ne comptent pas comme victoires. */
+export const HUNTS: ReadonlyMap<MonsterTypeId, HuntDef> = new Map(MONSTER_TYPES.filter((m) => !m.escort).map((m) => [m.id, huntFor(m.id, m.level)]));
 
 /** Paliers tels qu'envoyés au client dans `MonsterTypeInfo.hunt`. */
 export function huntInfo(monsterType: MonsterTypeId): HuntInfo {
   const def = HUNTS.get(monsterType);
+  if (!def && MONSTER_TYPES.some((m) => m.id === monsterType && m.escort)) return { cycle: 0, cycleGrowth: CYCLE_GROWTH, tiers: [] };
   if (!def) throw new Error(`paliers de chasse manquants pour ${monsterType}`);
   return {
     cycle: def.cycle,

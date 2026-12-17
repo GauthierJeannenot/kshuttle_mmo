@@ -11,7 +11,8 @@ import {
   toggleTargetType,
 } from "../src/game/autocombat";
 
-const config = { skillOrder: ["a", "b", "c"], targets: "all" as const, potionBelowPct: null, restBelowPct: 50 };
+import type { StatusAilment } from "../../shared/protocol";
+const config = { skillOrder: ["a", "b", "c"], supportOrder: [], targets: "all" as const, potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" as const }, cureAilments: [] as StatusAilment[], bosses: "avoid" as const };
 
 describe("ordre des compétences", () => {
   it("glisser-déposer : déplace un élément d'un indice à un autre", () => {
@@ -62,6 +63,7 @@ describe("sélection des monstres", () => {
     expect(sameConfig({ ...config, targets: ["a", "b"] }, { ...config, targets: ["b", "a"] })).toBe(true);
     expect(sameConfig({ ...config, targets: ["a"] }, config)).toBe(false);
     expect(sameConfig(config, { ...config, skillOrder: ["b", "a", "c"] })).toBe(false);
+    expect(sameConfig(config, { ...config, bosses: "focus" })).toBe(false);
   });
 });
 

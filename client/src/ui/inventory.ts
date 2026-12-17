@@ -1,11 +1,12 @@
 /**
  * Inventaire et équipement (touche I) : dix emplacements façon Ragnarok, rareté en couleur. Clic sur un objet :
- * équiper (ou boire) ; boutons de ligne : raffiner, forger un affixe, enchâsser une âme, recycler.
+ * équiper (ou boire) ; boutons de ligne : raffiner, forger les affixes (une fois par objet), enchâsser une âme, recycler.
  * Les actions risquées (raffinage au-delà du palier sûr, recyclage d'un équipement) demandent un second clic.
  */
 import type { EquipSlot, ItemInstance, SelfState } from "../../../shared/protocol";
 import {
-  buildCanWear,
+  jobCanWear,
+  canForgeAffixes,
   countOwned,
   displacedBy,
   displayName,
@@ -18,7 +19,7 @@ import {
   sortInventory,
   statDelta,
 } from "../game/inventory";
-import { BUILD_LABELS, ITEM_KIND_LABELS, LOCATION_LABELS, RARITY_COLORS, SLOT_LABELS } from "../game/labels";
+import { ITEM_KIND_LABELS, JOB_LABELS, LOCATION_LABELS, RARITY_COLORS, SLOT_LABELS } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
@@ -102,16 +103,19 @@ export class InventoryWindow {
           next.safe ? "" : armed ? " danger armed" : " danger",
         );
       }
-      const cost = e.affixCost;
-      const hasMats = cost.materials.every((m) => countOwned(items, m.item) >= m.quantity);
-      const full = e.affixes.length >= 3;
-      btn(
-        full ? "Re-tirer" : "Affixe",
-        `${full ? "Re-tirer les 3 affixes" : "Forger un affixe"} : ${cost.currency} ◉, ${cost.materials.map((m) => `${m.quantity} ${m.name}`).join(", ")}.`,
-        !hasMats || me.currency < cost.currency,
-        () => (full ? this.confirm(`affix:${item.uid}`, () => this.actions.forgeAffix(item.uid)) : this.actions.forgeAffix(item.uid)),
-        full && this.isArmed(`affix:${item.uid}`) ? " armed" : "",
-      );
+      // Une seule forge d'affixes par objet : le bouton disparaît une fois les affixes tirés.
+      if (canForgeAffixes(item)) {
+        const cost = e.affixCost;
+        const hasMats = cost.materials.every((m) => countOwned(items, m.item) >= m.quantity);
+        const key = `affix:${item.uid}`;
+        btn(
+          this.isArmed(key) ? "Affixes ? définitif" : "Affixes",
+          `Forger de 1 à 3 affixes, une seule fois pour cet objet : ${cost.currency} ◉, ${cost.materials.map((m) => `${m.quantity} ${m.name}`).join(", ")}.`,
+          !hasMats || me.currency < cost.currency,
+          () => this.confirm(key, () => this.actions.forgeAffix(item.uid)),
+          this.isArmed(key) ? " armed" : "",
+        );
+      }
       const souls = fittingSouls(items, item);
       for (const soul of souls.slice(0, 3)) {
         const key = `soul:${soul.uid}:${item.uid}`;
@@ -142,13 +146,18 @@ export class InventoryWindow {
   update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>, size = 0): void {
     if (!this.win.visible || !me) return;
     const armedKey = this.armed && performance.now() < this.armed.until ? this.armed.key : "";
-    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.build, me.currency, me.level, [...newItems], armedKey]))) return;
+    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.job, me.currency, me.level, me.broken, [...newItems], armedKey]))) return;
 
     const slots = equipmentSlots(me.equipment).map(({ slot, item }) => {
+      // Panne (2.13) : l'objet ne compte plus jusqu'à `until` (temps serveur), il se répare seul.
+      const broken = me.broken?.some((b) => b.slot === slot) ?? false;
       const cell = el(
         "div",
-        { className: `equip-slot${item ? "" : " empty"}`, title: item ? `${itemLines(item).join("\n")}\nClic : retirer` : `${SLOT_LABELS[slot]} : vide` },
-        el("small", {}, SLOT_LABELS[slot]),
+        {
+          className: `equip-slot${item ? "" : " empty"}${broken ? " broken" : ""}`,
+          title: item ? `${broken ? "En panne : ne compte plus, se répare seul en 60 s\n" : ""}${itemLines(item).join("\n")}\nClic : retirer` : `${SLOT_LABELS[slot]} : vide`,
+        },
+        el("small", {}, broken ? `${SLOT_LABELS[slot]} ⚠ en panne` : SLOT_LABELS[slot]),
         el("span", { className: "item-name" }, item ? displayName(item) : "—"),
       );
       if (item) {
@@ -163,13 +172,13 @@ export class InventoryWindow {
 
     const row = (item: ItemInstance, extra: string, onClick: (() => void) | null, salvage: boolean) => {
       const equippable = isEquippable(item);
-      const wearable = equippable && buildCanWear(item, me.build) && item.equip.minLevel <= me.level;
+      const wearable = equippable && jobCanWear(item, me.job) && item.equip.minLevel <= me.level;
       const displaced = equippable ? displacedBy(item, me.equipment) : [];
       const delta = equippable ? statDelta(item, displaced) : {};
       const better = wearable && Object.values(delta).some((v) => (v ?? 0) > 0) && !Object.values(delta).some((v) => (v ?? 0) < 0);
       const lines = itemLines(item);
       if (equippable) {
-        if (!wearable) lines.push(buildCanWear(item, me.build) ? `Niveau ${item.equip.minLevel} requis` : `${BUILD_LABELS[me.build]} ne peut pas le porter`);
+        if (!wearable) lines.push(jobCanWear(item, me.job) ? `Niveau ${item.equip.minLevel} requis` : `${JOB_LABELS[me.job]} ne peut pas le porter`);
         else {
           lines.push(displaced.length > 0 ? `Par rapport à ${displaced.map((d) => displayName(d)).join(", ")} : ${formatStats(delta) || "identique"}` : "Emplacement libre");
           lines.push("Clic : équiper");
@@ -204,17 +213,17 @@ export class InventoryWindow {
       ),
     );
 
-    // Objets portés par d'autres builds : hors du sac, équipables directement.
-    const worn = (me.wornElsewhere ?? []).map(({ item, builds }) =>
-      row(item, builds.map((b) => BUILD_LABELS[b]).join(", "), () => this.actions.equip(item.uid), false),
+    // Objets portés par d'autres classes : hors du sac, équipables directement.
+    const worn = (me.wornElsewhere ?? []).map(({ item, jobs }) =>
+      row(item, jobs.map((j) => JOB_LABELS[j]).join(", "), () => this.actions.equip(item.uid), false),
     );
 
     this.win.body.replaceChildren(
-      el("h3", {}, `Équipement · ${BUILD_LABELS[me.build]} · ${me.currency} ◉`),
+      el("h3", {}, `Équipement · ${JOB_LABELS[me.job]} · ${me.currency} ◉`),
       el("div", { className: "equip-grid" }, ...slots),
       el("h3", { className: size > 0 && items.length >= size ? "full" : "" }, size > 0 ? `Sac (${items.length} / ${size})` : `Sac (${items.length})`),
       el("div", { className: "inv-list" }, ...(list.length > 0 ? list : [el("p", { className: "hint" }, "Vide.")])),
-      worn.length > 0 ? el("h3", {}, "Portés par d'autres builds") : "",
+      worn.length > 0 ? el("h3", {}, "Portés par d'autres classes") : "",
       worn.length > 0 ? el("div", { className: "inv-list" }, ...worn) : "",
     );
   }

@@ -39,7 +39,8 @@ export default defineConfig({
     {
       command: "npx tsx src/main.ts",
       cwd: "../server",
-      env: { DATABASE_URL, PORT: String(GAME_PORT) },
+      // ALLOW_GUESTS : les tests jouent sans compte Google (écran invité, réservé aux serveurs de test).
+      env: { DATABASE_URL, PORT: String(GAME_PORT), ALLOW_GUESTS: "1" },
       // Le serveur n'a pas d'adresse HTTP : on attend qu'il écoute sur son port.
       port: GAME_PORT,
       reuseExistingServer: false,

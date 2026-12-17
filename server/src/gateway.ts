@@ -3,9 +3,10 @@
  * boucle de simulation à pas fixe et diffusion des instantanés et événements.
  */
 
+import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
+import { AccountApi, type AccountApiOptions } from "./accounts.ts";
 import {
-  BUILD_ROLE,
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
@@ -20,7 +21,7 @@ import {
 } from "../../shared/protocol.ts";
 import { starterCharacterData } from "./character.ts";
 import { config } from "./config.ts";
-import { DEFAULT_BUILD } from "./content/progression.ts";
+import { DEFAULT_JOB } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
@@ -82,6 +83,16 @@ export interface GameServerOptions {
   spawnMonsters?: boolean;
   /** Ne pas lancer la boucle de ticks (les tests appellent `runTick` eux-mêmes). */
   manualTicks?: boolean;
+  /**
+   * Comptes : stockage et identifiant client Google. Sans `accounts`, l'API `/api` répond 404.
+   * `verifyGoogle` remplace la vérification Google dans les tests.
+   */
+  accounts?: Pick<AccountApiOptions, "store" | "googleClientId" | "rate"> & { verifyGoogle?: AccountApiOptions["verify"] };
+  /**
+   * Mode invité (tests et développement local uniquement) : `hello` sans jeton de compte crée un
+   * personnage anonyme, comme avant les comptes. Désactivé en production : il faut un compte Google.
+   */
+  allowGuests?: boolean;
 }
 
 export class GameServer {
@@ -96,6 +107,9 @@ export class GameServer {
   private readonly byCharacter = new Map<number, Session>();
   private readonly byPlayer = new Map<string, Session>();
   private wss: WebSocketServer | null = null;
+  private http: HttpServer | null = null;
+  private readonly api: AccountApi | null;
+  private readonly allowGuests: boolean;
   private tickTimer: NodeJS.Timeout | null = null;
   private autosaveTimer: NodeJS.Timeout | null = null;
   /** Heure (performance.now) prévue du prochain tick. */
@@ -111,6 +125,7 @@ export class GameServer {
     this.store = options.store;
     this.logger = options.logger ?? consoleLogger;
     this.manualTicks = options.manualTicks ?? false;
+    this.allowGuests = options.allowGuests ?? false;
     const zones = options.zones ?? (options.zone ? [options.zone] : createAllZones());
     checkGateLinks(zones);
     for (const zone of zones) {
@@ -124,15 +139,38 @@ export class GameServer {
       );
     }
     this.world = this.worlds.get(zones[0]!.info.id)!;
+    this.api = options.accounts
+      ? new AccountApi({
+          store: options.accounts.store,
+          googleClientId: options.accounts.googleClientId,
+          verify: options.accounts.verifyGoogle,
+          rate: options.accounts.rate,
+          starter: (job) => starterCharacterData(this.world.zone.info.id, this.world.zone.playerSpawn, job),
+          logger: this.logger,
+          guests: this.allowGuests,
+        })
+      : null;
   }
 
   /** Démarre l'écoute et la boucle de simulation. Renvoie le port effectif. */
   async start(): Promise<number> {
-    const wss = new WebSocketServer({ port: this.port, maxPayload: config.network.maxPayloadBytes });
+    // Un seul port : l'API HTTP des comptes (/api/...) et le WebSocket du jeu (toute autre adresse).
+    const http = createServer((req, res) => {
+      if (this.api && req.url?.startsWith("/api/")) {
+        void this.api.handle(req, res);
+        return;
+      }
+      res.writeHead(req.url?.startsWith("/api/") ? 404 : 426, { "Content-Type": "text/plain; charset=utf-8" }).end(
+        req.url?.startsWith("/api/") ? "comptes désactivés" : "WebSocket attendu",
+      );
+    });
+    const wss = new WebSocketServer({ server: http, maxPayload: config.network.maxPayloadBytes });
     this.wss = wss;
+    this.http = http;
     await new Promise<void>((resolve, reject) => {
-      wss.once("listening", resolve);
-      wss.once("error", reject);
+      http.once("listening", resolve);
+      http.once("error", reject);
+      http.listen(this.port);
     });
     wss.on("connection", (ws) => this.onConnection(ws));
 
@@ -143,7 +181,7 @@ export class GameServer {
     }
     this.autosaveTimer = setInterval(() => void this.saveAll(), config.persistence.autosaveMs);
 
-    const address = wss.address();
+    const address = http.address();
     const port = typeof address === "object" && address ? address.port : this.port;
     this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s, zones ${[...this.worlds.values()].map((w) => w.zone.info.name).join(", ")})`);
     return port;
@@ -165,6 +203,12 @@ export class GameServer {
     if (wss) {
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
+    }
+    const http = this.http;
+    this.http = null;
+    if (http) {
+      http.closeAllConnections();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
     }
   }
 
@@ -211,6 +255,7 @@ export class GameServer {
         const s = this.byPlayer.get(to);
         if (s) this.send(s, msg);
       }
+      for (const msg of world.drainZoneMessages()) this.broadcastZone(world, msg);
       for (const msg of world.drainAnnouncements()) this.broadcastAll(msg);
     }
     for (const world of this.worlds.values()) {
@@ -259,7 +304,7 @@ export class GameServer {
     s.world = to;
     s.player = player;
     this.byPlayer.set(player.id, s);
-    this.send(s, { t: "zone_change", zone: to.zone.info });
+    this.send(s, { t: "zone_change", zone: to.zoneInfo() });
     player.selfDirty = true;
     this.logger.info(`${old.name} (${old.id}) passe de ${from.zone.info.id} à ${to.zone.info.id}`);
   }
@@ -391,9 +436,15 @@ export class GameServer {
     const zone = this.world.zone;
     let record = msg.token ? await this.store.findByToken(msg.token) : null;
     let token = msg.token;
+    if (!record && !this.allowGuests) {
+      // Comptes obligatoires : le jeton doit être un jeton de jeu délivré par l'API des comptes.
+      this.sendError(s, "unauthorized", "connexion au compte requise");
+      s.ws.close(CLOSE_CODES.unauthorized, "compte requis");
+      return;
+    }
     if (!record) {
-      // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
-      const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, DEFAULT_BUILD));
+      // Mode invité (tests) : jeton absent ou inconnu, nouveau personnage avec un jeton émis par le serveur.
+      const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, msg.job ?? DEFAULT_JOB));
       record = created.record;
       token = created.token;
     }
@@ -424,7 +475,7 @@ export class GameServer {
       protocol: PROTOCOL_VERSION,
       you: player.id,
       token: token!,
-      zone: world.zone.info,
+      zone: world.zoneInfo(),
       skills: skillInfos(),
       self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,
@@ -456,6 +507,9 @@ export class GameServer {
       case "use_skill":
         reply("use_skill", w.useSkill(player.id, msg.skill, msg.target));
         return;
+      case "use_support":
+        reply("use_support", w.useSupport(player.id));
+        return;
       case "focus":
         reply("focus", w.setFocus(player.id, msg.target));
         return;
@@ -477,8 +531,17 @@ export class GameServer {
       case "sit":
         reply("sit", w.sit(player.id, msg.sitting));
         return;
-      case "set_build":
-        reply("set_build", w.setBuild(player.id, msg.build));
+      case "set_job":
+        reply("set_job", w.setJob(player.id, msg.job));
+        return;
+      case "evolve":
+        reply("evolve", w.evolveJob(player.id, msg.job));
+        return;
+      case "learn_skill":
+        reply("learn_skill", w.learn(player.id, msg.skill));
+        return;
+      case "reset_skills":
+        reply("reset_skills", w.resetTree(player.id, msg.tree));
         return;
       case "use_item":
         reply("use_item", w.useItem(player.id, msg.item));
@@ -639,8 +702,7 @@ export class GameServer {
         id: p.id,
         name: p.name,
         level: p.data.level,
-        role: BUILD_ROLE[p.data.build],
-        build: p.data.build,
+        job: p.data.job,
         zone: s.world.zone.info.id,
         hp: p.respawnAt !== null ? 0 : Math.ceil(p.hp),
         maxHp: s.world.maxHpOf(p),

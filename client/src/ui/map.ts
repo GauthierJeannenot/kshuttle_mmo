@@ -5,6 +5,7 @@
 import type { EntityState, Vec2, ZoneInfo } from "../../../shared/protocol";
 import { fitScale, mapToWorld, worldToMap } from "../game/map";
 import { el } from "./dom";
+import { tileKind } from "../render/decor";
 
 export interface MapView {
   zone: ZoneInfo | null;
@@ -18,11 +19,14 @@ export interface MapView {
 const COLORS = {
   floor: "#3d5233",
   wall: "#8a8072",
+  tree: "#2c4a26",
+  water: "#3f7fa6",
   self: "#f0c44c",
   player: "#5aa0e6",
   monster: "#e5534b",
   tagged: "#9a86b8",
   npc: "#6cc28a",
+  companion: "#b58a5a",
   gate: "#7fb7d9",
   dead: "#666",
   dest: "#ffffff",
@@ -129,7 +133,8 @@ class MapCanvas {
     const ctx = bg.getContext("2d")!;
     for (let y = 0; y < zone.height; y++) {
       for (let x = 0; x < zone.width; x++) {
-        ctx.fillStyle = (zone.tiles[y]?.[x] ?? 1) === 0 ? COLORS.floor : COLORS.wall;
+        const kind = tileKind(zone, x, y);
+        ctx.fillStyle = COLORS[kind === "rock" ? "wall" : kind];
         ctx.fillRect(Math.floor(x * this.scale), Math.floor(y * this.scale), Math.ceil(this.scale), Math.ceil(this.scale));
       }
     }

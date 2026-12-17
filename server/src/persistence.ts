@@ -8,14 +8,24 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
+import type { AccountStore, CharacterSummary, VerifiedIdentity } from "./accounts.ts";
 import {
+  CURABLE_AILMENTS,
   ATTRIBUTE_MAX,
   FORGE_ELEMENT_STONES,
   ATTRIBUTE_MIN,
   ATTRIBUTES,
-  BUILD_ROLE,
+  AUTO_SKILL_SLOTS,
+  SUPPORT_SKILL_SLOTS,
+  baseClassOf,
+  isEvolution,
+  JOBS,
+  MAX_JOB_LEVEL,
   type AutoCombatConfig,
-  type Build,
+  type StatusAilment,
+  type HuntArea,
+  type Job,
+  type SkillId,
   type EquipSlot,
   type HuntProgress,
   type ItemInstance,
@@ -27,15 +37,21 @@ import {
   EQUIP_SLOTS,
   equipState,
   freshPreset,
+  inventorySlotsOf,
+  normalizeBars,
   syncActivePreset,
+  wornByInactive,
   unspent,
-  type BuildPreset,
   type CharacterData,
+  type JobPreset,
+  type JobProgress,
+  type SkillAllocation,
 } from "./character.ts";
 import { baseAttributes, unspentPoints, type Attributes } from "./combat/stats.ts";
 import { ITEMS_BY_ID } from "./content/items.ts";
 import type { EquipState } from "./equipment.ts";
-import { BUILDS, DEFAULT_BUILD } from "./content/progression.ts";
+import { DEFAULT_JOB } from "./content/progression.ts";
+import { SKILLS_BY_ID, spentPoints, treeOf, treePoints } from "./content/skills.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
 
@@ -187,8 +203,8 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
   return { inventory, equipment, storage, wardrobe };
 }
 
-function isBuild(v: unknown): v is Build {
-  return typeof v === "string" && (BUILDS as readonly string[]).includes(v);
+function isJob(v: unknown): v is Job {
+  return typeof v === "string" && (JOBS as readonly string[]).includes(v);
 }
 
 /**
@@ -211,38 +227,110 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
   const def = defaultAutoConfig();
   if (!raw || typeof raw !== "object") return def;
   return {
-    skillOrder: Array.isArray(raw.skillOrder) ? raw.skillOrder.filter((id): id is string => typeof id === "string") : [],
+    ...normalizeBars(parseSkillOrder(raw.skillOrder), parseSkillOrder(raw.supportOrder)),
     targets: raw.targets === "all" || Array.isArray(raw.targets) ? raw.targets : "all",
     potionBelowPct: raw.potionBelowPct === undefined ? def.potionBelowPct : raw.potionBelowPct,
     restBelowPct: raw.restBelowPct === undefined ? def.restBelowPct : raw.restBelowPct,
+    hunt: parseHuntArea(raw.hunt),
+    cureAilments: parseCureAilments(raw.cureAilments, def.cureAilments),
+    bosses: raw.bosses === "focus" ? "focus" : def.bosses,
+  };
+}
+
+/** États soignés automatiquement : connus et soignables, sans doublon ; absent = la valeur par défaut. */
+export function parseCureAilments(raw: unknown, def: StatusAilment[]): StatusAilment[] {
+  if (!Array.isArray(raw)) return def;
+  return CURABLE_AILMENTS.filter((a) => raw.includes(a));
+}
+
+/** Barre ou liste de soutien relue : compétences connues du contenu, sans doublon, de quoi remplir les deux au plus. */
+export function parseSkillOrder(raw: unknown): SkillId[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SkillId[] = [];
+  for (const id of raw) {
+    if (typeof id !== "string" || !SKILLS_BY_ID.has(id) || out.includes(id)) continue;
+    out.push(id);
+  }
+  // L'attaque normale ne compte pas ; barre et liste de soutien sont ensuite rangées par `normalizeBars`.
+  const max = AUTO_SKILL_SLOTS + SUPPORT_SKILL_SLOTS;
+  const slots = out.filter((id) => id !== "attack");
+  return slots.length > max ? out.filter((id) => id === "attack" || slots.indexOf(id) < max) : out;
+}
+
+/** Zone de chasse relue : absente ou mal formée → toute la zone. */
+export function parseHuntArea(raw: unknown): HuntArea {
+  const h = raw as Partial<{ mode: string; tiles: number }> | null;
+  if (h && h.mode === "in_place") return { mode: "in_place" };
+  if (h && h.mode === "radius" && Number.isInteger(h.tiles) && h.tiles! >= 1 && h.tiles! <= 30) return { mode: "radius", tiles: h.tiles! };
+  return { mode: "zone" };
+}
+
+/** Niveaux et XP de métier relus : classes inconnues ou valeurs hors bornes ignorées. */
+export function parseJobs(raw: unknown): Partial<Record<Job, JobProgress>> {
+  const out: Partial<Record<Job, JobProgress>> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [job, v] of Object.entries(raw as Record<string, unknown>)) {
+    const p = v as Partial<JobProgress> | null;
+    if (!isJob(job) || !p || !Number.isInteger(p.level) || !Number.isInteger(p.xp)) continue;
+    out[job] = { level: Math.min(MAX_JOB_LEVEL, Math.max(1, p.level!)), xp: Math.max(0, p.xp!) };
+  }
+  return out;
+}
+
+/**
+ * Compétences relues pour la classe `job` : un arbre dont une compétence n'en fait plus partie, dépasse son
+ * niveau maximal ou coûte plus que les points de l'arbre repart vide (points rendus).
+ */
+export function parseSkills(raw: unknown, job: Job, jobs: Partial<Record<Job, JobProgress>>): SkillAllocation {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<"base" | "evolution", unknown>>;
+  const tree = (name: "base" | "evolution", total: number): Record<SkillId, number> => {
+    const levels = src[name];
+    if (!levels || typeof levels !== "object") return {};
+    const out: Record<SkillId, number> = {};
+    for (const [id, lv] of Object.entries(levels as Record<string, unknown>)) {
+      const def = SKILLS_BY_ID.get(id);
+      if (!def || treeOf(def, job) !== name || !Number.isInteger(lv) || (lv as number) < 1 || (lv as number) > def.maxLevel) return {};
+      out[id] = lv as number;
+    }
+    return spentPoints(out) <= total ? out : {};
+  };
+  const evo = isEvolution(job);
+  return {
+    base: tree("base", treePoints(evo ? MAX_JOB_LEVEL : (jobs[job]?.level ?? 1))),
+    evolution: evo ? tree("evolution", treePoints(jobs[job]?.level ?? 1)) : {},
   };
 }
 
 /**
- * Préréglages relus de la base. Un build absent (personnage d'avant les builds, ou build ajouté)
- * reçoit tous ses points à répartir et l'équipement `defaultEquipment` (celui du build actif).
+ * Préréglages relus de la base, pour les classes jouées seulement (une classe absente reçoit un préréglage
+ * vierge au premier passage). `legacy` : préréglages d'avant le contrat 2.11 (builds), sans compétences.
  */
-export function parsePresets(raw: unknown, level: number, defaultEquipment: Partial<Record<EquipSlot, string>>): Record<Build, BuildPreset> {
-  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, Partial<BuildPreset> | null>;
-  const out = {} as Record<Build, BuildPreset>;
-  for (const b of BUILDS) {
-    const p = src[b];
-    if (!p || typeof p !== "object") {
-      out[b] = freshPreset(defaultEquipment);
-      continue;
-    }
+export function parsePresets(raw: unknown, level: number, jobs: Partial<Record<Job, JobProgress>>): Partial<Record<Job, JobPreset>> {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, Partial<JobPreset> | null>;
+  const out: Partial<Record<Job, JobPreset>> = {};
+  for (const job of JOBS) {
+    const p = src[job];
+    if (!p || typeof p !== "object" || !jobs[job]) continue;
     const equipment: Partial<Record<EquipSlot, string>> = {};
     for (const [key, uid] of Object.entries(p.equipment ?? {})) {
       const slot = normalizeSlot(key);
       if (slot && typeof uid === "string" && !equipment[slot]) equipment[slot] = uid;
     }
-    out[b] = {
-      attributes: parseAttributes(p.attributes, level),
-      skillOrder: Array.isArray(p.skillOrder) ? p.skillOrder.filter((id): id is string => typeof id === "string") : [],
-      equipment,
-    };
+    const preset = freshPreset(equipment);
+    preset.attributes = parseAttributes(p.attributes, level);
+    preset.skills = parseSkills(p.skills, job, jobs);
+    Object.assign(
+      preset,
+      normalizeBars(parseSkillOrder(p.skillOrder), parseSkillOrder(p.supportOrder), (id) => usable(id, preset.skills)),
+    );
+    out[job] = preset;
   }
   return out;
+}
+
+/** Compétence utilisable dans l'ordre d'auto-combat : l'attaque normale, ou apprise. */
+function usable(id: SkillId, skills: SkillAllocation): boolean {
+  return id === "attack" || (skills.base[id] ?? 0) > 0 || (skills.evolution[id] ?? 0) > 0;
 }
 
 /** Progression de chasse relue de la base : entrées mal formées ignorées. */
@@ -270,8 +358,13 @@ interface CharacterRow {
   level: number;
   xp: number;
   role: string;
+  /** Classe active (avant le contrat 2.11 : le build, devenu l'évolution du même nom). */
   build: string;
   presets: unknown;
+  /** Niveaux de métier (`{ "<job>": { level, xp } }`) ; `{}` avant le contrat 2.11. */
+  jobs: unknown;
+  /** Compétences apprises de la classe active (`{ base, evolution }`). */
+  skills: unknown;
   /** Attributs du build actif (`{ str, agi, … }`) ; avant le contrat 2.7, les anciens points répartis. */
   allocated: unknown;
   unspent_points: number;
@@ -284,28 +377,44 @@ interface CharacterRow {
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, build, presets, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
 
 function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   const items = rowsToItems(itemRows);
-  const activeEquipment: Partial<Record<EquipSlot, string>> = {};
-  for (const slot of EQUIP_SLOTS) {
-    const item = items.equipment[slot];
-    if (item) activeEquipment[slot] = item.uid;
+  let jobs = parseJobs(row.jobs);
+  let job: Job = isJob(row.build) ? row.build : DEFAULT_JOB;
+  let presetsRaw = row.presets;
+  if (Object.keys(jobs).length === 0) {
+    // Personnage d'avant le contrat 2.11 : son build devient l'évolution du même nom, débloquée au métier 1,
+    // et sa classe de départ est au métier maximal. Attributs et équipement gardés, compétences à apprendre.
+    jobs = { [baseClassOf(job)]: { level: MAX_JOB_LEVEL, xp: 0 }, [job]: { level: 1, xp: 0 } };
+    presetsRaw = Object.fromEntries(
+      Object.entries((row.presets && typeof row.presets === "object" ? row.presets : {}) as Record<string, unknown>).map(([k, v]) => [
+        k,
+        v && typeof v === "object" ? { ...(v as object), skills: undefined, skillOrder: [], supportOrder: [] } : v,
+      ]),
+    );
+    if (row.auto_config) row.auto_config = { ...row.auto_config, skillOrder: [], supportOrder: [] };
   }
-  const build = isBuild(row.build) ? row.build : DEFAULT_BUILD;
+  jobs[job] ??= { level: 1, xp: 0 };
+  const presets = parsePresets(presetsRaw, row.level, jobs);
+  const skills = parseSkills(row.skills, job, jobs);
+  const autoConfig = parseAutoConfig(row.auto_config);
+  Object.assign(autoConfig, normalizeBars(autoConfig.skillOrder, autoConfig.supportOrder, (id) => usable(id, skills)));
   const data: CharacterData = {
     zone: row.zone,
     pos: { x: row.x, y: row.y },
     hp: row.hp,
     level: row.level,
     xp: row.xp,
-    build,
-    presets: parsePresets(row.presets, row.level, activeEquipment),
+    job,
+    jobs,
+    presets,
     attributes: parseAttributes(row.allocated, row.level),
+    skills,
     currency: Number(row.currency),
     huntCurrency: Number(row.hunt_currency),
-    autoCombat: { enabled: row.auto_enabled, config: parseAutoConfig(row.auto_config) },
+    autoCombat: { enabled: row.auto_enabled, config: autoConfig },
     hunts: parseHunts(row.hunts),
     quests: parseQuests(row.quests),
     ...items,
@@ -313,10 +422,21 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   // Contrat 2.9 : ce que le build actif ne peut plus porter (build, type d'arme, niveau) va à l'inventaire,
   // sinon au coffre ; rien n'est perdu.
   dropUnwearable(data);
+  // Garde-robe : un objet que plus aucune classe ne porte (anciens builds non repris) revient à l'inventaire,
+  // sinon au coffre.
+  const kept: typeof data.wardrobe = [];
+  for (const item of data.wardrobe) {
+    if (wornByInactive(data, item.uid).length > 0) kept.push(item);
+    else if (data.inventory.length < inventorySlotsOf(data)) data.inventory.push(item);
+    else data.storage.push(item);
+  }
+  data.wardrobe = kept;
   return data;
 }
 
-export class PgCharacterStore implements CharacterStore {
+const PREFIXED_COLUMNS = CHARACTER_COLUMNS.split(", ").map((c) => `c.${c}`).join(", ");
+
+export class PgCharacterStore implements CharacterStore, AccountStore {
   private readonly pool: pg.Pool;
 
   private constructor(connectionString: string) {
@@ -336,9 +456,17 @@ export class PgCharacterStore implements CharacterStore {
   }
 
   async findByToken(token: string): Promise<CharacterRecord | null> {
-    const res = await this.pool.query<CharacterRow>(`SELECT ${CHARACTER_COLUMNS} FROM characters WHERE token_hash = $1`, [
-      hashToken(token),
-    ]);
+    // Jeton de jeu d'un compte (session non expirée, personnage toujours au compte), ou jeton invité (tests).
+    const res = await this.pool.query<CharacterRow>(
+      `SELECT ${PREFIXED_COLUMNS} FROM character_tokens t
+         JOIN account_sessions s ON s.token_hash = t.session_hash
+         JOIN characters c ON c.id = t.character_id
+       WHERE t.token_hash = $1 AND s.expires_at > now() AND c.account_id = s.account_id
+       UNION ALL
+       SELECT ${CHARACTER_COLUMNS} FROM characters WHERE token_hash = $1 AND account_id IS NULL
+       LIMIT 1`,
+      [hashToken(token)],
+    );
     const row = res.rows[0];
     if (!row) return null;
     const items = await this.pool.query<ItemRow>(
@@ -359,6 +487,124 @@ export class PgCharacterStore implements CharacterStore {
     return { record: { id, name, data: structuredClone(data) }, token };
   }
 
+  // --- Comptes (voir accounts.ts) -------------------------------------------
+
+  async accountForIdentity(identity: VerifiedIdentity): Promise<number> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const found = await client.query<{ account_id: string }>(
+        "UPDATE account_identities SET email = COALESCE($3, email) WHERE provider = $1 AND subject = $2 RETURNING account_id",
+        [identity.provider, identity.subject, identity.email],
+      );
+      let id: number;
+      if (found.rows[0]) {
+        id = Number(found.rows[0].account_id);
+        await client.query("UPDATE accounts SET last_login_at = now() WHERE id = $1", [id]);
+      } else {
+        const created = await client.query<{ id: string }>("INSERT INTO accounts DEFAULT VALUES RETURNING id");
+        id = Number(created.rows[0]!.id);
+        // Deux premières connexions simultanées : la seconde retrouve le compte de la première.
+        const inserted = await client.query<{ account_id: string }>(
+          `INSERT INTO account_identities (provider, subject, account_id, email) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (provider, subject) DO UPDATE SET email = EXCLUDED.email RETURNING account_id`,
+          [identity.provider, identity.subject, id, identity.email],
+        );
+        id = Number(inserted.rows[0]!.account_id);
+      }
+      await client.query("COMMIT");
+      return id;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async createSession(accountId: number, expiresAt: Date): Promise<string> {
+    const token = generateToken();
+    await this.pool.query("DELETE FROM account_sessions WHERE account_id = $1 AND expires_at <= now()", [accountId]);
+    await this.pool.query("INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES ($1, $2, $3)", [
+      hashToken(token),
+      accountId,
+      expiresAt,
+    ]);
+    return token;
+  }
+
+  async findSession(token: string): Promise<number | null> {
+    const res = await this.pool.query<{ account_id: string }>(
+      "SELECT account_id FROM account_sessions WHERE token_hash = $1 AND expires_at > now()",
+      [hashToken(token)],
+    );
+    return res.rows[0] ? Number(res.rows[0].account_id) : null;
+  }
+
+  async deleteSession(token: string): Promise<void> {
+    await this.pool.query("DELETE FROM account_sessions WHERE token_hash = $1", [hashToken(token)]);
+  }
+
+  async listCharacters(accountId: number): Promise<CharacterSummary[]> {
+    const res = await this.pool.query<{ id: string; name: string; level: number; build: string; zone: string }>(
+      "SELECT id, name, level, build, zone FROM characters WHERE account_id = $1 ORDER BY id",
+      [accountId],
+    );
+    return res.rows.map((r) => ({
+      id: Number(r.id),
+      name: r.name,
+      level: r.level,
+      job: isJob(r.build) ? r.build : DEFAULT_JOB,
+      zone: r.zone,
+    }));
+  }
+
+  async createForAccount(accountId: number, name: string, data: CharacterData, max: number): Promise<number | null> {
+    const client = await this.pool.connect();
+    let id: number;
+    try {
+      await client.query("BEGIN");
+      // Verrou sur le compte : deux créations simultanées ne dépassent pas la limite.
+      await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
+      const count = await client.query<{ n: string }>("SELECT count(*) AS n FROM characters WHERE account_id = $1", [accountId]);
+      if (Number(count.rows[0]!.n) >= max) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      // token_hash : jeton invité inutilisé (le personnage se joue par les jetons de jeu du compte).
+      const res = await client.query<{ id: string }>(
+        "INSERT INTO characters (token_hash, name, zone, x, y, hp, account_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        [hashToken(generateToken()), name, data.zone, data.pos.x, data.pos.y, data.hp, accountId],
+      );
+      id = Number(res.rows[0]!.id);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await this.save(id, data);
+    return id;
+  }
+
+  async issuePlayToken(sessionToken: string, accountId: number, characterId: number): Promise<string | null> {
+    const owned = await this.pool.query("SELECT 1 FROM characters WHERE id = $1 AND account_id = $2", [characterId, accountId]);
+    if (owned.rowCount === 0) return null;
+    const token = generateToken();
+    // Un seul jeton de jeu par personnage et par session : le précédent est remplacé.
+    await this.pool.query("DELETE FROM character_tokens WHERE character_id = $1 AND session_hash = $2", [
+      characterId,
+      hashToken(sessionToken),
+    ]);
+    await this.pool.query("INSERT INTO character_tokens (token_hash, character_id, session_hash) VALUES ($1, $2, $3)", [
+      hashToken(token),
+      characterId,
+      hashToken(sessionToken),
+    ]);
+    return token;
+  }
+
   /** Sauvegarde complète en une transaction : ligne du personnage, puis tous ses objets. */
   async save(id: number, data: CharacterData): Promise<void> {
     syncActivePreset(data);
@@ -368,7 +614,8 @@ export class PgCharacterStore implements CharacterStore {
       await client.query(
         `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
            allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
-           auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18, updated_at = now()
+           auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
+           jobs = $19, skills = $20, updated_at = now()
          WHERE id = $1`,
         [
           id,
@@ -378,7 +625,7 @@ export class PgCharacterStore implements CharacterStore {
           Math.round(data.hp),
           data.level,
           data.xp,
-          BUILD_ROLE[data.build],
+          baseClassOf(data.job),
           JSON.stringify(data.attributes),
           unspent(data),
           data.currency,
@@ -387,8 +634,10 @@ export class PgCharacterStore implements CharacterStore {
           JSON.stringify(data.autoCombat.config),
           JSON.stringify(data.hunts),
           JSON.stringify(data.quests),
-          data.build,
+          data.job,
           JSON.stringify(data.presets),
+          JSON.stringify(data.jobs),
+          JSON.stringify(data.skills),
         ],
       );
       await client.query("DELETE FROM items WHERE character_id = $1", [id]);

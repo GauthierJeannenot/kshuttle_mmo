@@ -8,6 +8,7 @@ import type {
   EntityId,
   EntityState,
   ItemInstance,
+  BossStatus,
   MonsterTypeId,
   MonsterTypeInfo,
   PartyState,
@@ -24,7 +25,7 @@ import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
 import { AutoCombatModel } from "./autocombat";
 import { WallClock } from "./clock";
 import { displayName, gainedItems } from "./inventory";
-import { formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
+import { AILMENT_TEXT, formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
@@ -202,6 +203,24 @@ export class GameState {
       case "announce":
         this.onItemization(msg, now);
         break;
+      case "boss_status":
+        this.onBossStatus(msg.status);
+        break;
+      case "mvp": {
+        const name = this.monsterName(msg.monsterType);
+        const text = `${name} est vaincu ! Groupe vainqueur : ${msg.party.join(", ")}. MVP : ${msg.mvp}.`;
+        this.pushChat({ channel: "system", from: "Annonce", text });
+        this.notify("info", `MVP : ${msg.mvp} (${name})`, now);
+        break;
+      }
+      case "mvp_reward": {
+        const parts = [`+${msg.xp} XP`, ...msg.items.map((i) => `${i.name} ×${i.quantity}`)];
+        this.notify("loot", `Récompense MVP : ${parts.join(", ")}`, now, msg.items.length > 0 ? msg.items : undefined);
+        if (msg.lost && msg.lost.length > 0) {
+          this.notify("rejected", `Inventaire plein, perdu : ${msg.lost.map((i) => i.name).join(", ")}`, now, msg.lost);
+        }
+        break;
+      }
       case "party_invite":
         this.invites = this.invites.filter((i) => i.from !== msg.from);
         this.invites.push({ from: msg.from, expiresAt: now + PARTY.inviteTtlMs });
@@ -367,8 +386,22 @@ export class GameState {
     this.auto.onServer(self.autoCombat);
   }
 
+  /** Boss de la zone courante (2.13) : met à jour l'état reçu et annonce l'apparition. */
+  private onBossStatus(status: BossStatus): void {
+    if (!this.zone) return;
+    const prev = this.zone.bosses.find((b) => b.monsterType === status.monsterType);
+    this.zone = { ...this.zone, bosses: [...this.zone.bosses.filter((b) => b.monsterType !== status.monsterType), status] };
+    if (status.alive && prev && !prev.alive) {
+      this.pushChat({ channel: "system", from: "Annonce", text: `${this.monsterName(status.monsterType)} est apparu dans la zone !` });
+    }
+  }
+
+  private monsterName(id: MonsterTypeId): string {
+    return this.monsterTypes.get(id)?.name ?? MONSTER_NAMES[id] ?? id;
+  }
+
   private enterZone(zone: ZoneInfo): void {
-    this.zone = zone;
+    this.zone = { ...zone, bosses: zone.bosses ?? [] };
     this.latest.clear();
     this.buffer.clear();
     this.clock.reset();
@@ -527,7 +560,7 @@ export class GameState {
       case "skill": {
         // Nom de la compétence au-dessus de celui qui l'utilise (pas pour l'attaque de base, trop fréquente).
         const skill = this.skill(msg.skill);
-        if (skill && skill.cooldownMs >= 2000) this.addFloaterAt(msg.source, "skill", skill.name, now);
+        if (skill && !skill.basic) this.addFloaterAt(msg.source, "skill", skill.name, now);
         // Compétence de monstre (contrat 2.8) : toujours affichée, elle annonce une frappe spéciale.
         const mobSkill = MONSTER_SKILL_NAMES[msg.skill];
         if (mobSkill) this.addFloaterAt(msg.source, "skill", mobSkill, now);
@@ -557,6 +590,23 @@ export class GameState {
         }
         break;
       }
+      case "job_level_up": {
+        // Contrat 2.11 : un point de compétence par niveau de métier.
+        this.addFloaterAt(msg.target, "level_up", `Métier ${msg.level} !`, now);
+        if (msg.target === this.you) {
+          this.notify("level_up", `Niveau de métier ${msg.level} : +1 point de compétence (P)`, now);
+          this.pushChat({ channel: "system", from: "Jeu", text: `Niveau de métier ${msg.level} : un point de compétence à placer (P).` });
+        }
+        break;
+      }
+      case "blocked":
+        this.addFloaterAt(msg.target, "miss", "Bloqué", now);
+        break;
+      case "ailment":
+        // Effet d'état (contrat 2.12) : son nom au-dessus de l'entité quand il commence.
+        if (msg.on) this.addFloaterAt(msg.target, "miss", `${AILMENT_TEXT[msg.ailment]} !`, now);
+        else if (msg.target === this.you) this.addFloaterAt(msg.target, "heal", `${AILMENT_TEXT[msg.ailment]} : fini`, now);
+        break;
     }
   }
 
@@ -604,5 +654,7 @@ export function errorText(e: ServerError): string {
       return `Serveur plein${wait}.`;
     case "bad_message":
       return `Message refusé par le serveur : ${e.message}`;
+    case "unauthorized":
+      return "Session expirée : reconnecte-toi avec Google.";
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildCanWear,
+  canForgeAffixes,
+  jobCanWear,
   candidatesFor,
   craftChance,
   displacedBy,
@@ -12,18 +13,18 @@ import {
   isEquippable,
   missingMaterials,
   nextRefine,
-  recipesForBuild,
+  recipesForJob,
   sortInventory,
   soulFits,
   statDelta,
   targetSlots,
 } from "../src/game/inventory";
-import { barSkills, cooldownRemaining, formatCooldown, skillBar } from "../src/game/skills";
-import { gear, item, SKILLS } from "./helpers";
+import { barSkills, cooldownRemaining, formatCooldown, learnedLevel, skillBar, supportSlot } from "../src/game/skills";
+import { gear, item, selfState, SKILLS } from "./helpers";
 
 describe("inventaire", () => {
-  const sword = gear("s1", ["weapon"], { atk: 18, matk: 1 }, { weapon: { type: "sword_1h", level: 1, atk: 18 }, builds: ["bulwark"] }, { name: "Épée", rarity: "rare" });
-  const axe = gear("s2", ["weapon"], { atk: 12, def: 1 }, { weapon: { type: "axe_2h", level: 1, atk: 12 }, builds: ["thunder"] }, { name: "Hache" });
+  const sword = gear("s1", ["weapon"], { atk: 18, matk: 1 }, { weapon: { type: "sword_1h", level: 1, atk: 18 }, jobs: ["guardian", "bulwark"] }, { name: "Épée", rarity: "rare" });
+  const axe = gear("s2", ["weapon"], { atk: 12, def: 1 }, { weapon: { type: "axe_2h", level: 1, atk: 12 }, jobs: ["guardian", "thunder"] }, { name: "Hache" });
   const shield = gear("sh", ["shield"], { def: 3 }, {}, { name: "Bouclier" });
   const mask = gear("mk", ["head_mid", "head_low"], { int: 1 }, {}, { name: "Masque" });
   const ring = gear("r1", ["accessory"], { dex: 1 }, {}, { name: "Anneau" });
@@ -39,8 +40,10 @@ describe("inventaire", () => {
     expect(isEquippable(sword)).toBe(true);
     expect(isEquippable(potion)).toBe(false);
     expect(isEquippable(item("x", { kind: "equipment" }))).toBe(false);
-    expect(buildCanWear(sword, "bulwark")).toBe(true);
-    expect(buildCanWear(sword, "hunter")).toBe(false);
+    expect(jobCanWear(sword, "bulwark")).toBe(true);
+    expect(jobCanWear(sword, "hunter")).toBe(false);
+    expect(jobCanWear(axe, "guardian")).toBe(true);
+    expect(jobCanWear(axe, "bulwark")).toBe(false);
   });
 
   it("comparaison avec ce que l'objet remplacerait (bouclier compris pour une arme à deux mains)", () => {
@@ -93,7 +96,13 @@ describe("inventaire", () => {
     expect(missingMaterials(recipe, [{ ...bark, quantity: 3 }])).toEqual([]);
     expect(craftChance(recipe, 2, true)).toBe(25);
     expect(craftChance(recipe, 3, true)).toBe(10);
-    expect(recipesForBuild([recipe, { ...recipe, id: "s2", item: axe }], "bulwark").map((r) => r.id)).toEqual(["s1"]);
+    expect(recipesForJob([recipe, { ...recipe, id: "s2", item: axe }], "bulwark").map((r) => r.id)).toEqual(["s1"]);
+  });
+
+  it("une seule forge d'affixes par objet", () => {
+    expect(canForgeAffixes(sword)).toBe(true);
+    expect(canForgeAffixes(gear("f", ["armor"], {}, { affixes: [{ stat: "vit", value: 1, rarity: "common" }] }))).toBe(false);
+    expect(canForgeAffixes(potion)).toBe(false);
   });
 
   it("objets gagnés entre deux inventaires", () => {
@@ -106,28 +115,31 @@ describe("inventaire", () => {
 });
 
 describe("barre de compétences", () => {
-  it("compétences du build actif et du tronc commun de son rôle, par niveau de déblocage", () => {
-    expect(barSkills(SKILLS, "bulwark").map((s) => s.id)).toEqual(["strike", "bash", "oak"]);
-    expect(barSkills(SKILLS, "thunder").map((s) => s.id)).toEqual(["strike", "thunder", "oak"]);
-    expect(barSkills(SKILLS, "volva").map((s) => s.id)).toEqual(["mend"]);
+  it("barre unique : seulement les compétences de la barre, dans son ordre ; liste de soutien à part", () => {
+    const me = selfState();
+    expect(barSkills(SKILLS, me).map((s) => s.id)).toEqual(["bash", "oak"]);
+    const order = selfState({ autoCombat: { enabled: false, config: { ...me.autoCombat.config, skillOrder: ["oak", "strike", "mastery"] }, target: null } });
+    expect(barSkills(SKILLS, order).map((s) => s.id)).toEqual(["oak"]);
+    const support = selfState({ autoCombat: { enabled: false, config: { ...me.autoCombat.config, skillOrder: ["bash"], supportOrder: ["oak"] }, target: null } });
+    const slot = supportSlot(SKILLS, { ...support, cooldownsUntil: { oak: 9_000 } }, 8_000);
+    expect(slot.key).toBe(6);
+    expect(slot.skills.map((s) => s.id)).toEqual(["oak"]);
+    expect(slot.ready).toBe(0);
+    expect(learnedLevel(me, "strike", SKILLS)).toBe(1);
+    expect(learnedLevel(me, "arrow", SKILLS)).toBe(0);
   });
 
-  it("verrouillage et recharges en temps serveur", () => {
-    const slots = skillBar(SKILLS, "bulwark", 2, { bash: 10_000 }, 7_500);
-    expect(slots.map((s) => [s.key, s.skill.id, s.locked, s.cooldownMs])).toEqual([
-      [1, "strike", false, 0],
-      [2, "bash", false, 2500],
-      [3, "oak", true, 0],
+  it("recharges et délai après lancer en temps serveur", () => {
+    const slots = skillBar(SKILLS, selfState({ cooldownsUntil: { bash: 10_000 } }), 7_500);
+    expect(slots.map((s) => [s.key, s.skill.id, s.level, s.cooldownMs])).toEqual([
+      [1, "bash", 1, 2500],
+      [2, "oak", 1, 0],
     ]);
-    expect(slots[1]!.cooldownFraction).toBeCloseTo(0.5);
-    expect(cooldownRemaining({ bash: 10_000 }, "bash", 12_000)).toBe(0);
-  });
-
-  it("recharge globale : affichée sur les compétences prêtes, sans masquer une recharge plus longue", () => {
-    const slots = skillBar(SKILLS, "bulwark", 2, { bash: 10_000 }, 7_500, 7_750);
-    expect(slots.map((s) => s.cooldownMs)).toEqual([250, 2500, 250]);
     expect(slots[0]!.cooldownFraction).toBeCloseTo(0.5);
-    expect(slots[1]!.cooldownFraction).toBeCloseTo(0.5);
+    expect(cooldownRemaining({ bash: 10_000 }, "bash", 12_000)).toBe(0);
+    const global = skillBar(SKILLS, selfState({ cooldownsUntil: { bash: 10_000 }, globalCooldownUntil: 7_750 }), 7_500);
+    expect(global.map((s) => s.cooldownMs)).toEqual([2500, 250]);
+    expect(global[1]!.cooldownFraction).toBeCloseTo(0.5);
   });
 
   it("texte de recharge", () => {

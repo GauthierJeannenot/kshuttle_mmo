@@ -1,18 +1,25 @@
 /**
- * Panneau personnage (touche C), façon fenêtre de statut de Ragnarok : build (`set_build`, deux par
- * rôle), six attributs du build actif avec leur coût croissant (`raise_attribute`) et stats dérivées.
+ * Panneau personnage (touche C), façon fenêtre de statut de Ragnarok : classes (contrat 2.11 : six classes de
+ * départ, deux évolutions chacune, `set_job` et `evolve`), six attributs de la classe active avec leur coût
+ * croissant (`raise_attribute`) et stats dérivées.
  */
-import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, type Attribute, type Build, type Role, type SelfState } from "../../../shared/protocol";
+import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, MAX_JOB_LEVEL, type Attribute, type Evolution, type Job, type SelfState } from "../../../shared/protocol";
 import { affordableSteps } from "../game/attributes";
-import { ATTRIBUTE_HINTS, ATTRIBUTE_LABELS, BUILD_HINTS, BUILD_LABELS, ROLE_BUILDS, ROLE_LABELS } from "../game/labels";
+import { ATTRIBUTE_HINTS, ATTRIBUTE_LABELS, BASE_CLASS_ORDER, CLASS_EVOLUTIONS, JOB_HINTS, JOB_LABELS, jobTitle } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
-const ROLES: Role[] = ["guardian", "striker", "support"];
-
 export interface CharacterActions {
   raise(attribute: Attribute, amount: number): void;
-  setBuild(build: Build): void;
+  setJob(job: Job): void;
+  evolve(job: Evolution): void;
+}
+
+/** État d'une classe pour le joueur : active, jouable, à débloquer par évolution, ou verrouillée. */
+export function jobChoice(me: Pick<SelfState, "job" | "jobs">, job: Job, base: Job): "active" | "playable" | "evolve" | "locked" {
+  if (me.job === job) return "active";
+  if (job === base || me.jobs[job] !== undefined) return "playable";
+  return (me.jobs[base] ?? 0) >= MAX_JOB_LEVEL ? "evolve" : "locked";
 }
 
 /** Valeur affichée « base + bonus » (bonus négatif possible : affaiblissement). */
@@ -56,27 +63,39 @@ export class CharacterWindow {
 
   update(me: SelfState | null, name: string): void {
     if (!this.win.visible || !me) return;
-    const sig = JSON.stringify([me.level, me.build, me.attributes, me.attributeBonus, me.derived, me.unspentPoints, me.inCombat, name]);
+    const sig = JSON.stringify([me.level, me.job, me.jobs, me.attributes, me.attributeBonus, me.derived, me.unspentPoints, me.inCombat, name]);
     if (!this.memo.changed(sig)) return;
 
-    // Un rang par rôle, ses deux builds en puces.
-    const roles = ROLES.map((role) => {
-      const chips = ROLE_BUILDS[role].map((build) => {
-        const active = build === me.build;
+    // Un rang par classe de départ, suivie de ses deux évolutions.
+    const classes = BASE_CLASS_ORDER.map((base) => {
+      const chips = [base, ...CLASS_EVOLUTIONS[base]].map((job) => {
+        const choice = jobChoice(me, job, base);
+        const level = me.jobs[job];
+        const why =
+          choice === "active"
+            ? "Classe active"
+            : me.inCombat && choice !== "locked"
+              ? "Impossible en combat"
+              : choice === "playable"
+                ? "Clic : jouer cette classe (points, compétences et équipement propres)"
+                : choice === "evolve"
+                  ? "Clic : évoluer (métier 1, nouvelle copie de l'arbre de départ à 40 points)"
+                  : `Évolution au métier ${MAX_JOB_LEVEL} de ${JOB_LABELS[base]}`;
         const b = el(
           "button",
           {
             type: "button",
-            className: `chip${active ? " on" : ""}`,
-            disabled: active || me.inCombat,
-            title: `${BUILD_HINTS[build]}\n${active ? "Build actif" : me.inCombat ? "Impossible en combat" : "Clic : changer de build (points, compétences et équipement propres)"}`,
+            className: `chip${choice === "active" ? " on" : ""}${choice === "evolve" ? " evolve" : ""}`,
+            disabled: choice === "active" || choice === "locked" || me.inCombat,
+            title: `${JOB_HINTS[job]}\n${why}`,
           },
-          BUILD_LABELS[build],
+          choice === "evolve" ? `↑ ${JOB_LABELS[job]}` : JOB_LABELS[job],
+          level !== undefined ? el("small", {}, ` ${level}`) : "",
         );
-        b.addEventListener("click", () => this.actions.setBuild(build));
+        b.addEventListener("click", () => (choice === "evolve" ? this.actions.evolve(job as Evolution) : this.actions.setJob(job)));
         return b;
       });
-      return el("div", { className: "role-choice" }, el("span", { className: "chips-label" }, `${ROLE_LABELS[role]} :`), ...chips);
+      return el("div", { className: "role-choice" }, ...chips);
     });
 
     const rows = ATTRIBUTES.map((attr) => {
@@ -108,14 +127,15 @@ export class CharacterWindow {
     });
     const derived = derivedRows(me).map(([label, value, hint]) => el("tr", { title: hint }, el("th", {}, label), el("td", {}, value)));
     this.win.body.replaceChildren(
-      el("p", { className: "char-head" }, `${name} · ${ROLE_LABELS[me.role]} · ${BUILD_LABELS[me.build]} · niveau ${me.level}`),
-      el("p", { className: "hint" }, BUILD_HINTS[me.build]),
-      ...roles,
-      me.inCombat ? el("p", { className: "hint" }, "Changement de build impossible en combat.") : "",
+      el("p", { className: "char-head" }, `${name} · ${jobTitle(me.job)} · niveau ${me.level} · métier ${me.jobLevel}`),
+      el("p", { className: "hint" }, JOB_HINTS[me.job]),
+      el("p", { className: "chips-label" }, `Classes (niveau de métier ; évolution au métier ${MAX_JOB_LEVEL}) :`),
+      ...classes,
+      me.inCombat ? el("p", { className: "hint" }, "Changement de classe impossible en combat.") : "",
       el(
         "p",
         { className: me.unspentPoints > 0 ? "points-left" : "hint" },
-        me.unspentPoints > 0 ? `${me.unspentPoints} point${me.unspentPoints > 1 ? "s" : ""} à répartir` : "Aucun point à répartir (chaque build en gagne à chaque niveau).",
+        me.unspentPoints > 0 ? `${me.unspentPoints} point${me.unspentPoints > 1 ? "s" : ""} à répartir` : "Aucun point à répartir (chaque classe en gagne à chaque niveau).",
       ),
       el("table", { className: "stats" }, ...rows),
       el("p", { className: "hint" }, "Attribut de base + bonus d'équipement et de renforts. Monter un attribut coûte plus cher à mesure qu'il grandit (2 points jusqu'à 10, puis +1 tous les 10)."),

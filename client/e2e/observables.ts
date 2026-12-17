@@ -28,6 +28,7 @@ export interface QuestObservation {
 /** Rapport d'un parcours, écrit en JSON. */
 export interface RunReport {
   run: string;
+  /** Métier actif. */
   build: string;
   startedAt: string;
   /** Durée de la prise des quêtes à la fin du parcours. */
@@ -163,7 +164,7 @@ export class RunObserver {
     const minutes = (ms: number) => Math.max(ms, 1) / 60_000;
     return {
       run: this.run,
-      build: this.self?.build ?? "",
+      build: this.self?.job ?? "",
       startedAt: new Date(this.startMs).toISOString(),
       durationMs,
       levelStart: this.levelStart,

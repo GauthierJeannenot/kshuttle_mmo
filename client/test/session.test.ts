@@ -82,9 +82,16 @@ describe("boucle d'intentions de déplacement", () => {
 });
 
 describe("compétences", () => {
-  it("emplacements 1 à n : compétences du rôle, par niveau de déblocage", () => {
+  it("emplacements 1 à n : compétences actives apprises, l'ordre d'auto-combat d'abord", () => {
     const { session } = readySession();
-    expect([1, 2, 3, 4].map((k) => session.slotSkill(k))).toEqual(["strike", "bash", "oak", null]);
+    expect([1, 2, 3].map((k) => session.slotSkill(k))).toEqual(["bash", "oak", null]);
+  });
+
+  it("compétence non apprise ou passive : refusée localement", () => {
+    const { sender, session } = readySession();
+    expect(session.useSkill("arrow")).toBe("locked");
+    expect(session.useSkill("mastery")).toBe("locked");
+    expect(sender.count("use_skill")).toBe(0);
   });
 
   it("use_skill sur le monstre sélectionné, sinon survolé, sinon null (le serveur choisit)", () => {
@@ -122,19 +129,28 @@ describe("compétences", () => {
     expect(sender.count("use_skill")).toBe(0);
   });
 
-  it("set_build : envoyé hors combat, refusé localement en combat", () => {
+  it("set_job, evolve, learn_skill, reset_skills : envoyés hors combat, refusés localement en combat", () => {
     const { sender, session } = readySession();
-    expect(session.setBuild("bulwark")).toBe(false);
-    expect(session.setBuild("valkyrie")).toBe(true);
-    expect(sender.last("set_build")).toEqual({ t: "set_build", build: "valkyrie" });
-    expect(validateClientMessage(sender.last("set_build")!)).toBeNull();
+    expect(session.setJob("guardian")).toBe(false);
+    expect(session.setJob("archer")).toBe(true);
+    expect(sender.last("set_job")).toEqual({ t: "set_job", job: "archer" });
+    expect(validateClientMessage(sender.last("set_job")!)).toBeNull();
+    expect(session.evolve("bulwark")).toBe(true);
+    expect(validateClientMessage(sender.last("evolve")!)).toBeNull();
+    expect(session.learnSkill("bash")).toBe(true);
+    expect(sender.last("learn_skill")).toEqual({ t: "learn_skill", skill: "bash" });
+    expect(session.resetSkills("base")).toBe(true);
+    expect(validateClientMessage(sender.last("reset_skills")!)).toBeNull();
     session.onMessage({ t: "self", self: selfState({ inCombat: true }) }, 0);
-    expect(session.setBuild("hunter")).toBe(false);
+    expect(session.setJob("mage")).toBe(false);
+    expect(session.resetSkills("base")).toBe(false);
     expect(session.state.notices.at(-1)?.text).toBe("Impossible en combat");
   });
 
   it("compétence sur soi : cible nulle ; sur un allié : allié sélectionné sinon soi", () => {
-    const { sender, session } = readySession({ level: 3 });
+    const { sender, session } = readySession({ skills: { base: { levels: { oak: 1, mend: 1 }, points: 0 }, evolution: null } });
+    const cfg = session.state.me!.autoCombat.config;
+    cfg.skillOrder = ["oak", "mend"];
     session.useSkill("oak");
     expect(sender.last("use_skill")).toEqual({ t: "use_skill", skill: "oak", target: null });
     session.useSkill("mend");
@@ -145,11 +161,22 @@ describe("compétences", () => {
   });
 
   it("verrouillée ou en recharge : rien n'est envoyé, refus affiché", () => {
-    const { sender, session } = readySession({ cooldownsUntil: { bash: SERVER_TIME + 3000 } });
+    const { sender, session } = readySession({ cooldownsUntil: { bash: SERVER_TIME + 3000 }, skills: { base: { levels: { bash: 1 }, points: 0 }, evolution: null } });
     expect(session.useSkill("oak")).toBe("locked");
     expect(session.useSkill("bash")).toBe("cooldown");
     expect(sender.count("use_skill")).toBe(0);
-    expect(session.state.notices.map((n) => n.text)).toEqual(["Endurance : niveau 3 requis", "Coup de bouclier : en recharge"]);
+    expect(session.state.notices.map((n) => n.text)).toEqual(["Endurance : pas encore apprise", "Coup de bouclier : en recharge"]);
+  });
+
+  it("barre unique : une compétence apprise hors de la barre ne part pas ; bouton de soutien", () => {
+    const { sender, session } = readySession({ skills: { base: { levels: { bash: 1, oak: 1 }, points: 0 }, evolution: null } });
+    session.state.me!.autoCombat.config.skillOrder = ["bash"];
+    expect(session.useSkill("oak")).toBe("locked");
+    expect(sender.count("use_skill")).toBe(0);
+    expect(session.useSupport()).toBe("locked");
+    session.state.me!.autoCombat.config.supportOrder = ["oak"];
+    expect(session.useSupport()).toBe("sent");
+    expect(sender.last("use_support")).toEqual({ t: "use_support" });
   });
 
   it("K.O. : rien n'est envoyé", () => {
@@ -222,13 +249,13 @@ describe("auto-combat", () => {
     expect(sender.last("auto_config")?.config.targets).toBe("all");
     session.toggleAutoTarget("imp");
     session.targetAllMonsters();
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["strike", "bash"], targets: "all", potionBelowPct: null, restBelowPct: 50 });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "oak"], supportOrder: [], targets: "all", potionBelowPct: null, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
   });
 
   it("configuration : seuil de potion borné à 1–99", () => {
     const { sender, session } = readySession();
-    session.setAutoConfig({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 150, restBelowPct: 50 });
-    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], targets: "all", potionBelowPct: 99, restBelowPct: 50 });
+    session.setAutoConfig({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 150, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
+    expect(sender.last("auto_config")?.config).toEqual({ skillOrder: ["bash", "strike"], supportOrder: [], targets: "all", potionBelowPct: 99, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
   });
 
   it("refus du serveur : retour à l'état serveur", () => {
@@ -300,7 +327,7 @@ describe("objets, attributs et chat", () => {
     session.useSkill("oak");
     session.toggleAuto();
     session.toggleAutoTarget("imp");
-    session.setAutoConfig({ skillOrder: ["strike"], targets: ["imp"], potionBelowPct: 40, restBelowPct: 50 });
+    session.setAutoConfig({ skillOrder: ["strike"], supportOrder: [], targets: ["imp"], potionBelowPct: 40, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     session.equip("it1");
     session.unequip("head_top");
     session.craft("eq_ash_sword", 1, "fire");

@@ -1,19 +1,21 @@
 /**
- * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 6, et sélection des monstres
- * de l'auto-combat en un clic (puces des types de la zone).
+ * Barre de combat : bouton d'auto-combat, barre de compétences 1 à 5 (la seule d'où l'on lance une compétence,
+ * à la main comme en auto), bouton de soutien (6 : toute la liste de renforts), et sélection des monstres de
+ * l'auto-combat en un clic (puces des types de la zone).
  */
 import { monsterTraitsText } from "../game/monster-traits";
 import type { AutoCombatConfig, MonsterTypeId } from "../../../shared/protocol";
 import { isTargetSelected } from "../game/autocombat";
 import type { PotionSlot } from "../game/potions";
-import type { SkillSlot } from "../game/skills";
-import { formatCooldown } from "../game/skills";
+import type { SkillSlot, SupportSlot } from "../game/skills";
+import { formatCooldown, levelInfo } from "../game/skills";
 import type { MonsterTypeInfo } from "../../../shared/protocol";
 import { el } from "./dom";
 import { Memo } from "./window";
 
 export interface CombatBarActions {
   useSlot(key: number): void;
+  useSupport(): void;
   toggleAuto(): void;
   openAutoConfig(): void;
   toggleTarget(type: MonsterTypeId): void;
@@ -21,7 +23,7 @@ export interface CombatBarActions {
   drinkPotion(): void;
 }
 
-const TARGET_TEXT: Record<"self" | "enemy" | "ally", string> = { self: "sur soi", enemy: "sur un monstre", ally: "sur un allié" };
+const TARGET_TEXT: Record<"self" | "enemy" | "ally" | "passive", string> = { self: "sur soi", enemy: "sur un monstre", ally: "sur un allié", passive: "passive" };
 
 interface SlotEls {
   root: HTMLButtonElement;
@@ -34,6 +36,8 @@ export class CombatBar {
   private readonly slotsRow: HTMLDivElement;
   private readonly autoBtn: HTMLButtonElement;
   private readonly potion: SlotEls & { count: HTMLSpanElement; name: HTMLSpanElement };
+  private readonly support: { root: HTMLButtonElement; count: HTMLSpanElement };
+  private readonly supportMemo = new Memo();
   private readonly potionMemo = new Memo();
   private potionCooldownTotal = 0;
   private lastPotionCooldown = 0;
@@ -62,8 +66,22 @@ export class CombatBar {
     const root = el("button", { type: "button", className: "skill-slot potion-slot" }, el("span", { className: "slot-key" }, "H"), name, count, shade, timer);
     root.addEventListener("click", () => actions.drinkPotion());
     this.potion = { root, shade, timer, count, name };
+    const supportCount = el("span", { className: "slot-count" });
+    const supportRoot = el(
+      "button",
+      { type: "button", className: "skill-slot support-slot" },
+      el("span", { className: "slot-key" }, "6"),
+      el("span", { className: "slot-name" }, "Soutien"),
+      supportCount,
+    );
+    supportRoot.addEventListener("click", () => actions.useSupport());
+    supportRoot.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      actions.openAutoConfig();
+    });
+    this.support = { root: supportRoot, count: supportCount };
     parent.appendChild(
-      el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow, root)),
+      el("div", { className: "combat-bar" }, this.chips, el("div", { className: "skill-row" }, this.autoBtn, this.slotsRow, supportRoot, root)),
     );
   }
 
@@ -74,6 +92,7 @@ export class CombatBar {
 
   update(view: {
     slots: SkillSlot[];
+    support: SupportSlot;
     autoEnabled: boolean;
     autoPending: boolean;
     config: AutoCombatConfig;
@@ -82,13 +101,14 @@ export class CombatBar {
     now: number;
   }): void {
     this.updatePotion(view.potion);
+    this.updateSupport(view.support);
     this.autoBtn.classList.toggle("on", view.autoEnabled);
     this.autoBtn.classList.toggle("pending", view.autoPending);
     if (this.autoMemo.changed(String(view.autoEnabled))) {
       this.autoBtn.replaceChildren(el("span", { className: "auto-label" }, "Auto"), el("span", { className: "auto-state" }, view.autoEnabled ? "activé" : "coupé"));
     }
 
-    const sig = JSON.stringify(view.slots.map((s) => [s.skill.id, s.locked]));
+    const sig = JSON.stringify(view.slots.map((s) => [s.skill.id, s.level]));
     if (this.slotsMemo.changed(sig)) this.buildSlots(view.slots);
     view.slots.forEach((s, i) => {
       const e = this.slotEls[i];
@@ -100,6 +120,17 @@ export class CombatBar {
     });
 
     this.updateChips(view.config, view.monsterTypes);
+  }
+
+  private updateSupport(s: SupportSlot): void {
+    const e = this.support;
+    if (!this.supportMemo.changed(JSON.stringify([s.skills.map((k) => k.id), s.ready]))) return;
+    e.count.textContent = s.skills.length > 0 ? `${s.ready}/${s.skills.length}` : "";
+    e.root.classList.toggle("empty", s.skills.length === 0);
+    e.root.title =
+      s.skills.length > 0
+        ? `Soutien (${s.key}) : lance à la suite ${s.skills.map((k) => k.name).join(", ")}.\nEn auto, chaque renfort est relancé dès qu'il expire. Clic droit : réglages.`
+        : `Soutien (${s.key}) : liste vide. Clic droit : choisir les renforts.`;
   }
 
   private updatePotion(p: PotionSlot): void {
@@ -122,6 +153,7 @@ export class CombatBar {
 
   private buildSlots(slots: SkillSlot[]): void {
     this.slotEls = slots.map((s) => {
+      const info = levelInfo(s.skill, s.level);
       const shade = el("div", { className: "slot-shade" });
       const timer = el("span", { className: "slot-timer" });
       const root = el(
@@ -129,11 +161,11 @@ export class CombatBar {
         {
           type: "button",
           className: `skill-slot${s.locked ? " locked" : ""}`,
-          title: `${s.skill.name} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${s.skill.range > 0 ? ` · portée ${s.skill.range}` : ""} · recharge ${s.skill.cooldownMs / 1000} s${s.locked ? ` · niveau ${s.skill.unlockLevel} requis` : ""}\n${s.skill.description}`,
+          title: `${s.skill.name} ${s.level} (${s.key}) · ${TARGET_TEXT[s.skill.target]}${info.range > 0 ? ` · portée ${info.range}` : ""} · recharge ${info.cooldownMs / 1000} s\n${info.description}`,
         },
         el("span", { className: "slot-key" }, String(s.key)),
         el("span", { className: "slot-name" }, s.skill.name),
-        s.locked ? el("span", { className: "slot-lock" }, `Nv ${s.skill.unlockLevel}`) : "",
+        el("span", { className: "slot-lock" }, `Nv ${s.level}`),
         shade,
         timer,
       );
@@ -144,7 +176,7 @@ export class CombatBar {
   }
 
   private updateChips(config: AutoCombatConfig, types: ReadonlyMap<MonsterTypeId, MonsterTypeInfo>): void {
-    const known = [...types.values()].sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
+    const known = [...types.values()].filter((t) => !t.mvp && !t.escort).sort((a, b) => a.minLevel - b.minLevel || a.name.localeCompare(b.name, "fr"));
     // Types choisis mais absents de la zone : affichés quand même pour pouvoir les retirer.
     const extra = config.targets === "all" ? [] : config.targets.filter((t) => !types.has(t));
     const sig = JSON.stringify([config.targets, known.map((k) => [k.id, k.minLevel, k.maxLevel]), extra]);

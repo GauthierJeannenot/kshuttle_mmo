@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newCharacterData } from "../src/character.ts";
+import { jobData } from "./helpers.ts";
 import { cycleLength, HUNTS, huntInfo, tierKills } from "../src/content/hunts.ts";
 import { ITEMS_BY_ID } from "../src/content/items.ts";
 import { MONSTER_TYPES } from "../src/content/monsters.ts";
@@ -16,7 +17,7 @@ const zone = zoneFromMap("t", "Test", ["#####", "#P..#", "#####"], {});
 
 function setup() {
   const world = new World(zone, { rng: () => 0.1, spawnMonsters: false });
-  const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", zone.playerSpawn, "hunter") });
+  const p = world.addPlayer({ characterId: 1, name: "J1", data: jobData("t", zone.playerSpawn, "archer", { ash_arrow: 1 }) });
   return { world, p };
 }
 
@@ -29,7 +30,8 @@ function rewards(world: World): Extract<PrivateMessage, { t: "hunt_reward" }>[] 
 
 describe("contenu des paliers", () => {
   it("chaque monstre a ses paliers : métal, monnaie, monnaie de chasse, puis son âme", () => {
-    for (const m of MONSTER_TYPES) {
+    // Les serviteurs de boss (contrat 2.13) n'ont pas de paliers.
+    for (const m of MONSTER_TYPES.filter((t) => !t.escort)) {
       const def = HUNTS.get(m.id)!;
       assert.ok(def, m.id);
       assert.deepEqual(def.tiers.map((t) => t.reward.kind), ["item", "currency", "huntCurrency", "item"]);
@@ -85,7 +87,7 @@ describe("progression des paliers", () => {
     // Deux premiers tirages à 0 (critique, puis toucher : la CHA du vættelin empêche le critique) ; ensuite 0,99, pas de butin.
     let forced = 2;
     const world = new World(z, { rng: () => (forced-- > 0 ? 0 : 0.99), spawnMonsters: true });
-    const p = world.addPlayer({ characterId: 1, name: "J1", data: newCharacterData("t", z.playerSpawn, "hunter") });
+    const p = world.addPlayer({ characterId: 1, name: "J1", data: jobData("t", z.playerSpawn, "archer", { ash_arrow: 1 }) });
     const m = world.allMonsters()[0]!;
     m.hp = 1;
     assert.equal(world.useSkill(p.id, "ash_arrow", m.id), "ok");

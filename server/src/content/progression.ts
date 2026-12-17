@@ -1,10 +1,10 @@
 /**
- * Progression : courbe d'XP de Ragnarok pre-renewal (table de base, taux x1), builds.
+ * Progression : courbe d'XP de Ragnarok pre-renewal (table de base, taux x1), classe par défaut.
  *
  * Les attributs, leurs points et les stats dérivées sont dans `combat/stats.ts`.
  */
 
-import { MAX_LEVEL, type Build, type Role } from "../../../shared/protocol.ts";
+import { MAX_LEVEL, type BaseClass } from "../../../shared/protocol.ts";
 
 export { MAX_LEVEL };
 
@@ -46,14 +46,5 @@ export function xpFactor(playerLevel: number, monsterLevel: number): number {
   return Math.max(0.1, 1 - 0.2 * (diff - 2));
 }
 
-/** Les deux builds de chaque rôle ; le premier est celui par défaut. */
-export const ROLE_BUILDS: Record<Role, readonly [Build, Build]> = {
-  guardian: ["bulwark", "thunder"],
-  striker: ["hunter", "runecaster"],
-  support: ["volva", "valkyrie"],
-};
-
-export const BUILDS: readonly Build[] = ["bulwark", "thunder", "hunter", "runecaster", "volva", "valkyrie"];
-
-/** Build des nouveaux personnages. */
-export const DEFAULT_BUILD: Build = "hunter";
+/** Classe de départ des nouveaux personnages quand `hello.job` est absent. */
+export const DEFAULT_JOB: BaseClass = "guardian";

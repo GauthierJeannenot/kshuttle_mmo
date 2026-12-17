@@ -1,22 +1,25 @@
 /**
  * Point d'entrée du client : écran de connexion, puis boucle de jeu.
  */
-import { CLOSE_CODES, NPC, PROTOCOL_VERSION } from "../../shared/protocol";
+import { CLOSE_CODES, NPC, PROTOCOL_VERSION, type BaseClass } from "../../shared/protocol";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
 import { questsToClaim, questTracker } from "./game/quests";
-import { barSkills, skillBar } from "./game/skills";
+import { activeSkills, skillBar, SUPPORT_KEY, supportSlot } from "./game/skills";
 import { GameSession } from "./game/session";
+import { AccountApi, apiBaseFor } from "./net/accounts";
 import { Connection } from "./net/connection";
 import { Renderer } from "./render/renderer";
 import { forgetSession, loadSession, saveSession } from "./storage";
 import { AutoConfigWindow } from "./ui/auto-config";
 import { CharacterWindow } from "./ui/character";
+import { SkillTreeWindow } from "./ui/skill-tree";
 import { ChatWindow } from "./ui/chat";
 import { CombatBar } from "./ui/combat-bar";
 import { Hud } from "./ui/hud";
 import { InventoryWindow } from "./ui/inventory";
+import { showAccount } from "./ui/account";
 import { showLogin } from "./ui/login";
 import { HuntWindow } from "./ui/hunts";
 import { MenuBar } from "./ui/menu-bar";
@@ -27,6 +30,7 @@ import { ForgeWindow } from "./ui/forge";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
+import { BossFrame, bossLines } from "./ui/boss-frame";
 import { PartyPanel } from "./ui/party";
 import { PlayerFrame } from "./ui/player-frame";
 import "./style.css";
@@ -35,15 +39,26 @@ const serverUrl = resolveServerUrl(window.location.search, import.meta.env.VITE_
 const app = document.getElementById("app")!;
 
 async function start(): Promise<void> {
-  const saved = loadSession(localStorage, serverUrl);
-  const login = await showLogin(app, {
-    serverUrl,
-    savedName: saved?.name,
-    hasToken: !!saved?.token,
-  });
-  if (login.fresh) forgetSession(localStorage, serverUrl);
-  let token = login.fresh ? undefined : saved?.token;
-  saveSession(localStorage, serverUrl, { name: login.name, token });
+  // Comptes Google obligatoires (contrat 2.14). L'ancien écran invité ne sert qu'aux serveurs de test
+  // (ALLOW_GUESTS) et au serveur factice (mode mock), qui n'a pas d'API de comptes.
+  const accounts = new AccountApi(apiBaseFor(serverUrl), localStorage);
+  const accountConfig = await accounts.config();
+  const guestMode = accountConfig ? accountConfig.guests : import.meta.env.MODE === "mock";
+
+  let login: { name: string; job?: BaseClass };
+  let token: string | undefined;
+  if (guestMode) {
+    const saved = loadSession(localStorage, serverUrl);
+    const guest = await showLogin(app, { serverUrl, savedName: saved?.name, hasToken: !!saved?.token });
+    if (guest.fresh) forgetSession(localStorage, serverUrl);
+    token = guest.fresh ? undefined : saved?.token;
+    saveSession(localStorage, serverUrl, { name: guest.name, token });
+    login = guest;
+  } else {
+    const account = await showAccount(app, { api: accounts, config: accountConfig, serverUrl });
+    login = { name: account.name };
+    token = account.token;
+  }
 
   const view = document.createElement("div");
   view.className = "game";
@@ -61,7 +76,10 @@ async function start(): Promise<void> {
 
   const connection = new Connection({
     url: serverUrl,
-    hello: () => (token ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token } : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name }),
+    hello: () =>
+      token
+        ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token }
+        : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, ...(login.job ? { job: login.job } : {}) },
     onMessage: (msg) => session.onMessage(msg, performance.now()),
     onBadFrame: (raw) => console.warn("Trame serveur illisible ignorée :", raw.slice(0, 200)),
     onStatus: (status, detail) => {
@@ -89,6 +107,13 @@ async function start(): Promise<void> {
             connection.connect();
           },
         });
+      } else if (code === CLOSE_CODES.unauthorized) {
+        // Jeton de jeu refusé (session expirée ou fermée ailleurs) : retour à la connexion au compte.
+        session?.onDisconnected();
+        hud.showBanner("Ta session a expiré : reconnecte-toi avec Google.", "error", undefined, {
+          label: "Se reconnecter",
+          run: () => window.location.reload(),
+        });
       } else if (code === CLOSE_CODES.rateExceeded) {
         hud.showBanner("Déconnecté : trop de messages envoyés. Reconnexion…", "warn");
       }
@@ -98,7 +123,8 @@ async function start(): Promise<void> {
   session = new GameSession(connection, {
     onToken: (t) => {
       token = t;
-      saveSession(localStorage, serverUrl, { name: login.name, token: t });
+      // Mode invité seulement : en compte, le jeton de jeu est redemandé à chaque visite.
+      if (guestMode) saveSession(localStorage, serverUrl, { name: login.name, token: t });
     },
     onError: (e) => {
       switch (e.code) {
@@ -136,7 +162,12 @@ async function start(): Promise<void> {
   const playerName = () => state.selfEntity?.name ?? login.name;
   const charWin = new CharacterWindow(ui, {
     raise: (attribute, amount) => session.raiseAttribute(attribute, amount),
-    setBuild: (build) => session.setBuild(build),
+    setJob: (job) => session.setJob(job),
+    evolve: (job) => session.evolve(job),
+  });
+  const skillWin = new SkillTreeWindow(ui, {
+    learn: (skill) => session.learnSkill(skill),
+    reset: (tree) => session.resetSkills(tree),
   });
   const frame = new PlayerFrame(ui, () => charWin.open());
   const partyPanel = new PartyPanel(
@@ -150,6 +181,7 @@ async function start(): Promise<void> {
   );
   const maps = new ZoneMaps(ui, (pos) => session.moveTo(pos));
   const notices = new NoticeArea(ui);
+  const bossFrame = new BossFrame(ui);
   const autoWin = new AutoConfigWindow(ui, (config) => session.setAutoConfig(config));
   const invWin = new InventoryWindow(ui, {
     equip: (uid) => session.equip(uid),
@@ -176,6 +208,7 @@ async function start(): Promise<void> {
   invWin.win.onClose = () => state.newItems.clear();
   const menu = new MenuBar(ui, [
     { label: "Personnage", key: "C", win: charWin.win, open: () => charWin.open() },
+    { label: "Compétences", key: "P", win: skillWin.win, open: () => skillWin.open() },
     { label: "Inventaire", key: "I", win: invWin.win, open: () => invWin.open() },
     { label: "Boutique", key: "B", win: shopWin.win, open: () => shopWin.open() },
     { label: "Forge", key: "F", win: forgeWin.win, open: () => forgeWin.open() },
@@ -190,6 +223,7 @@ async function start(): Promise<void> {
   }
   const combat = new CombatBar(ui, {
     useSlot: (key) => useSlot(key),
+    useSupport: () => session.useSupport(),
     toggleAuto: () => session.toggleAuto(),
     openAutoConfig: () => (autoWin.win.visible ? autoWin.win.hide() : autoWin.open()),
     toggleTarget: (type) => session.toggleAutoTarget(type),
@@ -220,10 +254,11 @@ async function start(): Promise<void> {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     if (e.repeat && !e.code.startsWith("Digit")) return;
-    const digit = /^Digit([1-6])$/.exec(e.code);
+    const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit) {
       e.preventDefault();
-      useSlot(Number(digit[1]));
+      if (Number(digit[1]) === SUPPORT_KEY) session.useSupport();
+      else useSlot(Number(digit[1]));
       return;
     }
     switch (e.key.toLowerCase()) {
@@ -240,6 +275,10 @@ async function start(): Promise<void> {
       case "c":
         if (charWin.win.visible) charWin.win.hide();
         else charWin.open();
+        break;
+      case "p":
+        if (skillWin.win.visible) skillWin.win.hide();
+        else skillWin.open();
         break;
       case "i":
         if (invWin.win.visible) invWin.win.hide();
@@ -278,6 +317,7 @@ async function start(): Promise<void> {
         else if (huntWin.win.visible) huntWin.win.hide();
         else if (invWin.win.visible) invWin.win.hide();
         else if (charWin.win.visible) charWin.win.hide();
+        else if (skillWin.win.visible) skillWin.win.hide();
         else session.select(null);
         break;
     }
@@ -362,6 +402,8 @@ async function start(): Promise<void> {
       isPartyMember: (id) => state.isPartyMember(id),
       floaters: state.floaters,
       now,
+      isBoss: (e) => e.kind === "monster" && !!e.monsterType && state.monsterTypes.get(e.monsterType)?.mvp === true,
+      tombs: (state.zone?.bosses ?? []).flatMap((b) => (b.tomb && !b.alive ? [b.tomb.pos] : [])),
     });
 
     koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
@@ -370,9 +412,10 @@ async function start(): Promise<void> {
     frame.update(me, state.selfEntity, playerName(), state.skills, serverNow);
     partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
-      const slots = skillBar(state.skills, me.build, me.level, me.cooldownsUntil, serverNow, me.globalCooldownUntil);
+      const slots = skillBar(state.skills, me, serverNow);
       combat.update({
         slots,
+        support: supportSlot(state.skills, me, serverNow),
         autoEnabled: state.auto.enabled,
         autoPending: state.auto.hasPending,
         config: state.auto.config,
@@ -380,7 +423,7 @@ async function start(): Promise<void> {
         potion: potionSlot(state.inventory, state.shop, me.level, me.itemCooldownUntil, serverNow),
         now,
       });
-      autoWin.update(state.auto.config, barSkills(state.skills, me.build), me.level, state.monsterTypes);
+      autoWin.update(state.auto.config, activeSkills(state.skills, me), state.monsterTypes);
     }
     maps.update(
       {
@@ -394,6 +437,7 @@ async function start(): Promise<void> {
       now,
     );
     charWin.update(me, playerName());
+    skillWin.update(me, state.skills);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
     forgeWin.update(state.recipes, me, state.inventory);
@@ -413,6 +457,7 @@ async function start(): Promise<void> {
     questTrackerPanel.update(questTracker(me, state.monsterTypes));
     huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
+    bossFrame.update(bossLines(state.zone?.bosses ?? [], entities, state.monsterTypes, serverNow));
     hud.setLatency(state.latency.smoothedRtt);
     chat.update(state.chat);
     requestAnimationFrame(loop);
