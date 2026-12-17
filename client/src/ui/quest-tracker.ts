@@ -27,14 +27,24 @@ export class QuestTrackerPanel {
     this.root.hidden = view === null;
     if (!view) return;
     this.root.classList.toggle("paused", !view.auto);
-    this.root.title = view.auto ? "Automatisation en cours : toute action reprend la main" : "Cliquer pour reprendre l'automatisation";
+    this.root.classList.toggle("resting", view.resting !== null);
+    this.root.title = view.resting
+      ? "Automatisation en cours : assis pour récupérer, la chasse reprend à tous les PV"
+      : view.auto
+        ? "Automatisation en cours : toute action reprend la main"
+        : "Cliquer pour reprendre l'automatisation";
+    const state = view.resting
+      ? `repos, PV ${view.resting.hp} / ${view.resting.maxHp} ⟳`
+      : view.auto
+        ? "automatique ⟳"
+        : "en pause, cliquer pour reprendre ▶";
     const fill = el("div", { className: "hunt-fill" });
     fill.style.width = `${(view.kills / view.target) * 100}%`;
     this.root.replaceChildren(
       el("div", { className: "qt-title" }, "Quête du jour"),
       el("div", { className: "qt-text" }, view.text),
       el("div", { className: "hunt-bar" }, fill),
-      el("small", { className: "qt-state" }, `${view.kills} / ${view.target} · ${view.auto ? "automatique ⟳" : "en pause, cliquer pour reprendre ▶"}`),
+      el("small", { className: "qt-state" }, `${view.kills} / ${view.target} · ${state}`),
     );
   }
 }

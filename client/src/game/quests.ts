@@ -1,5 +1,5 @@
 /** Quêtes journalières : vue des quêtes du joueur (logique pure, testable). */
-import type { DailyQuest, MonsterTypeId, MonsterTypeInfo, SelfState } from "../../../shared/protocol";
+import type { DailyQuest, EntityState, MonsterTypeId, MonsterTypeInfo, SelfState } from "../../../shared/protocol";
 import { MONSTER_LEVELS, MONSTER_NAMES } from "./labels";
 
 export type QuestStatus = "running" | "done" | "claimed";
@@ -47,6 +47,18 @@ export interface QuestTracker {
   done: boolean;
   /** Automatisation en marche ; sinon un clic sur l'encart la relance. */
   auto: boolean;
+  /** L'automatisation est assise à reprendre ses PV (elle repart à tous les PV) ; `null` sinon. */
+  resting: { hp: number; maxHp: number } | null;
+}
+
+/**
+ * Ajoute à l'encart l'état de repos : automatisation en marche et personnage assis. Sans cela,
+ * une longue pause de régénération ressemble à une automatisation arrêtée.
+ */
+export function withQuestRest(view: QuestTracker | null, self: Pick<EntityState, "hp" | "maxHp" | "sitting"> | undefined): QuestTracker | null {
+  if (!view) return null;
+  const resting = view.auto && self?.sitting ? { hp: Math.round(self.hp), maxHp: self.maxHp } : null;
+  return { ...view, resting };
 }
 
 /**
@@ -73,6 +85,7 @@ export function questTracker(
     target: first.target,
     done,
     auto: me.questAuto ?? false,
+    resting: null,
   };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ClientMessage, DailyQuest } from "../../shared/protocol";
 import { validateClientMessage } from "../dev/mock/validate";
-import { questTracker } from "../src/game/quests";
+import { questTracker, withQuestRest } from "../src/game/quests";
 import { REJECT_TEXT } from "../src/game/labels";
 import { GameSession } from "../src/game/session";
 import { openZone, selfState, welcome } from "./helpers";
@@ -31,6 +31,15 @@ describe("contrat 2.6 : quêtes automatisées", () => {
     expect(next.kills).toBe(10);
     expect(next.auto).toBe(false);
     expect(questTracker(selfState({ quests: quests.map((q) => ({ ...q, claimed: true })), questsTaken: true }))).toBeNull();
+  });
+
+  it("encart : le repos de l'automatisation est affiché (assis, PV), pas en pause", () => {
+    const t = questTracker(selfState({ quests, questsTaken: true, questAuto: true }));
+    expect(withQuestRest(t, { hp: 28.4, maxHp: 61, sitting: true })!.resting).toEqual({ hp: 28, maxHp: 61 });
+    expect(withQuestRest(t, { hp: 28, maxHp: 61 })!.resting).toBeNull();
+    const paused = questTracker(selfState({ quests, questsTaken: true, questAuto: false }));
+    expect(withQuestRest(paused, { hp: 28, maxHp: 61, sitting: true })!.resting).toBeNull();
+    expect(withQuestRest(null, undefined)).toBeNull();
   });
 
   it("intentions quest_take et quest_auto, valides pour le factice ; refus traduit", () => {
