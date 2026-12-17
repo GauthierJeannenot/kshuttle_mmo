@@ -1,13 +1,14 @@
 /**
  * Point d'entrée du client : écran de connexion, puis boucle de jeu.
  */
-import { CLOSE_CODES, NPC, PROTOCOL_VERSION } from "../../shared/protocol";
+import { CLOSE_CODES, NPC, PROTOCOL_VERSION, type BaseClass } from "../../shared/protocol";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
 import { questsToClaim, questTracker } from "./game/quests";
 import { activeSkills, skillBar, SUPPORT_KEY, supportSlot } from "./game/skills";
 import { GameSession } from "./game/session";
+import { AccountApi, apiBaseFor } from "./net/accounts";
 import { Connection } from "./net/connection";
 import { Renderer } from "./render/renderer";
 import { forgetSession, loadSession, saveSession } from "./storage";
@@ -18,6 +19,7 @@ import { ChatWindow } from "./ui/chat";
 import { CombatBar } from "./ui/combat-bar";
 import { Hud } from "./ui/hud";
 import { InventoryWindow } from "./ui/inventory";
+import { showAccount } from "./ui/account";
 import { showLogin } from "./ui/login";
 import { HuntWindow } from "./ui/hunts";
 import { MenuBar } from "./ui/menu-bar";
@@ -37,15 +39,26 @@ const serverUrl = resolveServerUrl(window.location.search, import.meta.env.VITE_
 const app = document.getElementById("app")!;
 
 async function start(): Promise<void> {
-  const saved = loadSession(localStorage, serverUrl);
-  const login = await showLogin(app, {
-    serverUrl,
-    savedName: saved?.name,
-    hasToken: !!saved?.token,
-  });
-  if (login.fresh) forgetSession(localStorage, serverUrl);
-  let token = login.fresh ? undefined : saved?.token;
-  saveSession(localStorage, serverUrl, { name: login.name, token });
+  // Comptes Google obligatoires (contrat 2.14). L'ancien écran invité ne sert qu'aux serveurs de test
+  // (ALLOW_GUESTS) et au serveur factice (mode mock), qui n'a pas d'API de comptes.
+  const accounts = new AccountApi(apiBaseFor(serverUrl), localStorage);
+  const accountConfig = await accounts.config();
+  const guestMode = accountConfig ? accountConfig.guests : import.meta.env.MODE === "mock";
+
+  let login: { name: string; job?: BaseClass };
+  let token: string | undefined;
+  if (guestMode) {
+    const saved = loadSession(localStorage, serverUrl);
+    const guest = await showLogin(app, { serverUrl, savedName: saved?.name, hasToken: !!saved?.token });
+    if (guest.fresh) forgetSession(localStorage, serverUrl);
+    token = guest.fresh ? undefined : saved?.token;
+    saveSession(localStorage, serverUrl, { name: guest.name, token });
+    login = guest;
+  } else {
+    const account = await showAccount(app, { api: accounts, config: accountConfig, serverUrl });
+    login = { name: account.name };
+    token = account.token;
+  }
 
   const view = document.createElement("div");
   view.className = "game";
@@ -63,7 +76,10 @@ async function start(): Promise<void> {
 
   const connection = new Connection({
     url: serverUrl,
-    hello: () => (token ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token } : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, job: login.job }),
+    hello: () =>
+      token
+        ? { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, token }
+        : { t: "hello", protocol: PROTOCOL_VERSION, name: login.name, ...(login.job ? { job: login.job } : {}) },
     onMessage: (msg) => session.onMessage(msg, performance.now()),
     onBadFrame: (raw) => console.warn("Trame serveur illisible ignorée :", raw.slice(0, 200)),
     onStatus: (status, detail) => {
@@ -91,6 +107,13 @@ async function start(): Promise<void> {
             connection.connect();
           },
         });
+      } else if (code === CLOSE_CODES.unauthorized) {
+        // Jeton de jeu refusé (session expirée ou fermée ailleurs) : retour à la connexion au compte.
+        session?.onDisconnected();
+        hud.showBanner("Ta session a expiré : reconnecte-toi avec Google.", "error", undefined, {
+          label: "Se reconnecter",
+          run: () => window.location.reload(),
+        });
       } else if (code === CLOSE_CODES.rateExceeded) {
         hud.showBanner("Déconnecté : trop de messages envoyés. Reconnexion…", "warn");
       }
@@ -100,7 +123,8 @@ async function start(): Promise<void> {
   session = new GameSession(connection, {
     onToken: (t) => {
       token = t;
-      saveSession(localStorage, serverUrl, { name: login.name, token: t });
+      // Mode invité seulement : en compte, le jeton de jeu est redemandé à chaque visite.
+      if (guestMode) saveSession(localStorage, serverUrl, { name: login.name, token: t });
     },
     onError: (e) => {
       switch (e.code) {

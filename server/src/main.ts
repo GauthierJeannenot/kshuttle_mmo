@@ -4,6 +4,10 @@
  * Variables d'environnement (lues aussi depuis `server/.env` s'il existe) :
  * - DATABASE_URL (obligatoire) : chaîne de connexion PostgreSQL.
  * - PORT (optionnel) : port WebSocket, 8080 par défaut.
+ * - GOOGLE_CLIENT_ID : identifiant client OAuth Google (public, pas un secret). Sans lui, personne ne
+ *   peut se connecter, sauf en mode invité.
+ * - ALLOW_GUESTS=1 (tests et développement local uniquement) : jouer sans compte, un jeton inconnu crée
+ *   un personnage anonyme. Ne jamais la définir en production.
  * - QUEST_KILLS_OVERRIDE (tests uniquement) : nombre de victoires de toute quête journalière, à la
  *   place du calibrage. Sert au test de bout en bout ; ne jamais la définir en jeu réel.
  */
@@ -48,7 +52,12 @@ try {
   process.exit(1);
 }
 
-const server = new GameServer({ port, store });
+const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || null;
+const allowGuests = process.env.ALLOW_GUESTS === "1";
+if (allowGuests) consoleLogger.warn("ALLOW_GUESTS=1 : jeu sans compte autorisé (mode test, pas pour le jeu réel)");
+if (!googleClientId) consoleLogger.warn("GOOGLE_CLIENT_ID absente : connexion Google désactivée");
+
+const server = new GameServer({ port, store, accounts: { store, googleClientId }, allowGuests });
 await server.start();
 
 let stopping = false;

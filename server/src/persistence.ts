@@ -8,6 +8,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
+import type { AccountStore, CharacterSummary, VerifiedIdentity } from "./accounts.ts";
 import {
   CURABLE_AILMENTS,
   ATTRIBUTE_MAX,
@@ -433,7 +434,9 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   return data;
 }
 
-export class PgCharacterStore implements CharacterStore {
+const PREFIXED_COLUMNS = CHARACTER_COLUMNS.split(", ").map((c) => `c.${c}`).join(", ");
+
+export class PgCharacterStore implements CharacterStore, AccountStore {
   private readonly pool: pg.Pool;
 
   private constructor(connectionString: string) {
@@ -453,9 +456,17 @@ export class PgCharacterStore implements CharacterStore {
   }
 
   async findByToken(token: string): Promise<CharacterRecord | null> {
-    const res = await this.pool.query<CharacterRow>(`SELECT ${CHARACTER_COLUMNS} FROM characters WHERE token_hash = $1`, [
-      hashToken(token),
-    ]);
+    // Jeton de jeu d'un compte (session non expirée, personnage toujours au compte), ou jeton invité (tests).
+    const res = await this.pool.query<CharacterRow>(
+      `SELECT ${PREFIXED_COLUMNS} FROM character_tokens t
+         JOIN account_sessions s ON s.token_hash = t.session_hash
+         JOIN characters c ON c.id = t.character_id
+       WHERE t.token_hash = $1 AND s.expires_at > now() AND c.account_id = s.account_id
+       UNION ALL
+       SELECT ${CHARACTER_COLUMNS} FROM characters WHERE token_hash = $1 AND account_id IS NULL
+       LIMIT 1`,
+      [hashToken(token)],
+    );
     const row = res.rows[0];
     if (!row) return null;
     const items = await this.pool.query<ItemRow>(
@@ -474,6 +485,124 @@ export class PgCharacterStore implements CharacterStore {
     const id = Number(res.rows[0]!.id);
     await this.save(id, data);
     return { record: { id, name, data: structuredClone(data) }, token };
+  }
+
+  // --- Comptes (voir accounts.ts) -------------------------------------------
+
+  async accountForIdentity(identity: VerifiedIdentity): Promise<number> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const found = await client.query<{ account_id: string }>(
+        "UPDATE account_identities SET email = COALESCE($3, email) WHERE provider = $1 AND subject = $2 RETURNING account_id",
+        [identity.provider, identity.subject, identity.email],
+      );
+      let id: number;
+      if (found.rows[0]) {
+        id = Number(found.rows[0].account_id);
+        await client.query("UPDATE accounts SET last_login_at = now() WHERE id = $1", [id]);
+      } else {
+        const created = await client.query<{ id: string }>("INSERT INTO accounts DEFAULT VALUES RETURNING id");
+        id = Number(created.rows[0]!.id);
+        // Deux premières connexions simultanées : la seconde retrouve le compte de la première.
+        const inserted = await client.query<{ account_id: string }>(
+          `INSERT INTO account_identities (provider, subject, account_id, email) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (provider, subject) DO UPDATE SET email = EXCLUDED.email RETURNING account_id`,
+          [identity.provider, identity.subject, id, identity.email],
+        );
+        id = Number(inserted.rows[0]!.account_id);
+      }
+      await client.query("COMMIT");
+      return id;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async createSession(accountId: number, expiresAt: Date): Promise<string> {
+    const token = generateToken();
+    await this.pool.query("DELETE FROM account_sessions WHERE account_id = $1 AND expires_at <= now()", [accountId]);
+    await this.pool.query("INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES ($1, $2, $3)", [
+      hashToken(token),
+      accountId,
+      expiresAt,
+    ]);
+    return token;
+  }
+
+  async findSession(token: string): Promise<number | null> {
+    const res = await this.pool.query<{ account_id: string }>(
+      "SELECT account_id FROM account_sessions WHERE token_hash = $1 AND expires_at > now()",
+      [hashToken(token)],
+    );
+    return res.rows[0] ? Number(res.rows[0].account_id) : null;
+  }
+
+  async deleteSession(token: string): Promise<void> {
+    await this.pool.query("DELETE FROM account_sessions WHERE token_hash = $1", [hashToken(token)]);
+  }
+
+  async listCharacters(accountId: number): Promise<CharacterSummary[]> {
+    const res = await this.pool.query<{ id: string; name: string; level: number; build: string; zone: string }>(
+      "SELECT id, name, level, build, zone FROM characters WHERE account_id = $1 ORDER BY id",
+      [accountId],
+    );
+    return res.rows.map((r) => ({
+      id: Number(r.id),
+      name: r.name,
+      level: r.level,
+      job: isJob(r.build) ? r.build : DEFAULT_JOB,
+      zone: r.zone,
+    }));
+  }
+
+  async createForAccount(accountId: number, name: string, data: CharacterData, max: number): Promise<number | null> {
+    const client = await this.pool.connect();
+    let id: number;
+    try {
+      await client.query("BEGIN");
+      // Verrou sur le compte : deux créations simultanées ne dépassent pas la limite.
+      await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
+      const count = await client.query<{ n: string }>("SELECT count(*) AS n FROM characters WHERE account_id = $1", [accountId]);
+      if (Number(count.rows[0]!.n) >= max) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      // token_hash : jeton invité inutilisé (le personnage se joue par les jetons de jeu du compte).
+      const res = await client.query<{ id: string }>(
+        "INSERT INTO characters (token_hash, name, zone, x, y, hp, account_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        [hashToken(generateToken()), name, data.zone, data.pos.x, data.pos.y, data.hp, accountId],
+      );
+      id = Number(res.rows[0]!.id);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await this.save(id, data);
+    return id;
+  }
+
+  async issuePlayToken(sessionToken: string, accountId: number, characterId: number): Promise<string | null> {
+    const owned = await this.pool.query("SELECT 1 FROM characters WHERE id = $1 AND account_id = $2", [characterId, accountId]);
+    if (owned.rowCount === 0) return null;
+    const token = generateToken();
+    // Un seul jeton de jeu par personnage et par session : le précédent est remplacé.
+    await this.pool.query("DELETE FROM character_tokens WHERE character_id = $1 AND session_hash = $2", [
+      characterId,
+      hashToken(sessionToken),
+    ]);
+    await this.pool.query("INSERT INTO character_tokens (token_hash, character_id, session_hash) VALUES ($1, $2, $3)", [
+      hashToken(token),
+      characterId,
+      hashToken(sessionToken),
+    ]);
+    return token;
   }
 
   /** Sauvegarde complète en une transaction : ligne du personnage, puis tous ses objets. */

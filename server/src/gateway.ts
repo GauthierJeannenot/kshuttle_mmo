@@ -3,7 +3,9 @@
  * boucle de simulation à pas fixe et diffusion des instantanés et événements.
  */
 
+import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
+import { AccountApi, type AccountApiOptions } from "./accounts.ts";
 import {
   CLOSE_CODES,
   LIMITS,
@@ -81,6 +83,16 @@ export interface GameServerOptions {
   spawnMonsters?: boolean;
   /** Ne pas lancer la boucle de ticks (les tests appellent `runTick` eux-mêmes). */
   manualTicks?: boolean;
+  /**
+   * Comptes : stockage et identifiant client Google. Sans `accounts`, l'API `/api` répond 404.
+   * `verifyGoogle` remplace la vérification Google dans les tests.
+   */
+  accounts?: Pick<AccountApiOptions, "store" | "googleClientId" | "rate"> & { verifyGoogle?: AccountApiOptions["verify"] };
+  /**
+   * Mode invité (tests et développement local uniquement) : `hello` sans jeton de compte crée un
+   * personnage anonyme, comme avant les comptes. Désactivé en production : il faut un compte Google.
+   */
+  allowGuests?: boolean;
 }
 
 export class GameServer {
@@ -95,6 +107,9 @@ export class GameServer {
   private readonly byCharacter = new Map<number, Session>();
   private readonly byPlayer = new Map<string, Session>();
   private wss: WebSocketServer | null = null;
+  private http: HttpServer | null = null;
+  private readonly api: AccountApi | null;
+  private readonly allowGuests: boolean;
   private tickTimer: NodeJS.Timeout | null = null;
   private autosaveTimer: NodeJS.Timeout | null = null;
   /** Heure (performance.now) prévue du prochain tick. */
@@ -110,6 +125,7 @@ export class GameServer {
     this.store = options.store;
     this.logger = options.logger ?? consoleLogger;
     this.manualTicks = options.manualTicks ?? false;
+    this.allowGuests = options.allowGuests ?? false;
     const zones = options.zones ?? (options.zone ? [options.zone] : createAllZones());
     checkGateLinks(zones);
     for (const zone of zones) {
@@ -123,15 +139,38 @@ export class GameServer {
       );
     }
     this.world = this.worlds.get(zones[0]!.info.id)!;
+    this.api = options.accounts
+      ? new AccountApi({
+          store: options.accounts.store,
+          googleClientId: options.accounts.googleClientId,
+          verify: options.accounts.verifyGoogle,
+          rate: options.accounts.rate,
+          starter: (job) => starterCharacterData(this.world.zone.info.id, this.world.zone.playerSpawn, job),
+          logger: this.logger,
+          guests: this.allowGuests,
+        })
+      : null;
   }
 
   /** Démarre l'écoute et la boucle de simulation. Renvoie le port effectif. */
   async start(): Promise<number> {
-    const wss = new WebSocketServer({ port: this.port, maxPayload: config.network.maxPayloadBytes });
+    // Un seul port : l'API HTTP des comptes (/api/...) et le WebSocket du jeu (toute autre adresse).
+    const http = createServer((req, res) => {
+      if (this.api && req.url?.startsWith("/api/")) {
+        void this.api.handle(req, res);
+        return;
+      }
+      res.writeHead(req.url?.startsWith("/api/") ? 404 : 426, { "Content-Type": "text/plain; charset=utf-8" }).end(
+        req.url?.startsWith("/api/") ? "comptes désactivés" : "WebSocket attendu",
+      );
+    });
+    const wss = new WebSocketServer({ server: http, maxPayload: config.network.maxPayloadBytes });
     this.wss = wss;
+    this.http = http;
     await new Promise<void>((resolve, reject) => {
-      wss.once("listening", resolve);
-      wss.once("error", reject);
+      http.once("listening", resolve);
+      http.once("error", reject);
+      http.listen(this.port);
     });
     wss.on("connection", (ws) => this.onConnection(ws));
 
@@ -142,7 +181,7 @@ export class GameServer {
     }
     this.autosaveTimer = setInterval(() => void this.saveAll(), config.persistence.autosaveMs);
 
-    const address = wss.address();
+    const address = http.address();
     const port = typeof address === "object" && address ? address.port : this.port;
     this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s, zones ${[...this.worlds.values()].map((w) => w.zone.info.name).join(", ")})`);
     return port;
@@ -164,6 +203,12 @@ export class GameServer {
     if (wss) {
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
+    }
+    const http = this.http;
+    this.http = null;
+    if (http) {
+      http.closeAllConnections();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
     }
   }
 
@@ -391,8 +436,14 @@ export class GameServer {
     const zone = this.world.zone;
     let record = msg.token ? await this.store.findByToken(msg.token) : null;
     let token = msg.token;
+    if (!record && !this.allowGuests) {
+      // Comptes obligatoires : le jeton doit être un jeton de jeu délivré par l'API des comptes.
+      this.sendError(s, "unauthorized", "connexion au compte requise");
+      s.ws.close(CLOSE_CODES.unauthorized, "compte requis");
+      return;
+    }
     if (!record) {
-      // Jeton absent ou inconnu : nouveau personnage, avec un jeton émis par le serveur.
+      // Mode invité (tests) : jeton absent ou inconnu, nouveau personnage avec un jeton émis par le serveur.
       const created = await this.store.create(msg.name, starterCharacterData(zone.info.id, zone.playerSpawn, msg.job ?? DEFAULT_JOB));
       record = created.record;
       token = created.token;

@@ -96,6 +96,7 @@ Dans `deploy/.env`, remplir :
 - `DOMAIN` : ton domaine, sans `https://` (par exemple `jeu.mondomaine.fr`).
 - `ACME_EMAIL` : ton adresse, pour les avis de Let's Encrypt.
 - `POSTGRES_PASSWORD` : la valeur affichée par `openssl rand -hex 24`.
+- `GOOGLE_CLIENT_ID` : l'identifiant client OAuth Google (voir « Connexion Google » ci-dessous).
 
 Le mot de passe de la base est fixé à sa création : le changer ensuite dans `.env` ne suffit pas
 (il faudrait aussi le changer dans PostgreSQL).
@@ -208,10 +209,33 @@ gunzip -c ~/mmo-AAAA-MM-JJ.sql.gz | kc exec -T db psql -U mmo
 kc start server
 ```
 
+## Connexion Google
+
+Le jeu utilise le bouton officiel « Se connecter avec Google » (Google Identity Services) : le
+navigateur reçoit de Google une preuve d'identité signée, que le serveur vérifie. Seul l'identifiant
+client est nécessaire, et il est public : **aucun secret client** n'est à créer ni à stocker.
+
+Dans la [console Google Cloud](https://console.cloud.google.com/) :
+
+1. Créer un projet (menu de sélection du projet en haut, **Nouveau projet**), par exemple `kmmorpg`.
+2. **Google Auth Platform > Branding** (écran de consentement) : nom de l'application, adresse
+   e-mail d'assistance, logo facultatif. **Domaines autorisés** : `kmmorpg.fr`. Lien de la page
+   d'accueil : `https://kmmorpg.fr/`. Enregistrer.
+3. **Audience** : type **Externe**, puis **Publier l'application** (statut « En production »). Les
+   seules données demandées (identifiant, e-mail, profil) ne demandent pas de validation par Google.
+   En statut « Test », seuls les comptes listés comme testeurs pourraient se connecter.
+4. **Clients > Créer un client** : type **Application Web**, nom au choix.
+   - **Origines JavaScript autorisées** : `https://kmmorpg.fr` (pour le développement local, ajouter
+     aussi `http://localhost` et `http://localhost:5173`).
+   - **URI de redirection autorisés** : rien (le bouton passe par une fenêtre surgissante).
+5. Copier l'**ID client** (`….apps.googleusercontent.com`) et le mettre dans `deploy/.env` sur le
+   VPS : `GOOGLE_CLIENT_ID=…`, puis relancer `./deploy/deploy.sh`.
+
+Vérification : `curl -s https://kmmorpg.fr/api/config` doit renvoyer l'identifiant client.
+
 ## Notes
 
-- Le jeu n'a pas encore de comptes : toute personne qui a l'adresse peut entrer avec le nom de son
-  choix.
+- Comptes : connexion Google obligatoire, un personnage par compte (voir « Connexion Google »).
 - La CI construit et lance cette même pile à chaque PR (tâche « Pile de production »), avec
   `DOMAIN=localhost` et un certificat auto-signé, puis joue le test de fumée à travers Caddy.
 - Le serveur tourne avec `tsx` (comme en CI) et non en JavaScript compilé :

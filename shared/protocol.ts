@@ -1,5 +1,12 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.13 (`PROTOCOL_VERSION` 15).
+ * Contrat de protocole client <-> serveur — version 2.14 (`PROTOCOL_VERSION` 16).
+ *
+ * Nouveautés de la 2.14 : comptes Google obligatoires. Le compte se gère par l'API HTTP `/api` du serveur
+ * (hors de ce contrat, voir `server/src/accounts.ts`), qui délivre un jeton de jeu par personnage.
+ * `hello.token` doit être ce jeton ; sans jeton valide, le serveur répond `error` `unauthorized` puis
+ * ferme avec `CLOSE_CODES.unauthorized` (4007) : revenir à l'écran de connexion. `hello.name` et
+ * `hello.job` sont ignorés (le personnage est créé par l'API). Le mode invité d'avant (jeton inconnu =
+ * nouveau personnage) n'existe plus que sur un serveur de test.
  *
  * Nouveautés de la 2.13 : un boss par zone façon MVP de Ragnarok (`MonsterTypeInfo.mvp`), ses serviteurs
  * (`MonsterTypeInfo.escort`, `EntityState.escortOf`), état des boss et tombe (`BossStatus`, `ZoneInfo.bosses`,
@@ -95,7 +102,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -402,6 +409,8 @@ export const CLOSE_CODES = {
   helloTimeout: 4005,
   /** Arrêt ou redémarrage du serveur : se reconnecter. */
   serverShutdown: 4006,
+  /** Jeton de jeu absent, inconnu ou expiré (contrat 2.14) : ne pas se reconnecter, revenir à la connexion au compte. */
+  unauthorized: 4007,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -1279,7 +1288,10 @@ export type ChatChannel = "zone" | "global" | "party";
 // ---------------------------------------------------------------------------
 
 export type ClientMessage =
-  /** `job` : classe de départ d'un nouveau personnage (`guardian` par défaut) ; ignorée pour un personnage existant. */
+  /**
+   * `token` : jeton de jeu délivré par l'API des comptes (contrat 2.14), obligatoire hors serveur de test.
+   * `name` et `job` ne servent qu'au mode invité d'un serveur de test (nouveau personnage) ; ignorés sinon.
+   */
   | { t: "hello"; protocol: number; name: string; token?: string; job?: BaseClass }
   /**
    * Déplacement manuel. Un `move` = exactement UN tick de déplacement dans `dir`
@@ -1492,7 +1504,7 @@ export type ServerMessage =
       t: "welcome";
       protocol: number;
       you: EntityId;
-      /** Jeton à renvoyer dans `hello` pour retrouver son personnage. Un jeton inconnu crée un nouveau personnage. */
+      /** Jeton à renvoyer dans `hello` pour retrouver son personnage (le jeton de jeu reçu, contrat 2.14). */
       token: string;
       zone: ZoneInfo;
       skills: SkillInfo[];
@@ -1608,7 +1620,7 @@ export type ServerMessage =
   | { t: "pong"; clientTime: number; serverTime: number }
   | {
       t: "error";
-      code: "protocol_mismatch" | "bad_message" | "rate_limited" | "server_full";
+      code: "protocol_mismatch" | "bad_message" | "rate_limited" | "server_full" | "unauthorized";
       message: string;
       /** Délai conseillé avant de réessayer (`rate_limited`, `server_full`). */
       retryAfterMs?: number;
