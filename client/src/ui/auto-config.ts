@@ -1,6 +1,7 @@
 /**
- * Réglages de l'auto-combat (clic droit sur le bouton) : deux onglets,
- * « Ordre des compétences » (glisser-déposer ou flèches) et « Monstres ».
+ * Automatismes : trois onglets, « Compétences » (ordre de la barre et du soutien, repos), « Monstres »
+ * (cibles de l'auto-combat) et « Potions » (potion de PV et soin des états automatiques, actifs même sans
+ * auto-combat). Clic droit sur le bouton auto ou sur la case de potion (H).
  * Chaque modification part aussitôt au serveur (`auto_config`).
  */
 import { AUTO_SKILL_SLOTS, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
@@ -10,7 +11,8 @@ import { AILMENT_NAME } from "../game/labels";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
-type Tab = "skills" | "monsters";
+export type AutoConfigTab = "skills" | "monsters" | "potions";
+type Tab = AutoConfigTab;
 
 export class AutoConfigWindow {
   readonly win: FloatingWindow;
@@ -25,15 +27,15 @@ export class AutoConfigWindow {
     parent: HTMLElement,
     private readonly apply: (config: AutoCombatConfig) => void,
   ) {
-    this.win = new FloatingWindow(parent, "Réglages de l'auto-combat", "win-auto");
+    this.win = new FloatingWindow(parent, "Automatismes", "win-auto");
     const mk = (tab: Tab, label: string) => {
       const b = el("button", { type: "button", className: "tab" }, label);
       b.addEventListener("click", () => this.select(tab));
       return b;
     };
-    this.tabBtns = { skills: mk("skills", "Compétences"), monsters: mk("monsters", "Monstres") };
+    this.tabBtns = { skills: mk("skills", "Compétences"), monsters: mk("monsters", "Monstres"), potions: mk("potions", "Potions") };
     this.content = el("div", { className: "tab-content" });
-    this.win.body.append(el("div", { className: "tabs" }, this.tabBtns.skills, this.tabBtns.monsters), this.content);
+    this.win.body.append(el("div", { className: "tabs" }, this.tabBtns.skills, this.tabBtns.monsters, this.tabBtns.potions), this.content);
     this.select("skills");
   }
 
@@ -69,7 +71,7 @@ export class AutoConfigWindow {
 
   private render(): void {
     if (!this.view) return;
-    this.content.replaceChildren(this.tab === "skills" ? this.renderSkills() : this.renderMonsters());
+    this.content.replaceChildren(this.tab === "skills" ? this.renderSkills() : this.tab === "potions" ? this.renderPotions() : this.renderMonsters());
   }
 
   private renderSkills(): HTMLElement {
@@ -77,27 +79,11 @@ export class AutoConfigWindow {
     const bar = this.orderList("skillOrder", skills.filter((s) => !s.support), AUTO_SKILL_SLOTS);
     const support = this.orderList("supportOrder", skills.filter((s) => s.support), SUPPORT_SKILL_SLOTS);
 
-    const potionOn = el("input", { type: "checkbox", checked: config.potionBelowPct !== null });
-    const potionPct = el("input", { type: "number", min: "1", max: "99", value: String(config.potionBelowPct ?? 35), disabled: config.potionBelowPct === null });
-    potionOn.addEventListener("change", () => this.send((c) => (c.potionBelowPct = potionOn.checked ? Number(potionPct.value) || 35 : null)));
-    potionPct.addEventListener("change", () => this.send((c) => (c.potionBelowPct = Number(potionPct.value) || 35)));
     // Repos façon Ragnarok : hors combat, s'asseoir sous ce seuil (régénération doublée) jusqu'à être plein.
     const restOn = el("input", { type: "checkbox", checked: config.restBelowPct !== null });
     const restPct = el("input", { type: "number", min: "1", max: "99", value: String(config.restBelowPct ?? 50), disabled: config.restBelowPct === null });
     restOn.addEventListener("change", () => this.send((c) => (c.restBelowPct = restOn.checked ? Number(restPct.value) || 50 : null)));
     restPct.addEventListener("change", () => this.send((c) => (c.restBelowPct = Number(restPct.value) || 50)));
-
-    // Soin automatique des états (contrat 2.12) : une case par état soignable.
-    const cures = CURABLE_AILMENTS.map((a) => {
-      const box = el("input", { type: "checkbox", checked: (config.cureAilments ?? []).includes(a) });
-      box.addEventListener("change", () =>
-        this.send((c) => {
-          const rest = (c.cureAilments ?? []).filter((x) => x !== a);
-          c.cureAilments = box.checked ? [...rest, a] : rest;
-        }),
-      );
-      return el("label", { className: "potion" }, box, ` ${AILMENT_NAME[a]}`);
-    });
 
     return el(
       "div",
@@ -116,10 +102,40 @@ export class AutoConfigWindow {
         "Le bouton de soutien lance ces renforts à la suite. En auto, chaque renfort est relancé dès qu'il expire, en combat comme hors combat.",
       ),
       support.rows > 0 ? support.list : el("p", { className: "hint" }, "Aucun renfort appris."),
-      el("label", { className: "potion" }, potionOn, " Potion automatique sous ", potionPct, " % de PV"),
-      el("label", { className: "potion", title: "Hors combat, le personnage s'assoit (régénération doublée) jusqu'à retrouver tous ses PV." }, restOn, " S'asseoir hors combat sous ", restPct, " % de PV"),
+      el("label", { className: "potion", title: "Hors combat, le personnage s'assoit (régénération doublée) jusqu'à retrouver tous ses PV." }, restOn, " S'asseoir hors combat sous ", restPct, " % de PV (auto)"),
+    );
+  }
+
+  /** Potions automatiques : actives en jeu manuel comme en auto-combat. */
+  private renderPotions(): HTMLElement {
+    const { config } = this.view!;
+    const potionOn = el("input", { type: "checkbox", checked: config.potionBelowPct !== null });
+    const potionPct = el("input", { type: "number", min: "0", max: "100", value: String(config.potionBelowPct ?? 35), disabled: config.potionBelowPct === null });
+    const pctValue = (): number => (potionPct.value.trim() !== "" && Number.isFinite(Number(potionPct.value)) ? Number(potionPct.value) : 35);
+    potionOn.addEventListener("change", () => this.send((c) => (c.potionBelowPct = potionOn.checked ? pctValue() : null)));
+    potionPct.addEventListener("change", () => this.send((c) => (c.potionBelowPct = pctValue())));
+
+    // Soin automatique des états (contrat 2.12) : une case par état soignable.
+    const cures = CURABLE_AILMENTS.map((a) => {
+      const box = el("input", { type: "checkbox", checked: (config.cureAilments ?? []).includes(a) });
+      box.addEventListener("change", () =>
+        this.send((c) => {
+          const rest = (c.cureAilments ?? []).filter((x) => x !== a);
+          c.cureAilments = box.checked ? [...rest, a] : rest;
+        }),
+      );
+      return el("label", { className: "potion" }, box, ` ${AILMENT_NAME[a]}`);
+    });
+
+    return el(
+      "div",
+      {},
+      el("p", { className: "hint" }, "Ces réglages agissent tout le temps, que vous jouiez à la main ou en auto-combat."),
+      el("h4", {}, "Potion de soin"),
+      el("label", { className: "potion" }, potionOn, " Boire seul sous ", potionPct, " % de PV"),
+      el("p", { className: "hint" }, "Dès que les PV passent sous le seuil, en combat comme hors combat : boit l'hydromel le plus fort du sac que votre niveau permet. 0 % = jamais, 100 % = dès le moindre PV perdu."),
       el("h4", {}, "Soigner seul ces états"),
-      el("p", { className: "hint" }, "En auto, boit la potion d'état la moins chère du sac qui soigne un état coché (boutique : herbes, infusions, eau d'Urd, élixir)."),
+      el("p", { className: "hint" }, "En combat comme hors combat, boit la potion d'état la moins chère du sac qui soigne un état coché (boutique : herbes, infusions, eau d'Urd, élixir)."),
       el("div", { className: "cure-list" }, ...cures),
     );
   }

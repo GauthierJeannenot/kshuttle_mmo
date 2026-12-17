@@ -54,8 +54,10 @@ describe("validation des messages entrants", () => {
     bad({ t: "auto_toggle", enabled: "oui" });
     assert.deepEqual(ok({ t: "auto_config", config: cfg }), { t: "auto_config", config: cfg });
     ok({ t: "auto_config", config: { ...cfg, targets: ["moss_wight"], potionBelowPct: 40, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
-    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 0, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
-    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 100, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
+    ok({ t: "auto_config", config: { ...cfg, potionBelowPct: 0, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
+    ok({ t: "auto_config", config: { ...cfg, potionBelowPct: 100, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
+    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: -1, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
+    bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 101, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" } });
     bad({ t: "auto_config", config: { ...cfg, potionBelowPct: 30.5 } });
     bad({ t: "auto_config", config: { ...cfg, targets: "some" } });
     bad({ t: "auto_config", config: { ...cfg, skillOrder: ["a", "a"] } });

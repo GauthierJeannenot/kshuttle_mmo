@@ -104,10 +104,10 @@ export function toggleTargetType(targets: AutoCombatConfig["targets"], type: Mon
   return next.length === 0 ? "all" : next;
 }
 
-/** Valeur du seuil de potion bornée à 1–99, ou null. */
+/** Valeur du seuil de potion bornée à 0–100, ou null. */
 export function clampPotionPct(v: number | null): number | null {
   if (v === null || !Number.isFinite(v)) return null;
-  return Math.max(1, Math.min(99, Math.round(v)));
+  return Math.max(0, Math.min(100, Math.round(v)));
 }
 
 // --- État affiché --------------------------------------------------------------

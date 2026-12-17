@@ -1772,17 +1772,15 @@ export class World {
   }
 
   /**
-   * Potion automatique : sous `potionBelowPct` des PV, si l'auto-combat est actif et la
-   * recharge prête, boit la potion la plus forte que le joueur possède et peut utiliser.
-   * Seulement quand un monstre s'en prend à lui : hors de danger, la régénération est gratuite.
-   * Elle agit aussi pendant un déplacement manuel (elle ne déplace pas le joueur).
+   * Potion automatique : sous `potionBelowPct` des PV et la recharge prête, boit la potion la plus forte
+   * que le joueur possède et peut utiliser. Indépendante de l'auto-combat : elle agit aussi quand le joueur
+   * joue à la main, en combat comme hors combat : le seuil de PV est la seule règle.
    */
   private autoPotion(p: Player, maxHp: number): void {
     const auto = p.data.autoCombat;
     const pct = auto.config.potionBelowPct;
-    if ((!auto.enabled && !p.data.quests.auto) || pct === null || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
+    if (pct === null || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
     if ((p.hp / maxHp) * 100 >= pct) return;
-    if (![...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id)) return;
     let best: { uid: string; def: ConsumableDef } | null = null;
     for (const item of p.data.inventory) {
       const def = ITEMS_BY_ID.get(item.def);
@@ -2840,12 +2838,13 @@ export class World {
   }
 
   /**
-   * Soin automatique des états (contrat 2.12) : auto-combat ou quêtes automatisées actifs, recharge des potions
-   * prête, un état coché dans `cureAilments` : boit la potion la moins chère qui le soigne.
+   * Soin automatique des états (contrat 2.12) : recharge des potions prête, un état coché dans `cureAilments` :
+   * boit la potion la moins chère qui le soigne. Indépendant de l'auto-combat, en combat comme hors combat
+   * (un poison ou un saignement ronge encore les PV après le combat).
    */
   private autoCure(p: Player): void {
     const auto = p.data.autoCombat;
-    if ((!auto.enabled && !p.data.quests.auto) || this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
+    if (this.time < p.itemCooldownUntil || this.incapacitated(p)) return;
     const wanted = auto.config.cureAilments.filter((a) => this.hasAilment(p, a));
     if (wanted.length === 0) return;
     let best: { uid: string; def: ConsumableDef } | null = null;
