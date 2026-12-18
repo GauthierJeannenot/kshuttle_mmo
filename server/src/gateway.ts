@@ -107,6 +107,19 @@ export class GameServer {
   /** Joueurs en jeu, par identifiant de personnage. */
   private readonly byCharacter = new Map<number, Session>();
   private readonly byPlayer = new Map<string, Session>();
+  /** Vendeurs hors ligne (2.17) : restés dans le monde sans connexion, par identifiant de personnage. */
+  private readonly offlineVendors = new Map<number, { world: World; player: Player; record: CharacterRecord }>();
+  /** Actions acceptées échoppe ouverte (2.17) ; `move` est accepté mais n'a pas d'effet. */
+  private static readonly VENDING_ALLOWED: ReadonlySet<ClientMessage["t"]> = new Set<ClientMessage["t"]>([
+    "move",
+    "vend_close",
+    "chat",
+    "party_invite",
+    "party_answer",
+    "party_leave",
+    "party_kick",
+    "ping",
+  ]);
   private wss: WebSocketServer | null = null;
   private http: HttpServer | null = null;
   private readonly api: AccountApi | null;
@@ -179,6 +192,7 @@ export class GameServer {
       http.listen(this.port);
     });
     wss.on("connection", (ws) => this.onConnection(ws));
+    await this.restoreVendors();
 
     this.running = true;
     if (!this.manualTicks) {
@@ -191,6 +205,37 @@ export class GameServer {
     const port = typeof address === "object" && address ? address.port : this.port;
     this.logger.info(`à l'écoute sur ws://localhost:${port} (protocole ${PROTOCOL_VERSION}, ${SERVER_TICK_HZ} ticks/s, zones ${[...this.worlds.values()].map((w) => w.zone.info.name).join(", ")})`);
     return port;
+  }
+
+  /** Remet en jeu, hors ligne, les échoppes ouvertes au dernier arrêt du serveur (2.17). */
+  private async restoreVendors(): Promise<void> {
+    let records: CharacterRecord[];
+    try {
+      records = await this.store.loadVendors();
+    } catch (err) {
+      this.logger.error("échoppes hors ligne : chargement impossible", err);
+      return;
+    }
+    for (const record of records) {
+      if (this.byCharacter.has(record.id) || this.offlineVendors.has(record.id)) continue;
+      const world = this.worlds.get(record.data.zone);
+      if (!world || !(record.data.hp > 0)) continue;
+      const player = world.addPlayer({ characterId: record.id, name: record.name, data: record.data });
+      world.setOffline(player.id, true);
+      this.offlineVendors.set(record.id, { world, player, record });
+    }
+    if (records.length > 0) this.logger.info(`échoppes hors ligne remises en jeu : ${this.offlineVendors.size}`);
+  }
+
+  /** Retire du monde un vendeur hors ligne (échoppe fermée) et le sauvegarde. */
+  private dropOfflineVendor(characterId: number): void {
+    const v = this.offlineVendors.get(characterId);
+    if (!v) return;
+    this.offlineVendors.delete(characterId);
+    v.world.removePlayer(v.player.id);
+    void this.store
+      .save(characterId, structuredClone(v.player.data))
+      .catch((err) => this.logger.error(`sauvegarde de ${v.record.name} impossible`, err));
   }
 
   /** Arrête le serveur proprement : sauvegarde les personnages, ferme les connexions (4006). */
@@ -263,6 +308,10 @@ export class GameServer {
       }
       for (const msg of world.drainZoneMessages()) this.broadcastZone(world, msg);
       for (const msg of world.drainAnnouncements()) this.broadcastAll(msg);
+      for (const id of world.drainDepartures()) {
+        const characterId = world.getPlayer(id)?.characterId;
+        if (characterId !== undefined) this.dropOfflineVendor(characterId);
+      }
     }
     for (const world of this.worlds.values()) {
       for (const t of world.drainTransfers()) this.transfer(world, t);
@@ -475,6 +524,14 @@ export class GameServer {
       previous.ws.close(CLOSE_CODES.connectedElsewhere, "connecté ailleurs");
     }
 
+    // Vendeur hors ligne (2.17) : on reprend le personnage en jeu, échoppe toujours ouverte.
+    const vendor = this.offlineVendors.get(record.id);
+    if (vendor) {
+      this.offlineVendors.delete(record.id);
+      record = { ...record, data: vendor.world.syncData(vendor.player) };
+      vendor.world.removePlayer(vendor.player.id);
+    }
+
     // Zone sauvegardée ; zone inconnue (retirée depuis) : zone de départ.
     const world = this.worlds.get(record.data.zone) ?? this.world;
     const player = world.addPlayer({ characterId: record.id, name: record.name, data: record.data });
@@ -510,10 +567,30 @@ export class GameServer {
     const reply = (action: ClientMessage["t"], result: "ok" | RejectReason) => {
       if (result !== "ok") this.send(s, { t: "rejected", action, reason: result });
     };
+    if (w.isVending(player.id) && !GameServer.VENDING_ALLOWED.has(msg.t)) {
+      if (msg.t !== "hello") reply(msg.t, "vending");
+      else this.sendError(s, "bad_message", "hello déjà reçu");
+      return;
+    }
     switch (msg.t) {
       case "hello":
         this.sendError(s, "bad_message", "hello déjà reçu");
         return;
+      case "vend_open":
+        reply("vend_open", w.vendOpen(player.id, msg.title, msg.entries));
+        return;
+      case "vend_close":
+        reply("vend_close", w.vendClose(player.id));
+        return;
+      case "vend_browse":
+        reply("vend_browse", w.vendBrowse(player.id, msg.vendor));
+        return;
+      case "vend_buy": {
+        const result = w.vendBuy(player.id, msg.vendor, msg.item, msg.quantity, msg.price);
+        reply("vend_buy", result);
+        if (result === "ok") this.saveTrade(w, player, msg.vendor);
+        return;
+      }
       case "move":
         w.queueMove(player.id, msg.seq, msg.dir);
         return;
@@ -667,6 +744,16 @@ export class GameServer {
       if (this.byPlayer.get(player.id) === s) this.applyPartyChanges(this.parties.disconnect(player.id));
       if (this.byCharacter.get(character.id) === s) this.byCharacter.delete(character.id);
       if (this.byPlayer.get(player.id) === s) this.byPlayer.delete(player.id);
+      // Échoppe ouverte (2.17) : le personnage reste dans le monde, hors ligne, et continue de vendre.
+      if (s.world && player.data.vending && s.world.getPlayer(player.id) === player) {
+        s.world.setOffline(player.id, true);
+        this.offlineVendors.set(character.id, { world: s.world, player, record: character });
+        void this.store
+          .save(character.id, structuredClone(s.world.syncData(player)))
+          .catch((err) => this.logger.error(`sauvegarde de ${character.name} impossible`, err));
+        this.logger.info(`${character.name} (${player.id}) se déconnecte, échoppe ouverte : vendeur hors ligne`);
+        return;
+      }
       s.world?.removePlayer(player.id);
       if (save) {
         void this.store
@@ -677,10 +764,21 @@ export class GameServer {
     }
   }
 
+  /** Achat en échoppe (2.17) : acheteur et vendeur sauvegardés d'un bloc. */
+  private saveTrade(w: World, buyer: Player, vendorId: string): void {
+    const vendor = w.getPlayer(vendorId);
+    if (!vendor) return;
+    const list = [buyer, vendor].map((p) => ({ id: p.characterId, data: structuredClone(w.syncData(p)) }));
+    void this.store
+      .saveMany(list)
+      .catch((err) => this.logger.error(`échoppe : sauvegarde de l'échange ${buyer.name} / ${vendor.name} impossible`, err));
+  }
+
   private async saveAll(): Promise<void> {
-    const saves = [...this.byCharacter.values()].map((s) =>
-      this.store.save(s.character!.id, structuredClone(s.world!.syncData(s.player!))),
-    );
+    const saves = [
+      ...[...this.byCharacter.values()].map((s) => this.store.save(s.character!.id, structuredClone(s.world!.syncData(s.player!)))),
+      ...[...this.offlineVendors.entries()].map(([id, v]) => this.store.save(id, structuredClone(v.world.syncData(v.player)))),
+    ];
     const results = await Promise.allSettled(saves);
     for (const r of results) {
       if (r.status === "rejected") this.logger.error("sauvegarde périodique en échec", r.reason);

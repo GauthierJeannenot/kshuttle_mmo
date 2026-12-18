@@ -1,7 +1,8 @@
 /**
  * Point d'entrée du client : écran de connexion, puis boucle de jeu.
  */
-import { CLOSE_CODES, NPC, PROTOCOL_VERSION, type BaseClass } from "../../shared/protocol";
+import { CLOSE_CODES, NPC, PROTOCOL_VERSION, VENDING, type BaseClass, type EntityId } from "../../shared/protocol";
+import { isBlockedTile } from "../../shared/simulation";
 import { resolveServerUrl } from "./config";
 import { KeyboardInput } from "./game/input";
 import { potionSlot } from "./game/potions";
@@ -28,6 +29,7 @@ import { QuestTrackerPanel } from "./ui/quest-tracker";
 import { ShopWindow } from "./ui/shop";
 import { ForgeWindow } from "./ui/forge";
 import { CartWindow } from "./ui/cart";
+import { VendingWindow, VendShopWindow } from "./ui/vending";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
@@ -214,11 +216,40 @@ async function start(): Promise<void> {
   });
   const questTrackerPanel = new QuestTrackerPanel(ui, () => session.setQuestAuto(true));
   invWin.win.onClose = () => state.newItems.clear();
+  // Échoppe de joueur (2.17) : la sienne (menu), celle des autres (clic sur l'enseigne).
+  const vendWin = new VendingWindow(ui, {
+    open: (title, entries) => session.vendOpen(title, entries),
+    close: () => session.vendClose(),
+  });
+  const vendShopWin = new VendShopWindow(ui, {
+    buy: (vendor, item, quantity, price) => session.vendBuy(vendor, item, quantity, price),
+  });
+  vendShopWin.win.onClose = () => (state.vendShop = null);
+  /** Ouvre l'échoppe d'un autre joueur : à portée, tout de suite ; sinon on s'en approche d'abord. */
+  function visitShop(vendor: EntityId): void {
+    const e = state.latest.get(vendor);
+    if (!e?.vending || vendor === state.you) return;
+    state.npcGoal = null;
+    if (state.distanceTo(vendor) <= VENDING.range) {
+      state.vendGoal = null;
+      // Fenêtre ouverte tout de suite, remplie par la réponse `vend_shop`.
+      state.vendShop = { vendor, title: e.vending, entries: [] };
+      session.vendBrowse(vendor);
+      vendShopWin.open();
+    } else {
+      // Le vendeur peut être assis contre un obstacle : on vise une case libre à côté de lui.
+      const zone = state.zone;
+      const offsets = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
+      const spot = offsets.map(([dx, dy]) => ({ x: e.pos.x + dx!, y: e.pos.y + dy! })).find((p) => zone && !isBlockedTile(zone, Math.floor(p.x), Math.floor(p.y)));
+      if (spot && session.moveTo(spot)) state.vendGoal = vendor;
+    }
+  }
   const menu = new MenuBar(ui, [
     { label: "Personnage", key: "C", win: charWin.win, open: () => charWin.open() },
     { label: "Compétences", key: "P", win: skillWin.win, open: () => skillWin.open() },
     { label: "Inventaire", key: "I", win: invWin.win, open: () => invWin.open() },
     { label: "Chariot", key: "U", win: cartWin.win, open: () => cartWin.open() },
+    { label: "Échoppe", key: "N", win: vendWin.win, open: () => vendWin.open() },
     { label: "Boutique", key: "B", win: shopWin.win, open: () => shopWin.open() },
     { label: "Forge", key: "F", win: forgeWin.win, open: () => forgeWin.open() },
     { label: "Chasse", key: "J", win: huntWin.win, open: () => huntWin.open() },
@@ -306,6 +337,10 @@ async function start(): Promise<void> {
         if (cartWin.win.visible) cartWin.win.hide();
         else cartWin.open();
         break;
+      case "n":
+        if (vendWin.win.visible) vendWin.win.hide();
+        else vendWin.open();
+        break;
       case "j":
         if (huntWin.win.visible) huntWin.win.hide();
         else huntWin.open();
@@ -327,6 +362,8 @@ async function start(): Promise<void> {
         else if (autoWin.win.visible) autoWin.win.hide();
         else if (storageWin.win.visible) storageWin.win.hide();
         else if (cartWin.win.visible) cartWin.win.hide();
+        else if (vendShopWin.win.visible) vendShopWin.win.hide();
+        else if (vendWin.win.visible) vendWin.win.hide();
         else if (questWin.win.visible) questWin.win.hide();
         else if (shopWin.win.visible) shopWin.win.hide();
         else if (huntWin.win.visible) huntWin.win.hide();
@@ -352,6 +389,11 @@ async function start(): Promise<void> {
       session.moveTo(picked.pos);
       return;
     }
+    // Vendeur (2.17) : on ouvre son échoppe.
+    if (picked?.kind === "player" && picked.vending) {
+      visitShop(picked.id);
+      return;
+    }
     // PNJ : on s'en approche, sa fenêtre s'ouvre à portée (voir la boucle d'affichage).
     if (picked?.kind === "npc") {
       if (picked.npcRole && state.npcInReach(picked.npcRole)) {
@@ -364,6 +406,11 @@ async function start(): Promise<void> {
       return;
     }
     session.select(id);
+  });
+  // Clic sur une enseigne d'échoppe (étiquette au-dessus du vendeur).
+  document.addEventListener("click", (e) => {
+    const sign = (e.target as HTMLElement | null)?.closest?.(".label-sign") as HTMLElement | null;
+    if (sign?.dataset.vendor) visitShop(sign.dataset.vendor);
   });
   // Clic droit sur un autre joueur : l'inviter dans son groupe.
   canvas.addEventListener("contextmenu", (e) => {
@@ -458,6 +505,16 @@ async function start(): Promise<void> {
     shopWin.update(state.shop, me, state.inventory);
     forgeWin.update(state.recipes, me, state.inventory, state.forgeRanking);
     cartWin.update(state.inventory, state.cart, state.inventorySize, me?.cartSize ?? 0, me?.inCombat ?? false);
+    vendWin.update(me, state.inventory, playerName());
+    vendShopWin.update(state.vendShop, (state.vendShop && state.latest.get(state.vendShop.vendor)?.name) ?? "", me?.currency ?? 0);
+    // Échoppe visée : elle s'ouvre à portée ; but abandonné si le déplacement s'arrête avant.
+    if (state.vendGoal) {
+      if (state.distanceTo(state.vendGoal) <= VENDING.range) {
+        const vendor = state.vendGoal;
+        state.vendGoal = null;
+        visitShop(vendor);
+      } else if (!state.moveTarget || !state.latest.get(state.vendGoal)?.vending) state.vendGoal = null;
+    }
     // PNJ visé : fenêtre ouverte dès qu'on est à portée ; but abandonné si le déplacement s'arrête avant.
     if (state.npcGoal) {
       const npc = state.latest.get(state.npcGoal);

@@ -124,6 +124,38 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
     }
   });
 
+  it("échoppe (2.17) : échange sauvegardé d'un bloc, objet passé à l'acheteur, vendeurs rechargés", async () => {
+    const store = await PgCharacterStore.connect(url!);
+    try {
+      const seller = newCharacterData("town", { x: 5.5, y: 5.5 }, "merchant");
+      const tusks = createItem("rime_tusk", { quantity: 5 });
+      seller.inventory.push(tusks);
+      seller.vending = { title: "Défenses", entries: [{ uid: tusks.uid, quantity: 5, price: 20 }], sales: [], earned: 0 };
+      const v = await store.create("Vendeuse", seller);
+      const b = await store.create("Client", newCharacterData("town", { x: 6.5, y: 5.5 }, "archer"));
+      assert.ok((await store.loadVendors()).some((r) => r.id === v.record.id && r.data.vending?.title === "Défenses"));
+
+      // L'objet entier change de main en gardant son uid : la sauvegarde conjointe ne heurte pas la clé.
+      const sellerAfter = structuredClone(seller);
+      sellerAfter.inventory = [];
+      sellerAfter.vending = undefined;
+      sellerAfter.currency = 100;
+      const buyerAfter = (await store.findByToken(b.token))!.data;
+      buyerAfter.inventory.push(structuredClone(tusks));
+      await store.saveMany([
+        { id: b.record.id, data: buyerAfter },
+        { id: v.record.id, data: sellerAfter },
+      ]);
+      const vf = (await store.findByToken(v.token))!.data;
+      assert.equal(vf.vending, undefined);
+      assert.equal(vf.currency, 100);
+      assert.ok((await store.findByToken(b.token))!.data.inventory.some((i) => i.uid === tusks.uid));
+      assert.ok(!(await store.loadVendors()).some((r) => r.id === v.record.id));
+    } finally {
+      await store.close();
+    }
+  });
+
   it("personnage d'avant les métiers : son build devient l'évolution du même nom", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {

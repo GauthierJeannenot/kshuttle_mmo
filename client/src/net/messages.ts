@@ -15,6 +15,9 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "storage",
   "cart",
   "forge_ranking",
+  "vend_shop",
+  "vend_sold",
+  "vend_closed",
   "quest_reward",
   "craft_result",
   "refine_result",
@@ -66,6 +69,11 @@ function isSelf(v: unknown): boolean {
 
 function isItem(v: unknown): boolean {
   return isObject(v) && typeof v.uid === "string" && typeof v.name === "string" && typeof v.rarity === "string";
+}
+
+/** Ligne d'échoppe (2.17). */
+function isVendingEntry(v: unknown): boolean {
+  return isObject(v) && isItem(v.item) && typeof v.price === "number";
 }
 
 function isParty(v: unknown): boolean {
@@ -137,6 +145,17 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case "forge_ranking":
       if (typeof data.points !== "number" || !Array.isArray(data.entries)) return null;
       if (!data.entries.every((e) => isObject(e) && typeof e.name === "string" && typeof e.points === "number")) return null;
+      break;
+    case "vend_shop":
+      if (typeof data.vendor !== "string" || typeof data.title !== "string") return null;
+      if (!Array.isArray(data.entries) || !data.entries.every(isVendingEntry)) return null;
+      break;
+    case "vend_sold":
+      if (!isObject(data.sale) || typeof data.sale.buyer !== "string" || typeof data.sale.name !== "string") return null;
+      if (typeof data.sale.quantity !== "number" || typeof data.sale.price !== "number") return null;
+      break;
+    case "vend_closed":
+      if (typeof data.vendor !== "string" || !["closed", "sold_out", "died"].includes(data.reason as string)) return null;
       break;
     case "quest_reward":
       if (typeof data.quest !== "string" || typeof data.currency !== "number" || typeof data.xp !== "number") return null;

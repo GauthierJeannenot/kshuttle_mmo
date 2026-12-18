@@ -24,6 +24,7 @@ import type {
   SkillId,
   StatKey,
   Vec2,
+  VendingSale,
 } from "../../shared/protocol.ts";
 import { AUTO_SKILL_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
@@ -85,6 +86,16 @@ export interface CharacterData {
   forgePoints: number;
   /** Quêtes journalières du jour `day` (voir `quests.ts`). */
   quests: StoredQuests;
+  /** Échoppe ouverte (contrat 2.17), absente = fermée. Sauvegardée pour les échoppes hors ligne. */
+  vending?: StoredVending;
+}
+
+/** Échoppe telle que sauvegardée : les objets restent dans l'inventaire, désignés par leur uid. */
+export interface StoredVending {
+  title: string;
+  entries: Array<{ uid: string; quantity: number; price: number }>;
+  sales: VendingSale[];
+  earned: number;
 }
 
 /** Quête journalière telle que sauvegardée ; la récompense se recalcule (`quests.ts`). */

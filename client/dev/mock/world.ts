@@ -50,6 +50,8 @@ import {
   type SelfState,
   type ServerMessage,
   type Vec2,
+  VENDING,
+  type VendingSale,
 } from "../../../shared/protocol";
 import { collides, isBlockedTile, normalize, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../../shared/simulation";
 import {
@@ -60,6 +62,7 @@ import {
   makeEquipment,
   makeRecipes,
   makeStack,
+  newUid,
   equipStateOf,
   rollAffix,
   SOULS,
@@ -185,6 +188,8 @@ export interface Character extends Entity {
   storage: ItemInstance[];
   /** Chariot (contrat 2.16). */
   cartItems: ItemInstance[];
+  /** Échoppe ouverte (contrat 2.17), `null` = fermée. Les objets restent dans l'inventaire. */
+  shop: MockShop | null;
   /** Quêtes journalières (le factice ne les remet jamais à zéro). */
   quests: DailyQuest[];
   /** Quêtes prises chez la messagère (contrat 2.6) : les victoires ne comptent qu'ensuite. */
@@ -195,6 +200,27 @@ export interface Character extends Entity {
    */
   questAuto: boolean;
 }
+
+/** Échoppe du factice (2.17) : lignes par uid d'inventaire (joueur) ou objets propres (échoppe de démonstration). */
+interface MockShop {
+  title: string;
+  entries: Array<{ uid: string; quantity: number; price: number }>;
+  sales: VendingSale[];
+  earned: number;
+}
+
+/** Échoppe de démonstration, tenue hors ligne près du point d'apparition. */
+const DEMO_VENDOR = {
+  id: "vend1",
+  name: "Hildr",
+  pos: { x: SPAWN.x - 5, y: SPAWN.y + 3 },
+  title: "Potions et défenses",
+  items: [
+    { item: makeStack(POTION.def, POTION.name, "consumable", "common", 40), price: 12 },
+    { item: makeStack("rime_tusk", "Défense de givre", "material", "common", 25), price: 30 },
+    { item: makeEquipment(EQUIPMENT[0]!), price: 450 },
+  ],
+};
 
 /** PNJ du factice, près du point d'apparition. */
 const MOCK_NPCS: { id: string; name: string; role: NpcRole; pos: Vec2 }[] = [
@@ -277,6 +303,7 @@ export class MockWorld {
       bot,
       storage: [],
       cartItems: [],
+      shop: null,
       questsTaken: false,
       questAuto: false,
       quests: MONSTER_TYPES.slice(0, DAILY_QUESTS.perDay).map((t, i) => ({
@@ -420,6 +447,7 @@ export class MockWorld {
       questsResetAt: this.wallBase + 24 * 3600_000,
       questsTaken: c.questsTaken,
       questAuto: c.questAuto,
+      ...(c.shop ? { vending: { title: c.shop.title, entries: this.shopView(c.id)!.entries, sales: structuredClone(c.shop.sales), earned: c.shop.earned } } : {}),
     };
   }
 
@@ -439,6 +467,11 @@ export class MockWorld {
   // --- Intentions -------------------------------------------------------------------
 
   handle(c: Character, msg: ClientMessage): void {
+    // Échoppe ouverte (2.17) : seuls `move` (sans effet) et `vend_close` passent ici.
+    if (c.shop && msg.t !== "vend_close") {
+      if (msg.t !== "move") this.reject(c, msg.t, "vending");
+      return;
+    }
     switch (msg.t) {
       case "move": {
         if (msg.seq <= this.ackOf(c.id)) return;
@@ -641,6 +674,66 @@ export class MockWorld {
         this.out(c.id, { t: "cart", items: structuredClone(c.cartItems) });
         break;
       }
+      case "vend_open": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (c.shop) return this.reject(c, msg.t, "vending");
+        if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
+        const title = msg.title.trim();
+        const uids = new Set(msg.entries.map((e) => e.item));
+        const valid =
+          title.length >= 1 &&
+          title.length <= VENDING.titleMax &&
+          msg.entries.length >= 1 &&
+          msg.entries.length <= VENDING.slots &&
+          uids.size === msg.entries.length &&
+          msg.entries.every((e) => {
+            const item = c.inventory.find((i) => i.uid === e.item);
+            return item && e.quantity >= 1 && e.quantity <= item.quantity && e.price >= 1 && e.price <= VENDING.priceMax;
+          });
+        if (!valid) return this.reject(c, msg.t, "invalid_item");
+        const near = (p: Vec2) => Math.hypot(p.x - c.pos.x, p.y - c.pos.y) < VENDING.clearance;
+        if (MOCK_NPCS.some((n) => near(n.pos)) || near(DEMO_VENDOR.pos) || [...this.entities.values()].some((e) => e !== c && e.kind === "player" && (e as Character).shop && near(e.pos))) {
+          return this.reject(c, msg.t, "too_close");
+        }
+        c.shop = { title, entries: msg.entries.map((e) => ({ uid: e.item, quantity: e.quantity, price: e.price })), sales: [], earned: 0 };
+        c.auto.enabled = false;
+        c.questAuto = false;
+        c.path = null;
+        c.seated = true;
+        break;
+      }
+      case "vend_close":
+        if (!c.shop) return this.reject(c, msg.t, "not_vending");
+        c.shop = null;
+        c.seated = false;
+        this.out(c.id, { t: "vend_closed", vendor: c.id, reason: "closed" });
+        break;
+      case "vend_browse": {
+        const shop = this.shopView(msg.vendor);
+        if (!shop || msg.vendor === c.id) return this.reject(c, msg.t, "invalid_target");
+        if (Math.hypot(shop.pos.x - c.pos.x, shop.pos.y - c.pos.y) > VENDING.range) return this.reject(c, msg.t, "too_far");
+        this.out(c.id, { t: "vend_shop", vendor: msg.vendor, title: shop.title, entries: shop.entries });
+        break;
+      }
+      case "vend_buy": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (c.shop) return this.reject(c, msg.t, "vending");
+        const shop = this.shopView(msg.vendor);
+        if (!shop || msg.vendor === c.id) return this.reject(c, msg.t, "invalid_target");
+        if (Math.hypot(shop.pos.x - c.pos.x, shop.pos.y - c.pos.y) > VENDING.range) return this.reject(c, msg.t, "too_far");
+        const line = shop.entries.find((e) => e.item.uid === msg.item);
+        if (!line || msg.quantity < 1 || msg.quantity > line.item.quantity || msg.price !== line.price) return this.reject(c, msg.t, "invalid_item");
+        const cost = msg.quantity * line.price;
+        if (cost > c.currency) return this.reject(c, msg.t, "not_enough_currency");
+        c.currency -= cost;
+        this.addItem(c, { ...structuredClone(line.item), uid: newUid(), quantity: msg.quantity });
+        this.dirtyInventory.add(c.id);
+        this.sellFrom(msg.vendor, msg.item, msg.quantity, c.name);
+        const after = this.shopView(msg.vendor);
+        if (after) this.out(c.id, { t: "vend_shop", vendor: msg.vendor, title: after.title, entries: after.entries });
+        else this.out(c.id, { t: "vend_closed", vendor: msg.vendor, reason: "sold_out" });
+        break;
+      }
       case "forge_ranking":
         this.out(c.id, { t: "forge_ranking", entries: [{ name: "Eitri", points: 120 }, { name: "Brokkr", points: 75 }], points: 0 });
         break;
@@ -833,6 +926,49 @@ export class MockWorld {
     return MOCK_NPCS.some((n) => n.role === role && Math.hypot(n.pos.x - c.pos.x, n.pos.y - c.pos.y) <= NPC.range);
   }
 
+  /** Échoppe visible (démonstration ou joueur), avec ses lignes telles qu'un acheteur les voit. */
+  private shopView(id: EntityId): { pos: Vec2; title: string; entries: Array<{ item: ItemInstance; price: number }> } | null {
+    if (id === DEMO_VENDOR.id) {
+      const entries = DEMO_VENDOR.items.filter((l) => l.item.quantity > 0).map((l) => ({ item: structuredClone(l.item), price: l.price }));
+      return entries.length > 0 ? { pos: DEMO_VENDOR.pos, title: DEMO_VENDOR.title, entries } : null;
+    }
+    const v = this.entities.get(id) as Character | undefined;
+    if (!v || v.kind !== "player" || !v.shop) return null;
+    const entries = v.shop.entries.flatMap((e) => {
+      const item = v.inventory.find((i) => i.uid === e.uid);
+      return item ? [{ item: { ...structuredClone(item), quantity: e.quantity }, price: e.price }] : [];
+    });
+    return { pos: v.pos, title: v.shop.title, entries };
+  }
+
+  /** Retire la vente de l'échoppe et paie le vendeur (joueur seulement). */
+  private sellFrom(id: EntityId, uid: string, quantity: number, buyer: string): void {
+    if (id === DEMO_VENDOR.id) {
+      const line = DEMO_VENDOR.items.find((l) => l.item.uid === uid)!;
+      line.item.quantity -= quantity;
+      return;
+    }
+    const v = this.entities.get(id) as Character;
+    const shop = v.shop!;
+    const entry = shop.entries.find((e) => e.uid === uid)!;
+    const stack = v.inventory.find((i) => i.uid === uid)!;
+    stack.quantity -= quantity;
+    v.inventory = v.inventory.filter((i) => i.quantity > 0);
+    entry.quantity -= quantity;
+    shop.entries = shop.entries.filter((e) => e.quantity > 0);
+    v.currency += quantity * entry.price;
+    const sale: VendingSale = { buyer, name: stack.name, quantity, price: entry.price, at: this.wall() };
+    shop.sales.push(sale);
+    shop.earned += quantity * entry.price;
+    this.dirtyInventory.add(v.id);
+    this.out(v.id, { t: "vend_sold", sale });
+    if (shop.entries.length === 0) {
+      v.shop = null;
+      v.seated = false;
+      this.out(v.id, { t: "vend_closed", vendor: v.id, reason: "sold_out" });
+    }
+  }
+
   private reject(c: Character, action: ClientMessage["t"], reason: RejectReason): void {
     if (!c.bot) this.out(c.id, { t: "rejected", action, reason });
   }
@@ -893,10 +1029,15 @@ export class MockWorld {
         if (c.cast) s.casting = { skill: c.cast.skill, until: this.wallBase + c.cast.until };
         if (c.seated) s.sitting = true;
         if (this.cartSize(c) > 0) s.cart = true;
+        if (c.shop) s.vending = c.shop.title;
       }
       return s;
     }).concat(
       MOCK_NPCS.map((n) => ({ id: n.id, kind: "npc" as const, name: n.name, pos: { ...n.pos }, facing: 0, hp: 1, maxHp: 1, level: 0, npcRole: n.role })),
+      // Échoppe de démonstration (2.17), tenue hors ligne tant qu'il lui reste quelque chose.
+      this.shopView(DEMO_VENDOR.id)
+        ? [{ id: DEMO_VENDOR.id, kind: "player" as const, name: DEMO_VENDOR.name, pos: { ...DEMO_VENDOR.pos }, facing: Math.PI / 2, hp: 500, maxHp: 500, level: 34, job: "merchant" as const, sitting: true as const, vending: DEMO_VENDOR.title, offline: true as const }]
+        : [],
     );
   }
 
