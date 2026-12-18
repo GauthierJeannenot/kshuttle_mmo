@@ -187,6 +187,15 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE accounts ALTER COLUMN last_login_at DROP DEFAULT;
     `,
   },
+  {
+    version: 10,
+    name: "marchand personnalisé : chariot et classement des forgerons",
+    // Contrat 2.16 (choix de Gauthier, 18/12/2026) : objets rangés dans le chariot, points au classement des forgerons.
+    sql: `
+      ALTER TABLE items ADD COLUMN in_cart BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE characters ADD COLUMN forge_points INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

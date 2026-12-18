@@ -79,14 +79,14 @@ describe("persistance : conversion des objets", () => {
   });
 
   it("un objet dont la définition a disparu est ignoré", () => {
-    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false, worn: false }]);
-    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [], wardrobe: [] });
+    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false, in_cart: false, worn: false }]);
+    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [], wardrobe: [], cart: [] });
   });
 
   it("objets d'avant la 2.9 : anciens emplacements convertis, bonus aléatoires abandonnés", () => {
     const back = rowsToItems([
-      { uid: "h", def: "moss_hood", rarity: "uncommon", quantity: 1, stats: { def: 3, maxHp: 20 }, equipped_slot: "head", position: 0, in_storage: false, worn: false },
-      { uid: "b", def: "linen_tunic", rarity: "common", quantity: 1, stats: { def: 1 }, equipped_slot: "body", position: 1, in_storage: false, worn: false },
+      { uid: "h", def: "moss_hood", rarity: "uncommon", quantity: 1, stats: { def: 3, maxHp: 20 }, equipped_slot: "head", position: 0, in_storage: false, in_cart: false, worn: false },
+      { uid: "b", def: "linen_tunic", rarity: "common", quantity: 1, stats: { def: 1 }, equipped_slot: "body", position: 1, in_storage: false, in_cart: false, worn: false },
     ]);
     assert.equal(back.equipment.head_top?.uid, "h");
     assert.equal(back.equipment.armor?.uid, "b");

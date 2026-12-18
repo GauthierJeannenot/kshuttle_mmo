@@ -23,7 +23,7 @@ import {
   type WeaponType,
   type ZoneId,
 } from "../../shared/protocol.ts";
-import { addJobXp, addXp, createItem, equip, learnSkill, newCharacterData, skillLevel, unspent, type CharacterData } from "../src/character.ts";
+import { addJobXp, addXp, cartSlotsOf, createItem, equip, learnSkill, newCharacterData, skillLevel, unspent, type CharacterData } from "../src/character.ts";
 import { evolveForTest } from "./evolve-helper.ts";
 import { SKILLS_BY_ID, treeOf, treeSkills, type SkillDef } from "../src/content/skills.ts";
 import { TIER1_GEAR } from "../scripts/balance-gear.ts";
@@ -139,8 +139,18 @@ function botScore(skill: SkillDef, job: Job): number {
   // Sphères (Valkyrie, Call Spirits de Ragnarok) : sans elles, ses coups ne partent pas.
   if (lv.effects.some((e) => e.kind === "spheres")) return 2.5;
   if (lv.effects.some((e) => e.kind === "heal" || e.kind === "hot" || e.kind === "buff")) return 2;
+  // Chariot (2.16) : il nourrit la Roue de braise et la Charge du chariot.
+  if (lv.passives.some((e) => e.kind === "cart")) return 1.5;
   if (lv.passives.some((e) => e.kind === "stat")) return 1;
   return 0;
+}
+
+/**
+ * Chariot (2.16) : comme un vrai marchand, le bot le garde plein (des babioles suffisent, la Roue de braise compte
+ * les emplacements occupés).
+ */
+function fillCart(data: CharacterData): void {
+  while (data.cart.length < cartSlotsOf(data)) data.cart.push(createItem("ash_blade"));
 }
 
 /** Niveau appris d'un sort élémentaire (0 pour une compétence neutre ou sans élément : ordre du catalogue gardé). */
@@ -299,6 +309,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   botLearn(data);
   Object.assign(data.autoCombat.config, botBars(data));
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
+  fillCart(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
   let currentTargets = "";
@@ -328,6 +339,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
       if (ev.kind === "job_level_up" && ev.target === p.id) {
         const copy = structuredClone(p.data);
         for (const id of botLearn(copy)) world.learn(p.id, id);
+        fillCart(p.data);
         world.setAutoConfig(p.id, { ...p.data.autoCombat.config, ...botBars(p.data) });
       }
       if (ev.kind === "death" && ev.target === p.id) {

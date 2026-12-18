@@ -46,6 +46,8 @@ import {
   type Vec2,
   REGEN,
   REFINE,
+  FORGE_RANKING,
+  SMITH_SAFE_REFINE_BONUS,
   SIZE_MODIFIER,
   FORGE_ELEMENT_STONES,
   type Element,
@@ -81,6 +83,10 @@ import {
   skillLevel,
   passivesOf,
   inventorySlotsOf,
+  cartSlotsOf,
+  cartLoad,
+  cartPutItem,
+  cartTakeItem,
   withdrawItem,
   unequip,
   wornByInactive,
@@ -110,6 +116,7 @@ import {
   type WornSoulEffects,
 } from "./equipment.ts";
 import { RECIPES, RECIPES_BY_ID } from "./content/recipes.ts";
+import { craftPoints, ForgeRanking } from "./forge-ranking.ts";
 import { config } from "./config.ts";
 import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, POTION_HEAL_MS, POTION_TOSS_FACTOR, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
 import { HUNTS, tierKills } from "./content/hunts.ts";
@@ -361,10 +368,11 @@ export interface Player {
   /** Fin de la recharge commune des potions (temps de simulation, s). */
   itemCooldownUntil: number;
 
-  /** À renvoyer au joueur : `self`, `inventory` et `storage`. */
+  /** À renvoyer au joueur : `self`, `inventory`, `storage` et `cart`. */
   selfDirty: boolean;
   inventoryDirty: boolean;
   storageDirty: boolean;
+  cartDirty: boolean;
   /** Quêtes automatisées : type de monstre chassé en ce moment (remplace le filtre de l'auto-combat). */
   questHunt: MonsterTypeId | null;
   /** Surveillance de l'automatisation des quêtes : dernier progrès vu (diagnostic des blocages). */
@@ -432,6 +440,9 @@ export interface Monster {
 
 export type SkillResult = "ok" | RejectReason;
 
+/** Auto-combat (2.16) : une compétence payée en pièces n'est lancée que sur un monstre au-dessus de ce % de PV. */
+const AUTO_PAID_SKILL_MIN_HP_PCT = 30;
+
 export interface PlayerSpawnInput {
   characterId: number;
   name: string;
@@ -449,6 +460,8 @@ export interface WorldOptions {
   now?: () => number;
   /** Journal de diagnostic (automatisation des quêtes) ; muet par défaut. */
   log?: (msg: string) => void;
+  /** Classement des forgerons, commun à toutes les zones (2.16) ; un classement propre à la zone par défaut. */
+  forgeRanking?: ForgeRanking;
 }
 
 /** Dernier progrès de l'automatisation des quêtes : position, victoires et temps de simulation. */
@@ -468,6 +481,8 @@ export type PartyResolver = (id: EntityId) => readonly EntityId[] | null;
 
 export class World {
   readonly zone: Zone;
+  /** Classement des forgerons (2.16). */
+  readonly forgeRanking: ForgeRanking;
   /** Temps de simulation écoulé, en secondes. */
   time = 0;
   tick = 0;
@@ -494,6 +509,11 @@ export class World {
     this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
     this.log = options.log ?? (() => {});
+    this.forgeRanking = options.forgeRanking ?? new ForgeRanking();
+    // Forgerons classés changés : l'ATK des armes à leur nom change pour ceux qui les portent.
+    this.forgeRanking.onChange(() => {
+      for (const p of this.players.values()) this.refreshStats(p);
+    });
     if (options.spawnMonsters ?? true) {
       for (const spawn of zone.monsterSpawns) this.addMonster(spawn.type, spawn.pos);
       if (zone.boss) this.spawnBoss(zone.boss);
@@ -510,7 +530,8 @@ export class World {
 
   addPlayer(input: PlayerSpawnInput): Player {
     const data = input.data;
-    const stats = computeStats(data);
+    this.forgeRanking.ensure(input.name, data.forgePoints);
+    const stats = computeStats(data, {}, [], this.forgeRanking.rankedNames());
     let pos = data.zone === this.zone.info.id ? { ...data.pos } : { ...this.zone.playerSpawn };
     // Position enregistrée devenue invalide (zone modifiée depuis) : retour au point d'apparition.
     if (!this.isValidPosition(pos)) pos = { ...this.zone.playerSpawn };
@@ -575,6 +596,7 @@ export class World {
       selfDirty: false,
       inventoryDirty: false,
       storageDirty: false,
+      cartDirty: false,
       questHunt: null,
       questWatch: null,
     };
@@ -768,6 +790,7 @@ export class World {
       currency: d.currency,
       huntCurrency: d.huntCurrency,
       inventorySize: inventorySlotsOf(d),
+      cartSize: cartSlotsOf(d),
       job: d.job,
       jobLevel: jobLevel(d, d.job),
       jobXp: d.jobs[d.job]?.xp ?? 0,
@@ -1182,15 +1205,28 @@ export class World {
     }
     const base = createItem(def.id, { slotted: recipe.slotted });
     const state = equipState(base);
-    if (stars > 0 || element) {
-      if (stars > 0) state.stars = stars;
-      if (element) state.element = element;
-      state.crafter = p.name;
-    }
+    if (stars > 0) state.stars = stars;
+    if (element) state.element = element;
+    // 2.16 : toute arme forgée sans emplacement d'âme porte le nom de son forgeron.
+    if (def.weapon && !recipe.slotted) state.crafter = p.name;
     const item = rebuild(base, state);
     addItems(p.data, [item]);
+    if (p.data.job === "smith") this.addForgePoints(p, craftPoints(def.weapon ? def.weapon.level : def.tier));
     this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: true, chance, item } });
     return "ok";
+  }
+
+  /** Points au classement des forgerons (2.16). */
+  private addForgePoints(p: Player, points: number): void {
+    p.data.forgePoints += points;
+    this.forgeRanking.set(p.name, p.data.forgePoints);
+  }
+
+  /** Classement des forgerons (2.16) : réponse à `forge_ranking`. */
+  forgeRankingFor(playerId: EntityId): ServerMessage | null {
+    const p = this.players.get(playerId);
+    if (!p) return null;
+    return { t: "forge_ranking", entries: this.forgeRanking.top(), points: p.data.forgePoints };
   }
 
   /** Raffinage d'un objet de l'inventaire ou porté : au-delà du sûr, un échec le détruit. */
@@ -1208,7 +1244,8 @@ export class World {
     if (cost !== "ok") return cost;
     this.payCost(p, [{ item: table.material, quantity: 1 }], table.currency);
     const target = state.refine + 1;
-    if (rollRefine(def, state.refine, this.rng) === "break") {
+    const safeBonus = p.data.job === "smith" ? SMITH_SAFE_REFINE_BONUS : 0;
+    if (rollRefine(def, state.refine, this.rng, safeBonus) === "break") {
       destroyOwnedItem(p.data, uid);
       this.refreshStats(p);
       this.outbox.push({ to: p.id, msg: { t: "refine_result", item: uid, name: owned.item.name, success: false, refine: state.refine, destroyed: true } });
@@ -1221,6 +1258,7 @@ export class World {
     this.itemChanged(p, rebuild(owned.item, state));
     this.outbox.push({ to: p.id, msg: { t: "refine_result", item: uid, name: owned.item.name, success: true, refine: target, destroyed: false } });
     if (target === REFINE.maxLevel) this.announcements.push({ t: "announce", kind: "refine_success", player: p.name, item: owned.item.name, refine: target });
+    if (target === REFINE.maxLevel && p.data.job === "smith") this.addForgePoints(p, FORGE_RANKING.refineMaxPoints);
     return "ok";
   }
 
@@ -1298,6 +1336,20 @@ export class World {
     if (result !== "ok") return result;
     p.inventoryDirty = true;
     p.storageDirty = true;
+    return "ok";
+  }
+
+  /** Chariot (2.16) : ranger (`put`) ou sortir (`take`) `quantity` unités d'un objet, partout hors combat. */
+  cartTransfer(playerId: EntityId, dir: "put" | "take", uid: string, quantity: number): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    if (this.isInCombat(p)) return "in_combat";
+    if (dir === "put" && cartSlotsOf(p.data) === 0) return "not_unlocked";
+    const result = dir === "put" ? cartPutItem(p.data, uid, quantity) : cartTakeItem(p.data, uid, quantity);
+    if (result !== "ok") return result;
+    p.inventoryDirty = true;
+    p.cartDirty = true;
     return "ok";
   }
 
@@ -1459,6 +1511,7 @@ export class World {
         ...(this.isHidden(p) ? { hidden: true as const } : {}),
         ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
         ...(p.sitting ? { sitting: true as const } : {}),
+        ...(cartSlotsOf(p.data) > 0 ? { cart: true as const } : {}),
         ...this.ailmentsState(p, toServerTime),
       });
     }
@@ -1890,7 +1943,7 @@ export class World {
     if (p.spheres > 0) addBonus(buffs, { atk: 3 * p.spheres });
     // Équipement en panne (contrat 2.13) : compté comme retiré tant que la panne dure.
     const worn = p.broken.size === 0 ? p.data : { ...p.data, equipment: Object.fromEntries(Object.entries(p.data.equipment).filter(([slot]) => !p.broken.has(slot as EquipSlot))) };
-    p.stats = computeStats(worn, buffs, this.ailmentModifiers(p));
+    p.stats = computeStats(worn, buffs, this.ailmentModifiers(p), this.forgeRanking.rankedNames());
     p.souls = wornSoulEffects(wornItems(worn));
     const maxHp = this.maxHpOf(p);
     if (p.hp > maxHp) p.hp = maxHp;
@@ -2490,7 +2543,8 @@ export class World {
     let pct = e.pct ?? 100;
     if (e.strVsRaces?.races.includes(m.type.race)) pct += e.strVsRaces.pctPerStr * p.stats.attributes.str;
     if (e.formula === "charge") pct = 100 + 100 * Math.floor(ctx.chargeFrom / 3);
-    if (e.formula === "satchel") pct = 150 + Math.floor((100 * p.data.inventory.length) / Math.max(1, inventorySlotsOf(p.data)));
+    if (e.formula === "cart_revolution") pct = 150 + cartLoad(p.data);
+    if (e.formula === "cart_termination") pct = 100 + Math.floor((cartLoad(p.data) * level) / 2);
     const boost = p.passives.skillBoost.get(skill.id);
     if (boost) pct = Math.floor((pct * (100 + boost.pct)) / 100);
     const element = e.element ?? skill.element ?? (e.type === "physical" ? this.weaponElement(p) : "neutral");
@@ -3681,6 +3735,8 @@ export class World {
       if (skill.target === "enemy") {
         if (!target || distance(p.pos, target.pos) > this.rangeOf(p, skill, level)) continue;
         if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) continue;
+        // Compétences payées en pièces (Frappe dorée, Charge du chariot) : pas pour achever un monstre presque mort.
+        if (def.needs.currency && (target.hp / target.maxHp) * 100 <= AUTO_PAID_SKILL_MIN_HP_PCT) continue;
         // Élément : dans Ragnarok, le joueur choisit le sort selon le monstre. L'auto saute un sort que la cible
         // résiste quand l'ordre en contient un d'un meilleur élément contre elle (et un sort sans effet toujours).
         if (this.elementResisted(p, skill, target, order)) continue;
@@ -4320,7 +4376,7 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
         out.lowHp.push(e);
         break;
       case "stat":
-      case "inventory":
+      case "cart":
         break;
     }
   }

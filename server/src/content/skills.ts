@@ -50,8 +50,10 @@ export type DamageFormula =
   | "asura"
   /** Charge : 100 % + 100 % par tranche de 3 tuiles parcourues. */
   | "charge"
-  /** Coup de besace : 150 % + 100 % × remplissage de l'inventaire. */
-  | "satchel";
+  /** Roue de braise (2.16) : 150 % + 1 % par emplacement occupé du chariot (dans la limite de sa taille). */
+  | "cart_revolution"
+  /** Charge du chariot (2.16) : 100 % + (emplacements occupés × niveau / 2) %. */
+  | "cart_termination";
 
 export interface DamageEffect {
   kind: "damage";
@@ -201,7 +203,8 @@ export type PassiveEffect =
   | { kind: "skillBoost"; skill: SkillId; pct: number; hitPct: number }
   /** Fabrication : chance de réussite en plus (`armor` : seulement armures, `weapon` : seulement armes). */
   | { kind: "craftPct"; pct: number; only?: "weapon" | "armor" }
-  | { kind: "inventory"; slots: number }
+  /** Chariot (2.16) : emplacements du chariot. */
+  | { kind: "cart"; slots: number }
   | { kind: "potionPct"; pct: number }
   /** Dégâts du corbeau en plus (utilisé par la formule `raven`). */
   | { kind: "ravenAtk"; flat: number }
@@ -437,8 +440,10 @@ function formulaText(f: DamageFormula, lv: number): string {
       return `ATK × 8 + ${250 + 150 * lv} dégâts, sans DEF`;
     case "charge":
       return "100 % de l'ATK, +100 % par tranche de 3 tuiles parcourues,";
-    case "satchel":
-      return "150 % de l'ATK, +100 % selon le remplissage de l'inventaire,";
+    case "cart_revolution":
+      return "150 % de l'ATK, +1 % par objet rangé dans le chariot,";
+    case "cart_termination":
+      return `100 % de l'ATK, +${num(lv / 2)} % par objet rangé dans le chariot,`;
   }
 }
 
@@ -608,8 +613,8 @@ function describePassive(e: PassiveEffect, lv: number): string {
       return `La compétence liée fait +${e.pct} % de dégâts et +${e.hitPct} % de chance de toucher.`;
     case "craftPct":
       return `Fabrication${e.only === "weapon" ? " d'armes" : e.only === "armor" ? " d'armures" : ""} : +${e.pct} % de réussite.`;
-    case "inventory":
-      return `+${e.slots} emplacements d'inventaire.`;
+    case "cart":
+      return `Chariot de ${e.slots} emplacements, ouvert partout hors combat, sans ralentir.`;
     case "potionPct":
       return `Potions +${e.pct} % plus efficaces.`;
     case "ravenAtk":
@@ -678,11 +683,11 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
  * classe poussée. Chiffres calés au bot (`scripts/balance-60.ts`).
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {
-  merchant: 0.6,
+  merchant: 0.4,
   thunder: 3.5,
   bulwark: 2.2,
-  smith: 3.2,
-  alchemist: 1.8,
+  smith: 5.5,
+  alchemist: 5,
   runecaster: 0.7,
   vitki: 0.45,
   skald: 0.12,
@@ -700,18 +705,22 @@ export function jobTempo(job: Job, skill: SkillDef): number {
 
 /** Coefficient d'un coup de zone dans la recharge minimale : il touche en général plusieurs monstres. */
 export const AREA_BURST_FACTOR = 2;
-/** Part d'ATK retenue pour un coup à formule propre (Coup de besace : 150 % de Ragnarok, plus le poids). */
-const FORMULA_BURST_PCT = 150;
+/** Part d'ATK retenue pour un coup à formule propre : 150 % par défaut, chariot plein pour ceux du chariot (2.16). */
+function formulaBurstPct(formula: DamageFormula, lv: number): number {
+  if (formula === "cart_revolution") return 250;
+  if (formula === "cart_termination") return 100 + 50 * lv;
+  return 150;
+}
 
 /** Part d'ATK totale d'un niveau de compétence physique sans incantation (0 sinon), zone comptée double. */
-function physicalBurstPct(effects: SkillEffect[], castMs: number, area: boolean): number {
+function physicalBurstPct(effects: SkillEffect[], castMs: number, area: boolean, lv: number): number {
   if (castMs > 0) return 0;
   let pct = 0;
   for (const e of effects) {
     if (e.kind !== "damage" || e.type !== "physical") continue;
     // Coups selon la taille (Perçée) : on retient la taille moyenne.
     const hits = e.hitsBySize ? e.hitsBySize.medium : (e.hits ?? 1);
-    pct += ("formula" in e && e.formula ? FORMULA_BURST_PCT : (e.pct ?? 100)) * hits;
+    pct += (e.formula ? formulaBurstPct(e.formula, lv) : (e.pct ?? 100)) * hits;
   }
   return area ? pct * AREA_BURST_FACTOR : pct;
 }
@@ -732,7 +741,7 @@ function buildSkill(s: SkillSource): SkillDef {
     };
     const area = at(s.area, lv, undefined);
     if (!s.basic) {
-      const burst = physicalBurstPct(def.effects, def.castMs, !!area) / 100;
+      const burst = physicalBurstPct(def.effects, def.castMs, !!area, lv) / 100;
       def.cooldownMs = Math.max(def.cooldownMs, Math.round(burst * PHYSICAL_COOLDOWN_PER_100_PCT));
     }
     if (area) def.area = area;

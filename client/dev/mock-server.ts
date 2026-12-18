@@ -154,6 +154,7 @@ function handle(c: Client, msg: ClientMessage): void {
       self: world.selfState(character),
       inventory: structuredClone(character.inventory),
       inventorySize: INVENTORY_SIZE,
+      cart: structuredClone(character.cartItems),
       shop: structuredClone(SHOP),
       storage: structuredClone(character.storage),
       storageSize: STORAGE_SIZE,

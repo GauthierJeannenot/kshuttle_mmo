@@ -375,6 +375,21 @@ export class GameSession {
     return this.send({ t: "storage_withdraw", item, quantity });
   }
 
+  /** Chariot (2.16) : ranger un objet du sac. */
+  cartPut(item: ItemUid, quantity: number): boolean {
+    return this.send({ t: "cart_put", item, quantity });
+  }
+
+  /** Chariot (2.16) : sortir un objet. */
+  cartTake(item: ItemUid, quantity: number): boolean {
+    return this.send({ t: "cart_take", item, quantity });
+  }
+
+  /** Demande le classement des forgerons (2.16). */
+  requestForgeRanking(): boolean {
+    return this.send({ t: "forge_ranking" });
+  }
+
   /** Rendre une quête journalière terminée (près du donneur de quêtes). */
   claimQuest(quest: string): boolean {
     return this.send({ t: "quest_claim", quest });

@@ -196,14 +196,14 @@ describe("préréglages par classe", () => {
     const c = fresh("guardian");
     c.equipment.weapon = undefined;
     const blade = createItem("ash_blade");
-    const axe = createItem("hand_axe");
+    const axe = createItem("birch_knife");
     c.inventory.push(blade, axe);
     assert.equal(equip(c, blade.uid), "ok");
-    switchJob(c, "merchant");
+    switchJob(c, "thief");
     assert.equal(c.equipment.weapon, undefined);
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.deepEqual(wornByInactive(c, blade.uid), ["guardian"]);
-    assert.equal(equip(c, blade.uid), "ok", "le marchand porte aussi l'épée");
+    assert.equal(equip(c, blade.uid), "ok", "le voleur porte aussi l'épée");
     assert.equal(equip(c, axe.uid), "ok");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.equal(unequip(c, "weapon"), "ok");
