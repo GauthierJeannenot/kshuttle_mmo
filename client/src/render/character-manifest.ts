@@ -7,7 +7,7 @@
  * Modèles générés par Gauthier avec Tripo (maillage, squelette Mixamo, premières animations) ;
  * clips recadrés et complétés sous Blender, déplacement racine retiré (scripts dans les fichiers
  * du projet : modeles/chevalier/rig2.py, modeles/archer/rig_archer.py,
- * modeles/pretre/rig_pretre.py).
+ * modeles/pretre/rig_pretre.py, modeles/mage/rig_mage.py).
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -29,6 +29,8 @@ export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> 
   archer: { file: "characters/archer.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.78 },
   // Prêtre en manteau de Gauthier, masse ajoutée : soutien, Völva et Valkyrie. Le fichier regarde vers +z.
   support: { file: "characters/priest.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.76 },
+  // Mage blond à grande cape de Gauthier, bâton ajouté : mage, Runiste et Vitki. Le fichier regarde vers +z.
+  mage: { file: "characters/mage.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.66 },
 };
 
 /** Modèle d'un joueur selon sa classe active, ou null (forme simple). */

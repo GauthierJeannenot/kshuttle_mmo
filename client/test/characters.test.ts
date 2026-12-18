@@ -16,7 +16,7 @@ function glbJson(path: string): { animations?: Array<{ name: string }>; skins?: 
 }
 
 describe("modèles de personnages", () => {
-  it("donne le chevalier au gardien, l'archère à l'archer, le prêtre au soutien, et rien aux classes sans modèle", () => {
+  it("donne le chevalier au gardien, l'archère à l'archer, le prêtre au soutien, le mage au mage, et rien aux classes sans modèle", () => {
     expect(characterModelFor("guardian")?.file).toBe("characters/knight.glb");
     expect(characterModelFor("bulwark")?.file).toBe("characters/knight.glb");
     expect(characterModelFor("thunder")?.file).toBe("characters/knight.glb");
@@ -26,8 +26,10 @@ describe("modèles de personnages", () => {
     expect(characterModelFor("support")?.file).toBe("characters/priest.glb");
     expect(characterModelFor("volva")?.file).toBe("characters/priest.glb");
     expect(characterModelFor("valkyrie")?.file).toBe("characters/priest.glb");
-    expect(characterModelFor("mage")).toBeNull();
-    expect(characterModelFor("runecaster")).toBeNull();
+    expect(characterModelFor("mage")?.file).toBe("characters/mage.glb");
+    expect(characterModelFor("runecaster")?.file).toBe("characters/mage.glb");
+    expect(characterModelFor("vitki")?.file).toBe("characters/mage.glb");
+    expect(characterModelFor("thief")).toBeNull();
     expect(characterModelFor(undefined)).toBeNull();
   });
 
