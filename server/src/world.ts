@@ -141,6 +141,7 @@ import {
   type SkillDef,
   type SkillEffect,
   type SkillLevelDef,
+  jobTempo,
 } from "./content/skills.ts";
 import {
   fleeUnderPressure,
@@ -2042,7 +2043,7 @@ export class World {
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     // Monstres sensibles aux sorts : alertés dès qu'une compétence (hors attaque normale) est lancée.
     if (!skill.basic) this.alertCastSensors(p);
-    let castMs = Math.round((def.castMs * p.stats.derived.castPct) / 100);
+    let castMs = Math.round((def.castMs * p.stats.derived.castPct * jobTempo(p.data.job, skill)) / 100);
     // Inspiration de Saga : la prochaine incantation seulement.
     if (castMs > 0 && this.hasFlag(p, "next_cast")) {
       p.buffs = p.buffs.filter((b) => b.flag !== "next_cast");
@@ -2202,7 +2203,7 @@ export class World {
       if (skill.basic) {
         p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
       } else {
-        p.cooldowns.set(skill.id, this.time + def.cooldownMs / 1000);
+        p.cooldowns.set(skill.id, this.time + (def.cooldownMs * jobTempo(p.data.job, skill)) / 1000);
         const delay = (def.afterCastMs * (100 - p.stats.derived.delayPct)) / 100;
         p.globalCooldownUntil = this.time + delay / 1000;
       }

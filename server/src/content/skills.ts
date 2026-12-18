@@ -672,12 +672,48 @@ function describeLevel(s: SkillSource, lv: number, def: SkillLevelDef): string {
  */
 export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
 
-/** Part d'ATK totale d'un niveau de compétence physique sans incantation (0 sinon). */
-function physicalBurstPct(effects: SkillEffect[], castMs: number): number {
+/**
+ * Tempo par classe (règle des 60 % pour les évolutions, choix de Gauthier du 18/12/2026) : multiplie la recharge et
+ * l'incantation des compétences offensives lancées par cette classe. Au-dessus de 1 : classe freinée ; en dessous :
+ * classe poussée. Chiffres calés au bot (`scripts/balance-60.ts`).
+ */
+export const JOB_TEMPO: Partial<Record<Job, number>> = {
+  merchant: 0.6,
+  thunder: 3.5,
+  bulwark: 2.2,
+  smith: 3.2,
+  alchemist: 1.8,
+  runecaster: 0.7,
+  vitki: 0.45,
+  skald: 0.12,
+  hunter: 0.8,
+  shadowblade: 1,
+  vargr: 1,
+  valkyrie: 0.8,
+};
+
+/** Tempo de `job` pour `skill` (1 hors compétence offensive ou classe sans réglage). */
+export function jobTempo(job: Job, skill: SkillDef): number {
+  if (skill.basic || !skill.levels[0]!.effects.some((e) => e.kind === "damage" || e.kind === "dot")) return 1;
+  return JOB_TEMPO[job] ?? 1;
+}
+
+/** Coefficient d'un coup de zone dans la recharge minimale : il touche en général plusieurs monstres. */
+export const AREA_BURST_FACTOR = 2;
+/** Part d'ATK retenue pour un coup à formule propre (Coup de besace : 150 % de Ragnarok, plus le poids). */
+const FORMULA_BURST_PCT = 150;
+
+/** Part d'ATK totale d'un niveau de compétence physique sans incantation (0 sinon), zone comptée double. */
+function physicalBurstPct(effects: SkillEffect[], castMs: number, area: boolean): number {
   if (castMs > 0) return 0;
   let pct = 0;
-  for (const e of effects) if (e.kind === "damage" && e.type === "physical") pct += (e.pct ?? 100) * (e.hits ?? 1);
-  return pct;
+  for (const e of effects) {
+    if (e.kind !== "damage" || e.type !== "physical") continue;
+    // Coups selon la taille (Perçée) : on retient la taille moyenne.
+    const hits = e.hitsBySize ? e.hitsBySize.medium : (e.hits ?? 1);
+    pct += ("formula" in e && e.formula ? FORMULA_BURST_PCT : (e.pct ?? 100)) * hits;
+  }
+  return area ? pct * AREA_BURST_FACTOR : pct;
 }
 
 function buildSkill(s: SkillSource): SkillDef {
@@ -694,8 +730,11 @@ function buildSkill(s: SkillSource): SkillDef {
       passives: s.passives?.(lv) ?? [],
       needs: at(s.needs, lv, {}),
     };
-    if (!s.basic) def.cooldownMs = Math.max(def.cooldownMs, Math.round((physicalBurstPct(def.effects, def.castMs) / 100) * PHYSICAL_COOLDOWN_PER_100_PCT));
     const area = at(s.area, lv, undefined);
+    if (!s.basic) {
+      const burst = physicalBurstPct(def.effects, def.castMs, !!area) / 100;
+      def.cooldownMs = Math.max(def.cooldownMs, Math.round(burst * PHYSICAL_COOLDOWN_PER_100_PCT));
+    }
     if (area) def.area = area;
     def.description = describeLevel(s, lv, def);
     levels.push(def);

@@ -26,20 +26,21 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
   const stages = [
     { zone: "jarnvidr", jobs: BASE_CLASSES as readonly Job[], from: 1, to: 10, gear: null, minutes: 110, maxDeaths: 5 },
     { zone: "hrimheidr", jobs: BASE_CLASSES as readonly Job[], from: 10, to: 20, gear: TIER2_GEAR, minutes: 150, maxDeaths: 15 },
-    { zone: "nidafjoll", jobs: EVOLUTIONS as readonly Job[], from: 20, to: 30, gear: TIER3_GEAR, minutes: 150, maxDeaths: 30 },
+    { zone: "nidafjoll", jobs: EVOLUTIONS as readonly Job[], from: 20, to: 30, gear: TIER3_GEAR, minutes: 225, maxDeaths: 50 },
   ] as const;
   /** Exceptions mesurées (graine 7, morts) : lanceurs et chasseurs fragiles face aux Dvergar agressifs. */
   const deathAllowance: Record<string, number> = {
     "hrimheidr/archer": 25,
     "hrimheidr/merchant": 30,
-    "nidafjoll/hunter": 125,
-    "nidafjoll/skald": 375,
-    "nidafjoll/runecaster": 210,
-    "nidafjoll/vitki": 220,
+    "nidafjoll/hunter": 75,
+    "nidafjoll/skald": 115,
+    "nidafjoll/runecaster": 150,
+    "nidafjoll/vitki": 110,
+    "nidafjoll/valkyrie": 75,
     "nidafjoll/shadowblade": 100,
     "nidafjoll/vargr": 75,
   };
-  /** Temps imparti (min) des classes lentes, mesuré graine 7 (+25 % environ). Évolutions : 60 % pas encore tenus. */
+  /** Temps imparti (min) des classes lentes, mesuré graine 7 (+25 % environ). Évolutions : tempo par classe (`JOB_TEMPO`), règle des 60 % testée plus bas. */
   const minutesAllowance: Record<string, number> = {
     "jarnvidr/mage": 135,
     "jarnvidr/support": 120,
@@ -48,13 +49,6 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
     "hrimheidr/mage": 170,
     "hrimheidr/support": 190,
     "hrimheidr/merchant": 230,
-    "nidafjoll/hunter": 220,
-    "nidafjoll/skald": 390,
-    "nidafjoll/runecaster": 280,
-    "nidafjoll/vitki": 340,
-    "nidafjoll/valkyrie": 230,
-    "nidafjoll/shadowblade": 195,
-    "nidafjoll/vargr": 210,
   };
   /**
    * Classe de groupe (contrat 2.11) : comme le prêtre de Ragnarok, la Völva n'a qu'un sort d'attaque (Étincelle de
@@ -94,6 +88,25 @@ describe("règle des 60 % : classes de départ, niveau 1 → 20", () => {
       const b = runBot(job, 400, { zone: "hrimheidr", startLevel: 10, gear: gearFor(TIER2_GEAR, job), stopAtLevel: 20, seed: 7 });
       assert.ok(a.levelTimes.has(10) && b.levelTimes.has(20), `${job} n'atteint pas le niveau 20`);
       minutes.set(job, (a.levelTimes.get(10)! + b.levelTimes.get(20)!) / 60);
+    }
+    const best = Math.min(...minutes.values());
+    for (const [job, m] of minutes) assert.ok(best / m >= 0.6, `${job} : ${Math.round(m)} min contre ${Math.round(best)} min (${Math.round((best / m) * 100)} %)`);
+  });
+});
+
+/**
+ * Règle des 60 % pour les évolutions (choix de Gauthier du 18/12/2026, tempo par classe `JOB_TEMPO`) : du niveau 20
+ * au niveau 30 dans les Monts, chaque évolution met au plus 1/0,6 fois le temps de la plus rapide (graine 7). La Völva,
+ * classe de groupe, en est exemptée.
+ */
+describe("règle des 60 % : évolutions, niveau 20 → 30", () => {
+  it("chaque évolution (sauf la Völva) va au moins à 60 % du rythme de la plus rapide", () => {
+    const minutes = new Map<Job, number>();
+    for (const job of EVOLUTIONS as readonly Job[]) {
+      if (job === "volva") continue;
+      const run = runBot(job, 400, { zone: "nidafjoll", startLevel: 20, gear: gearFor(TIER3_GEAR, job), stopAtLevel: 30, seed: 7 });
+      assert.ok(run.levelTimes.has(30), `${job} n'atteint pas le niveau 30`);
+      minutes.set(job, run.levelTimes.get(30)! / 60);
     }
     const best = Math.min(...minutes.values());
     for (const [job, m] of minutes) assert.ok(best / m >= 0.6, `${job} : ${Math.round(m)} min contre ${Math.round(best)} min (${Math.round((best / m) * 100)} %)`);

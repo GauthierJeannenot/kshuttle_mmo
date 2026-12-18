@@ -136,6 +136,8 @@ function botScore(skill: SkillDef, job: Job): number {
     const fits = damage.some((e) => ("type" in e ? e.type : "physical") === "fixed" || (("type" in e ? e.type : "physical") === "magic") === caster);
     return fits ? 3 : 0;
   }
+  // Sphères (Valkyrie, Call Spirits de Ragnarok) : sans elles, ses coups ne partent pas.
+  if (lv.effects.some((e) => e.kind === "spheres")) return 2.5;
   if (lv.effects.some((e) => e.kind === "heal" || e.kind === "hot" || e.kind === "buff")) return 2;
   if (lv.passives.some((e) => e.kind === "stat")) return 1;
   return 0;

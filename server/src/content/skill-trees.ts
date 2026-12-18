@@ -788,8 +788,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     range: 0,
     castMs: 5000,
     cooldownMs: 1000,
-    effects: () => [{ kind: "buff", stat: "damageReductionPct", amount: 20, durationMs: 300_000 }],
-    note: "Sans PM chez nous : réduction fixe de 20 % (Ragnarok : 6 à 30 % selon les PM restants).",
+    effects: () => [{ kind: "buff", stat: "damageReductionPct", amount: 30, durationMs: 300_000 }],
+    note: "Sans PM chez nous : réduction fixe de 30 %, le maximum de Ragnarok (6 à 30 % selon les PM restants).",
   },
 
   // ===== Runiste (évolution du mage, Sorcier) =================================
