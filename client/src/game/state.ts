@@ -131,6 +131,10 @@ export class GameState {
   storageSize = 0;
   /** Recettes de la forge (`welcome`). */
   recipes: Recipe[] = [];
+  /** Chariot (2.16, `welcome` puis `cart`) ; sa taille est `me.cartSize`. */
+  cart: ItemInstance[] = [];
+  /** Classement des forgerons (2.16), à la dernière demande ; `null` = jamais reçu. */
+  forgeRanking: { entries: Array<{ name: string; points: number }>; points: number } | null = null;
   /** PNJ vers lequel le joueur marche pour lui parler (sa fenêtre s'ouvre à l'arrivée). */
   npcGoal: EntityId | null = null;
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
@@ -167,6 +171,7 @@ export class GameState {
         this.storage = msg.storage ?? [];
         this.storageSize = msg.storageSize ?? 0;
         this.recipes = msg.recipes ?? [];
+        this.cart = msg.cart ?? [];
         this.newItems.clear();
         this.auto.clearPending();
         this.enterZone(msg.zone);
@@ -195,6 +200,12 @@ export class GameState {
         break;
       case "storage":
         this.storage = msg.items;
+        break;
+      case "cart":
+        this.cart = msg.items;
+        break;
+      case "forge_ranking":
+        this.forgeRanking = { entries: msg.entries, points: msg.points };
         break;
       case "quest_reward":
         this.onQuestReward(msg, now);

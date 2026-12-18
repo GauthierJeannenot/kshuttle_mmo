@@ -187,8 +187,10 @@ const SKILL_SOURCES: MockSkill[] = [
   { id: "support_skogul", name: "Frappe de Skögul", tree: "valkyrie", range: 1.6, cooldownMs: 1000, target: "enemy", effect: { damage: 1.3, scales: "attack" } },
   // Voleur, Marchand
   { id: "thief_bite", name: "Morsure de vipère", tree: "thief", range: 1.6, cooldownMs: 1500, target: "enemy", effect: { damage: 1.4, scales: "attack" } },
-  { id: "merchant_coin", name: "Coup de pièces", tree: "merchant", range: 1.6, cooldownMs: 3000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
-  { id: "merchant_mule", name: "Dos de mule", tree: "merchant", range: 0, cooldownMs: 0, target: "passive", effect: {} },
+  { id: "gold_strike", name: "Frappe dorée", tree: "merchant", range: 1.6, cooldownMs: 2000, target: "enemy", effect: { damage: 1.8, scales: "attack" } },
+  { id: "ember_wheel", name: "Roue de braise", tree: "merchant", range: 1.6, cooldownMs: 3000, target: "enemy", effect: { damage: 1.5, scales: "attack" } },
+  // Chariot (2.16) : 10 emplacements par niveau (voir `cartSize` du factice).
+  { id: "pushcart", name: "Chariot", tree: "merchant", range: 0, cooldownMs: 0, target: "passive", effect: {} },
 ];
 
 /** Description chiffrée générée depuis l'effet, au niveau `lv`. */

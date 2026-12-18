@@ -27,6 +27,7 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   no_party: "Vous n'êtes pas dans un groupe",
   too_far: "Trop loin : approchez-vous du PNJ",
   storage_full: "Coffre plein",
+  cart_full: "Chariot plein",
   quest_not_done: "Quête pas encore terminée",
   quests_not_taken: "Prenez d'abord les quêtes auprès de la messagère, en ville",
   not_enough_materials: "Composants manquants",
@@ -243,9 +244,9 @@ export const JOB_HINTS: Record<Job, string> = {
   thief: "Dague : esquive, poison, vol, se dissimule.",
   shadowblade: "Katar ou deux dagues : coups critiques, poison mortel, frappes dans l'ombre.",
   vargr: "Dague, épée ou arc : brise armes et armures, pillage, copie des coups.",
-  merchant: "Hache ou masse : coups de pièces, sac à dos, meilleurs prix.",
-  smith: "Forge : coups d'armes lourdes, renforts de force, meilleure fabrication.",
-  alchemist: "Potions et créatures : bombes, golem d'argile, plante carnivore.",
+  merchant: "Hache ou masse et chariot : roue de feu, charge, coups payés en pièces.",
+  smith: "Hache ou masse : renforts de groupe, forge et raffinage plus sûrs, classement.",
+  alchemist: "Hache ou masse : bombes, lancer de potion, golem d'argile, plante carnivore.",
 };
 
 /** Classes de départ, dans l'ordre d'affichage (création, panneau personnage). */
@@ -268,7 +269,7 @@ export const CLASS_STYLES: Record<BaseClass, string> = {
   mage: "Magie",
   support: "Soins · renforts",
   thief: "Mêlée · esquive",
-  merchant: "Mêlée · commerce",
+  merchant: "Mêlée · chariot",
 };
 
 /**

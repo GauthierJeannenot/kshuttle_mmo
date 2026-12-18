@@ -25,7 +25,7 @@ import type {
   StatKey,
   Vec2,
 } from "../../shared/protocol.ts";
-import { AUTO_SKILL_SLOTS, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
+import { AUTO_SKILL_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
@@ -79,6 +79,10 @@ export interface CharacterData {
   hunts: Record<MonsterTypeId, HuntProgress>;
   /** Coffre (ouvert auprès du gardien, en ville). */
   storage: ItemInstance[];
+  /** Chariot (2.16) : gardé même sans chariot actif (on peut alors seulement en sortir). */
+  cart: ItemInstance[];
+  /** Points au classement des forgerons (2.16, `FORGE_RANKING`). */
+  forgePoints: number;
   /** Quêtes journalières du jour `day` (voir `quests.ts`). */
   quests: StoredQuests;
 }
@@ -193,6 +197,8 @@ export function newCharacterData(zone: string, pos: Vec2, job: BaseClass): Chara
     wardrobe: [],
     hunts: {},
     storage: [],
+    cart: [],
+    forgePoints: 0,
     quests: { day: "", list: [], taken: false, auto: false },
   };
   data.hp = computeStats(data).derived.maxHp;
@@ -257,6 +263,7 @@ export function computeStats(
   c: Pick<CharacterData, "job" | "jobs" | "level" | "attributes" | "equipment" | "skills">,
   extra: StatBonus = {},
   modifiers: readonly StatModifier[] = [],
+  rankedSmiths: ReadonlySet<string> = new Set(),
 ): PlayerStats {
   const bonus: StatBonus = {};
   let weaponAtk = 0;
@@ -266,6 +273,9 @@ export function computeStats(
     if (item.equip?.weapon) {
       const { atk, ...rest } = total;
       weaponAtk += atk ?? 0;
+      // Classement des forgerons (2.16) : arme d'un forgeron classé.
+      const crafter = item.equip.weapon.crafter;
+      if (crafter && rankedSmiths.has(crafter)) weaponAtk += FORGE_RANKING.atkBonus;
       addBonus(bonus, rest);
     } else {
       addBonus(bonus, total);
@@ -480,6 +490,18 @@ function transfer(from: ItemInstance[], to: ItemInstance[], toSlots: number, uid
 export function depositItem(c: CharacterData, uid: string, quantity: number): TransferResult {
   const r = transfer(c.inventory, c.storage, config.player.storageSlots, uid, quantity);
   return r === "full" ? "storage_full" : r;
+}
+
+/** Range dans le chariot `quantity` unités d'un objet de l'inventaire (2.16). */
+export function cartPutItem(c: CharacterData, uid: string, quantity: number): TransferResult | "cart_full" {
+  const r = transfer(c.inventory, c.cart, cartSlotsOf(c), uid, quantity);
+  return r === "full" ? "cart_full" : r;
+}
+
+/** Sort du chariot `quantity` unités d'un objet (2.16). */
+export function cartTakeItem(c: CharacterData, uid: string, quantity: number): TransferResult {
+  const r = transfer(c.cart, c.inventory, inventorySlotsOf(c), uid, quantity);
+  return r === "full" ? "inventory_full" : r;
 }
 
 /** Reprend du coffre `quantity` unités d'un objet. */
@@ -743,11 +765,21 @@ export function addJobXp(c: CharacterData, amount: number): number[] {
   return reached;
 }
 
-/** Taille de l'inventaire : celle du jeu, plus Dos de mule. */
-export function inventorySlotsOf(c: Pick<CharacterData, "skills">): number {
-  let n = config.player.inventorySlots;
-  for (const p of passivesOf(c)) if (p.kind === "inventory") n += p.slots;
+/** Taille de l'inventaire : celle du jeu (2.16 : Dos de mule n'existe plus). */
+export function inventorySlotsOf(_c?: Pick<CharacterData, "skills">): number {
+  return config.player.inventorySlots;
+}
+
+/** Taille du chariot (2.16) : Chariot de la classe active, 0 sans. */
+export function cartSlotsOf(c: Pick<CharacterData, "skills">): number {
+  let n = 0;
+  for (const p of passivesOf(c)) if (p.kind === "cart") n += p.slots;
   return n;
+}
+
+/** Chargement du chariot (2.16) : emplacements occupés, dans la limite de sa taille. */
+export function cartLoad(c: Pick<CharacterData, "skills" | "cart">): number {
+  return Math.min(c.cart.length, cartSlotsOf(c));
 }
 
 /** Classe de départ de la classe active. */

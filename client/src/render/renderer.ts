@@ -96,6 +96,37 @@ interface EntityVisual {
   hpFill: HTMLDivElement;
   nameEl: HTMLSpanElement;
   tagEl: HTMLSpanElement;
+  /** Chariot du marchand (2.16), créé au premier besoin. */
+  cart: THREE.Group | null;
+}
+
+/**
+ * Chariot provisoire (2.16) : caisse sur deux roues, derrière le joueur (le nez pointe vers +x local).
+ * Le vrai modèle viendra de Tripo (fichiers de Gauthier).
+ */
+let cartParts: { box: THREE.BufferGeometry; wheel: THREE.BufferGeometry; shaft: THREE.BufferGeometry; wood: THREE.Material; dark: THREE.Material } | null = null;
+function makeCart(): THREE.Group {
+  cartParts ??= {
+    box: new THREE.BoxGeometry(0.55, 0.28, 0.5),
+    wheel: new THREE.CylinderGeometry(0.17, 0.17, 0.06, 12).rotateX(Math.PI / 2),
+    shaft: new THREE.BoxGeometry(0.4, 0.04, 0.04),
+    wood: new THREE.MeshLambertMaterial({ color: 0x8a5a2b }),
+    dark: new THREE.MeshLambertMaterial({ color: 0x3b2a1a }),
+  };
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(cartParts.box, cartParts.wood);
+  box.position.y = 0.34;
+  g.add(box);
+  for (const z of [-0.28, 0.28]) {
+    const wheel = new THREE.Mesh(cartParts.wheel, cartParts.dark);
+    wheel.position.set(0, 0.17, z);
+    g.add(wheel);
+    const shaft = new THREE.Mesh(cartParts.shaft, cartParts.dark);
+    shaft.position.set(0.45, 0.3, z * 0.6);
+    g.add(shaft);
+  }
+  g.position.x = -0.85;
+  return g;
 }
 
 export class Renderer {
@@ -381,6 +412,12 @@ export class Renderer {
     this.updateCharacter(e, v, view, dead, hidden);
     // Avec un modèle animé, la mort est jouée par le clip : on ne couche pas le groupe.
     v.group.rotation.set(0, -e.facing, dead && !v.character ? Math.PI / 2.4 : 0);
+    // Chariot du marchand (2.16), caché à la mort et quand le joueur est camouflé.
+    if (e.cart && !v.cart) {
+      v.cart = makeCart();
+      v.group.add(v.cart);
+    }
+    if (v.cart) v.cart.visible = !!e.cart && !dead && !hidden;
     // Plumes de cygne (Valkyrie, contrat 2.11) : une puce par plume.
     const spheres = e.spheres ? ` ${"◆".repeat(e.spheres)}` : "";
     v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" ? e.name : `${e.name} · ${e.level}${spheres}`;
@@ -418,7 +455,7 @@ export class Renderer {
     tagEl.className = "label-tag";
     label.append(nameEl, bar, tagEl);
     this.overlay.appendChild(label);
-    return { group, body, nose, material, kind: e.kind, label, hpFill, nameEl, tagEl, modelFile: null, character: null, footRing };
+    return { group, body, nose, material, kind: e.kind, label, hpFill, nameEl, tagEl, modelFile: null, character: null, footRing, cart: null };
   }
 
   /** Modèle animé selon la classe active : chargement, changement de classe, animation. */

@@ -24,6 +24,7 @@ import { config } from "./config.ts";
 import { DEFAULT_JOB } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
+import { ForgeRanking } from "./forge-ranking.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
 import type { CharacterRecord, CharacterStore } from "./persistence.ts";
 import { TokenBucket } from "./rateLimit.ts";
@@ -119,6 +120,8 @@ export class GameServer {
   private readonly manualTicks: boolean;
   /** Groupes de joueurs, communs à toutes les zones. */
   readonly parties = new PartyManager();
+  /** Classement des forgerons, commun à toutes les zones (2.16). */
+  readonly forgeRanking = new ForgeRanking();
 
   constructor(options: GameServerOptions) {
     this.port = options.port;
@@ -136,6 +139,7 @@ export class GameServer {
           spawnMonsters: options.spawnMonsters,
           partyOf: (id) => this.parties.partyOf(id)?.members ?? null,
           log: (msg) => this.logger.info(msg),
+          forgeRanking: this.forgeRanking,
         }),
       );
     }
@@ -154,6 +158,8 @@ export class GameServer {
 
   /** Démarre l'écoute et la boucle de simulation. Renvoie le port effectif. */
   async start(): Promise<number> {
+    // Classement des forgerons sauvegardé (2.16), avant tout joueur.
+    if (this.store.forgeRanking) this.forgeRanking.seed(await this.store.forgeRanking());
     // Un seul port : l'API HTTP des comptes (/api/...) et le WebSocket du jeu (toute autre adresse).
     const http = createServer((req, res) => {
       if (this.api && req.url?.startsWith("/api/")) {
@@ -332,6 +338,10 @@ export class GameServer {
         p.storageDirty = false;
         this.send(s, { t: "storage", items: p.data.storage });
       }
+      if (p.cartDirty) {
+        p.cartDirty = false;
+        this.send(s, { t: "cart", items: p.data.cart });
+      }
       if (p.selfDirty) {
         p.selfDirty = false;
         this.send(s, { t: "self", self: s.world!.selfState(p, now) });
@@ -485,6 +495,7 @@ export class GameServer {
       self: world.selfState(player, Date.now()),
       inventory: player.data.inventory,
       inventorySize: config.player.inventorySlots,
+      cart: player.data.cart,
       recipes: world.recipesFor(player.id),
       shop: shopOffers(),
       storage: player.data.storage,
@@ -560,6 +571,17 @@ export class GameServer {
       case "storage_withdraw":
         reply("storage_withdraw", w.storageTransfer(player.id, "withdraw", msg.item, msg.quantity));
         return;
+      case "cart_put":
+        reply("cart_put", w.cartTransfer(player.id, "put", msg.item, msg.quantity));
+        return;
+      case "cart_take":
+        reply("cart_take", w.cartTransfer(player.id, "take", msg.item, msg.quantity));
+        return;
+      case "forge_ranking": {
+        const ranking = w.forgeRankingFor(player.id);
+        if (ranking) this.send(s, ranking);
+        return;
+      }
       case "quest_claim":
         reply("quest_claim", w.claimQuest(player.id, msg.quest));
         return;
