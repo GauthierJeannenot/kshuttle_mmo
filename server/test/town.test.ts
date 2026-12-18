@@ -104,10 +104,11 @@ describe("quêtes journalières", () => {
     // Fiches de Ragnarok, joueur avec sa seule arme de départ : au niveau 1, le Grisgivre (7) est hors de portée
     // seul pour l'une des classes, il ne reste qu'une quête (pas allongée).
     assert.deepEqual(questMonsterTypes(1), ["moss_wight"]);
-    assert.deepEqual(questMonsterTypes(6), ["moss_wight", "iron_wolf"]);
-    // Acolyte de combat à la masse : les myrljos redeviennent faisables seul dès le niveau 10.
-    assert.deepEqual(questMonsterTypes(15), ["iron_wolf", "myrljos", "cairn_haugbui"]);
-    assert.deepEqual(questMonsterTypes(30), ["hrimkind", "fallen_dvergr", "abyss_wyrmling"]);
+    // Quêtes faciles pour les 6 classes (au plus une mort en 10 min, 18/12/2026) : le loup de fer attend le niveau 10.
+    assert.deepEqual(questMonsterTypes(6), ["moss_wight"]);
+    assert.deepEqual(questMonsterTypes(15), ["rime_boar", "iron_wolf", "myrljos"]);
+    // Les monstres des Monts sombres tuent encore le voleur, le mage ou l'acolyte seuls : quêtes de la Lande au 30.
+    assert.deepEqual(questMonsterTypes(30), ["iron_wolf", "myrljos", "cairn_haugbui"]);
     // Boss et serviteurs (contrat 2.13) n'entrent jamais dans les quêtes.
     for (const [id, t] of MONSTER_TYPES_BY_ID) if (!t.mvp && !t.escort) assert.ok(commonMaterial(id));
   });
