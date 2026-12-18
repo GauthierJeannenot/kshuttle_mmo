@@ -30,22 +30,27 @@ describe("API des comptes", () => {
     expect(apiBaseFor("ws://localhost:8080")).toBe("http://localhost:8080/api");
   });
 
-  it("garde la session après la connexion Google et l'envoie ensuite", async () => {
+  it("garde la session et le nom après la connexion, envoie la session ensuite", async () => {
     const store = new MemoryStore();
     let auth: string | null = null;
     const api = new AccountApi(
       "http://localhost:8080/api",
       store,
       fakeFetch({
-        "POST /api/auth/google": () => [200, { session: "s1", characters: [] }],
+        "POST /api/auth/login": (init) => {
+          expect(JSON.parse(init.body as string)).toEqual({ username: "astrid", password: "secret-secret" });
+          return [200, { session: "s1", username: "astrid", characters: [] }];
+        },
         "GET /api/characters": (init) => {
           auth = (init.headers as Record<string, string>).Authorization ?? null;
           return [200, { characters: [{ id: 1, name: "Astrid", level: 1, job: "mage", zone: "town" }] }];
         },
       }),
     );
-    expect(await api.loginGoogle("cred")).toEqual([]);
+    expect(await api.login("astrid", "secret-secret")).toEqual([]);
     expect(api.session).toBe("s1");
+    expect(api.username).toBe("astrid");
+    expect([...store.data.values()]).not.toContain("secret-secret");
     expect((await api.characters())[0]!.name).toBe("Astrid");
     expect(auth).toBe("Bearer s1");
   });
@@ -56,6 +61,14 @@ describe("API des comptes", () => {
     const api = new AccountApi("http://x/api", store, fakeFetch({ "GET /api/characters": () => [401, { error: "unauthorized", message: "expirée" }] }));
     await expect(api.characters()).rejects.toBeInstanceOf(ApiError);
     expect(api.session).toBeNull();
+  });
+
+  it("mauvais mot de passe actuel (403) : la session est gardée", async () => {
+    const store = new MemoryStore();
+    store.setItem("projet-mmo.account.http://x/api", "s1");
+    const api = new AccountApi("http://x/api", store, fakeFetch({ "POST /api/auth/password": () => [403, { error: "wrong_password", message: "non" }] }));
+    await expect(api.changePassword("faux", "nouveau-secret")).rejects.toMatchObject({ code: "wrong_password" });
+    expect(api.session).toBe("s1");
   });
 
   it("serveur sans API (factice) : config nulle", async () => {

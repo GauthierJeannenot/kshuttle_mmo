@@ -16,10 +16,16 @@ function glbJson(path: string): { animations?: Array<{ name: string }>; skins?: 
 }
 
 describe("modèles de personnages", () => {
-  it("donne le chevalier à toute la classe gardien, et rien aux autres classes", () => {
+  it("donne le chevalier au gardien, l'archère à l'archer, le prêtre au soutien, et rien aux classes sans modèle", () => {
     expect(characterModelFor("guardian")?.file).toBe("characters/knight.glb");
     expect(characterModelFor("bulwark")?.file).toBe("characters/knight.glb");
     expect(characterModelFor("thunder")?.file).toBe("characters/knight.glb");
+    expect(characterModelFor("archer")?.file).toBe("characters/archer.glb");
+    expect(characterModelFor("hunter")?.file).toBe("characters/archer.glb");
+    expect(characterModelFor("skald")?.file).toBe("characters/archer.glb");
+    expect(characterModelFor("support")?.file).toBe("characters/priest.glb");
+    expect(characterModelFor("volva")?.file).toBe("characters/priest.glb");
+    expect(characterModelFor("valkyrie")?.file).toBe("characters/priest.glb");
     expect(characterModelFor("mage")).toBeNull();
     expect(characterModelFor("runecaster")).toBeNull();
     expect(characterModelFor(undefined)).toBeNull();
@@ -30,7 +36,15 @@ describe("modèles de personnages", () => {
       const json = glbJson(join(publicModels, spec!.file));
       expect(json.skins?.length).toBeGreaterThan(0);
       const names = (json.animations ?? []).map((a) => a.name);
-      for (const clip of Object.values(CLIPS)) expect(names).toContain(clip);
+      // `Sit` est facultatif : sans lui, un personnage assis reste au repos.
+      for (const [key, clip] of Object.entries(CLIPS)) if (key !== "sit") expect(names).toContain(clip);
+    }
+  });
+
+  it("l'archère et le prêtre savent s'asseoir", () => {
+    for (const file of ["characters/archer.glb", "characters/priest.glb"]) {
+      const json = glbJson(join(publicModels, file));
+      expect((json.animations ?? []).map((a) => a.name)).toContain(CLIPS.sit);
     }
   });
 });

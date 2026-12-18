@@ -6,7 +6,7 @@ import { WebSocket } from "ws";
 import { baseClassOf, isEvolution, MAX_JOB_LEVEL, type ClientMessage, type Evolution, type Job, type ServerMessage, type Vec2 } from "../../shared/protocol.ts";
 import { computeStats, createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
 import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
-import type { AccountStore, CharacterSummary, VerifiedIdentity } from "../src/accounts.ts";
+import type { AccountStore, CharacterSummary, LoginRecord } from "../src/accounts.ts";
 import { generateToken, hashToken, type CharacterRecord, type CharacterStore } from "../src/persistence.ts";
 
 /** Stockage en mémoire, réservé aux tests (le serveur réel exige PostgreSQL). */
@@ -28,16 +28,55 @@ export class MemoryCharacterStore implements CharacterStore, AccountStore {
 
   // --- Comptes ---------------------------------------------------------------
   private nextAccount = 1;
-  readonly identities = new Map<string, number>();
+  readonly accounts = new Map<number, { username: string; passwordHash: string; failed: number; lockedUntil: Date | null }>();
   readonly sessions = new Map<string, { accountId: number; expiresAt: Date }>();
   readonly owner = new Map<number, number>();
   readonly playTokens = new Map<string, { characterId: number; session: string }>();
 
-  async accountForIdentity(identity: VerifiedIdentity): Promise<number> {
-    const key = `${identity.provider}:${identity.subject}`;
-    let id = this.identities.get(key);
-    if (id === undefined) this.identities.set(key, (id = this.nextAccount++));
+  async createAccount(username: string, passwordHash: string): Promise<number | null> {
+    if ([...this.accounts.values()].some((a) => a.username === username)) return null;
+    const id = this.nextAccount++;
+    this.accounts.set(id, { username, passwordHash, failed: 0, lockedUntil: null });
     return id;
+  }
+
+  async findLogin(username: string): Promise<LoginRecord | null> {
+    for (const [accountId, a] of this.accounts) {
+      if (a.username === username) return { accountId, passwordHash: a.passwordHash, lockedUntil: a.lockedUntil };
+    }
+    return null;
+  }
+
+  async recordLoginFailure(accountId: number, max: number, lockMs: number): Promise<void> {
+    const a = this.accounts.get(accountId)!;
+    a.failed++;
+    if (a.failed >= max) {
+      a.failed = 0;
+      a.lockedUntil = new Date(Date.now() + lockMs);
+    }
+  }
+
+  async recordLoginSuccess(accountId: number): Promise<void> {
+    const a = this.accounts.get(accountId)!;
+    a.failed = 0;
+    a.lockedUntil = null;
+  }
+
+  async accountName(accountId: number): Promise<string | null> {
+    return this.accounts.get(accountId)?.username ?? null;
+  }
+
+  async passwordHashOf(accountId: number): Promise<string | null> {
+    return this.accounts.get(accountId)?.passwordHash ?? null;
+  }
+
+  async setPassword(accountId: number, passwordHash: string, keepSession: string | null): Promise<void> {
+    const a = this.accounts.get(accountId)!;
+    Object.assign(a, { passwordHash, failed: 0, lockedUntil: null });
+    const keep = keepSession ? hashToken(keepSession) : null;
+    for (const [h, s] of this.sessions) {
+      if (s.accountId === accountId && h !== keep) await this.deleteSessionHash(h);
+    }
   }
 
   async createSession(accountId: number, expiresAt: Date): Promise<string> {
@@ -52,7 +91,10 @@ export class MemoryCharacterStore implements CharacterStore, AccountStore {
   }
 
   async deleteSession(token: string): Promise<void> {
-    const h = hashToken(token);
+    await this.deleteSessionHash(hashToken(token));
+  }
+
+  private async deleteSessionHash(h: string): Promise<void> {
     this.sessions.delete(h);
     for (const [k, v] of this.playTokens) if (v.session === h) this.playTokens.delete(k);
   }

@@ -39,7 +39,7 @@ const serverUrl = resolveServerUrl(window.location.search, import.meta.env.VITE_
 const app = document.getElementById("app")!;
 
 async function start(): Promise<void> {
-  // Comptes Google obligatoires (contrat 2.14). L'ancien écran invité ne sert qu'aux serveurs de test
+  // Comptes obligatoires (contrat 2.14). L'ancien écran invité ne sert qu'aux serveurs de test
   // (ALLOW_GUESTS) et au serveur factice (mode mock), qui n'a pas d'API de comptes.
   const accounts = new AccountApi(apiBaseFor(serverUrl), localStorage);
   const accountConfig = await accounts.config();
@@ -110,7 +110,7 @@ async function start(): Promise<void> {
       } else if (code === CLOSE_CODES.unauthorized) {
         // Jeton de jeu refusé (session expirée ou fermée ailleurs) : retour à la connexion au compte.
         session?.onDisconnected();
-        hud.showBanner("Ta session a expiré : reconnecte-toi avec Google.", "error", undefined, {
+        hud.showBanner("Ta session a expiré : reconnecte-toi.", "error", undefined, {
           label: "Se reconnecter",
           run: () => window.location.reload(),
         });

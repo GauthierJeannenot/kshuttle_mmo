@@ -2,10 +2,12 @@
  * Modèles animés des personnages, par classe de départ : une évolution reprend le modèle de sa
  * classe (`baseClassOf`). Une classe sans modèle garde la forme simple.
  *
- * Chaque fichier GLB porte un squelette et les clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`.
- * Modèles générés par Gauthier avec Tripo (maillage, squelette Mixamo, marche et coup d'épée) ;
- * clips recadrés et complétés (repos, coup reçu, mort) sous Blender, déplacement racine retiré
- * (script dans les fichiers du projet : modeles/chevalier/rig2.py).
+ * Chaque fichier GLB porte un squelette et les clips `Idle`, `Walk`, `Attack`, `Hit`, `Death`,
+ * et éventuellement `Sit` (sans lui, un personnage assis reste au repos).
+ * Modèles générés par Gauthier avec Tripo (maillage, squelette Mixamo, premières animations) ;
+ * clips recadrés et complétés sous Blender, déplacement racine retiré (scripts dans les fichiers
+ * du projet : modeles/chevalier/rig2.py, modeles/archer/rig_archer.py,
+ * modeles/pretre/rig_pretre.py).
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -23,6 +25,10 @@ export interface CharacterModelFile {
 export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> = {
   // Chevalier à cape rouge : gardien, Rempart et Fils du tonnerre. Le fichier regarde vers +z.
   guardian: { file: "characters/knight.glb", height: 1.05, turn: Math.PI / 2, walkSpeed: 0.65 },
+  // Archère blonde de Gauthier : archer, Chasseur d'Ullr et Skald. Le fichier regarde vers +z.
+  archer: { file: "characters/archer.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.78 },
+  // Prêtre en manteau de Gauthier, masse ajoutée : soutien, Völva et Valkyrie. Le fichier regarde vers +z.
+  support: { file: "characters/priest.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.76 },
 };
 
 /** Modèle d'un joueur selon sa classe active, ou null (forme simple). */
@@ -32,4 +38,4 @@ export function characterModelFor(job: Job | undefined): CharacterModelFile | nu
 }
 
 /** Noms des clips attendus dans chaque fichier. */
-export const CLIPS = { idle: "Idle", walk: "Walk", attack: "Attack", hit: "Hit", death: "Death" } as const;
+export const CLIPS = { idle: "Idle", walk: "Walk", attack: "Attack", hit: "Hit", death: "Death", sit: "Sit" } as const;
