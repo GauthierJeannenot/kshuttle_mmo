@@ -683,11 +683,11 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
  * classe poussée. Chiffres calés au bot (`scripts/balance-60.ts`).
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {
-  merchant: 0.6,
+  merchant: 0.4,
   thunder: 3.5,
   bulwark: 2.2,
-  smith: 3.2,
-  alchemist: 1.8,
+  smith: 5.5,
+  alchemist: 5,
   runecaster: 0.7,
   vitki: 0.45,
   skald: 0.12,
@@ -705,18 +705,22 @@ export function jobTempo(job: Job, skill: SkillDef): number {
 
 /** Coefficient d'un coup de zone dans la recharge minimale : il touche en général plusieurs monstres. */
 export const AREA_BURST_FACTOR = 2;
-/** Part d'ATK retenue pour un coup à formule propre (Coup de besace : 150 % de Ragnarok, plus le poids). */
-const FORMULA_BURST_PCT = 150;
+/** Part d'ATK retenue pour un coup à formule propre : 150 % par défaut, chariot plein pour ceux du chariot (2.16). */
+function formulaBurstPct(formula: DamageFormula, lv: number): number {
+  if (formula === "cart_revolution") return 250;
+  if (formula === "cart_termination") return 100 + 50 * lv;
+  return 150;
+}
 
 /** Part d'ATK totale d'un niveau de compétence physique sans incantation (0 sinon), zone comptée double. */
-function physicalBurstPct(effects: SkillEffect[], castMs: number, area: boolean): number {
+function physicalBurstPct(effects: SkillEffect[], castMs: number, area: boolean, lv: number): number {
   if (castMs > 0) return 0;
   let pct = 0;
   for (const e of effects) {
     if (e.kind !== "damage" || e.type !== "physical") continue;
     // Coups selon la taille (Perçée) : on retient la taille moyenne.
     const hits = e.hitsBySize ? e.hitsBySize.medium : (e.hits ?? 1);
-    pct += ("formula" in e && e.formula ? FORMULA_BURST_PCT : (e.pct ?? 100)) * hits;
+    pct += (e.formula ? formulaBurstPct(e.formula, lv) : (e.pct ?? 100)) * hits;
   }
   return area ? pct * AREA_BURST_FACTOR : pct;
 }
@@ -737,7 +741,7 @@ function buildSkill(s: SkillSource): SkillDef {
     };
     const area = at(s.area, lv, undefined);
     if (!s.basic) {
-      const burst = physicalBurstPct(def.effects, def.castMs, !!area) / 100;
+      const burst = physicalBurstPct(def.effects, def.castMs, !!area, lv) / 100;
       def.cooldownMs = Math.max(def.cooldownMs, Math.round(burst * PHYSICAL_COOLDOWN_PER_100_PCT));
     }
     if (area) def.area = area;

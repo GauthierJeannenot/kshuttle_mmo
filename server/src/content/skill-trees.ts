@@ -1876,7 +1876,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     area: { radius: PARTY_RADIUS, center: "self" },
     cooldownMs: 3000,
     needs: { weapons: ["axe_1h", "axe_2h", "mace"] },
-    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 30, partyAmount: 25, durationMs: 30_000 * lv, weapons: ["axe_1h", "axe_2h", "mace"] }],
+    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 15, partyAmount: 25, durationMs: 30_000 * lv, weapons: ["axe_1h", "axe_2h", "mace"] }],
   },
   {
     // Weapon Perfection

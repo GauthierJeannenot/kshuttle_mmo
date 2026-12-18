@@ -39,6 +39,7 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
     "nidafjoll/valkyrie": 75,
     "nidafjoll/shadowblade": 100,
     "nidafjoll/vargr": 75,
+    "nidafjoll/smith": 70,
   };
   /** Temps imparti (min) des classes lentes, mesuré graine 7 (+25 % environ). Évolutions : tempo par classe (`JOB_TEMPO`), règle des 60 % testée plus bas. */
   const minutesAllowance: Record<string, number> = {
