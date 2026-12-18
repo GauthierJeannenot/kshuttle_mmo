@@ -20,6 +20,7 @@ import {
   statDelta,
 } from "../game/inventory";
 import { ITEM_KIND_LABELS, JOB_LABELS, LOCATION_LABELS, RARITY_COLORS, SLOT_LABELS } from "../game/labels";
+import { learnedLevel } from "../game/skills";
 import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
@@ -27,6 +28,8 @@ export interface InventoryActions {
   equip(uid: string): void;
   unequip(slot: EquipSlot): void;
   useItem(uid: string): void;
+  /** Lance une potion de renfort sur le joueur sélectionné (2.19). */
+  throwItem(uid: string): void;
   refine(uid: string): void;
   forgeAffix(uid: string): void;
   insertSoul(soul: string, item: string): void;
@@ -128,6 +131,10 @@ export class InventoryWindow {
         );
       }
     }
+    // Lancer de potion (2.19) : potions de renfort et huiles, sur le joueur sélectionné.
+    if (item.throwable && allowSalvage && learnedLevel(me, "potion_toss") > 0) {
+      btn("Lancer", "Lancer sur le joueur sélectionné (Lancer de potion, 6 tuiles au plus)", false, () => this.actions.throwItem(item.uid));
+    }
     if (allowSalvage) {
       const key = `salvage:${item.uid}`;
       const gain = Math.floor(item.value / 2) * item.quantity;
@@ -146,7 +153,7 @@ export class InventoryWindow {
   update(items: readonly ItemInstance[], me: SelfState | null, newItems: ReadonlySet<string>, size = 0): void {
     if (!this.win.visible || !me) return;
     const armedKey = this.armed && performance.now() < this.armed.until ? this.armed.key : "";
-    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.job, me.currency, me.level, me.broken, [...newItems], armedKey]))) return;
+    if (!this.memo.changed(JSON.stringify([items, me.equipment, me.wornElsewhere, me.job, me.currency, me.level, me.broken, [...newItems], armedKey, me.skills]))) return;
 
     const slots = equipmentSlots(me.equipment).map(({ slot, item }) => {
       // Panne (2.13) : l'objet ne compte plus jusqu'à `until` (temps serveur), il se répare seul.

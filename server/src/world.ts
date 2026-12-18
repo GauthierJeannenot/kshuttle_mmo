@@ -26,6 +26,7 @@ import {
   NPC,
   PARTY,
   VENDING,
+  POTION_THROW_RANGE,
   type VendingEntry,
   type VendingState,
   type NpcRole,
@@ -119,7 +120,7 @@ import {
   wornSoulEffects,
   type WornSoulEffects,
 } from "./equipment.ts";
-import { RECIPES, RECIPES_BY_ID } from "./content/recipes.ts";
+import { RECIPES, RECIPES_BY_ID, type RecipeDef } from "./content/recipes.ts";
 import { craftPoints, ForgeRanking } from "./forge-ranking.ts";
 import { config } from "./config.ts";
 import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, POTION_HEAL_MS, POTION_TOSS_FACTOR, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
@@ -240,7 +241,10 @@ interface Debuff {
  * qu'avec ces armes. `flag` : effet sans stat. `source` et `song` : lanceur et chant (un seul chant par lanceur).
  */
 interface Buff {
+  /** Compétence d'origine ; `item:<id>` pour une potion de renfort ou une huile (2.19, voir `item`). */
   skill: SkillId;
+  /** Potion de renfort ou huile d'origine (2.19). */
+  item?: ItemDefId;
   stat?: StatKey;
   amount: number;
   until: number;
@@ -284,7 +288,7 @@ interface PassiveSet {
   companionPct: number;
   raven: boolean;
   mimic: boolean;
-  craftPct: { weapon: number; armor: number };
+  craftPct: { weapon: number; armor: number; potion: number };
   skillBoost: Map<SkillId, { pct: number; hitPct: number }>;
   lowHp: Array<Extract<PassiveEffect, { kind: "lowHp" }>>;
 }
@@ -843,7 +847,7 @@ export class World {
       globalCooldownUntil: p.globalCooldownUntil > this.time ? toServerTime(p.globalCooldownUntil) : 0,
       itemCooldownUntil: p.itemCooldownUntil > this.time ? toServerTime(p.itemCooldownUntil) : 0,
       buffs: p.buffs.map((b) => ({
-        skill: b.skill,
+        ...(b.item ? { item: b.item } : { skill: b.skill }),
         ...(b.stat ? { stat: b.stat } : {}),
         amount: b.amount,
         ...(b.element ? { element: b.element } : {}),
@@ -1034,7 +1038,8 @@ export class World {
 
   /** Après un changement de classe : renforts, soins, compagnons, plumes et cible venaient de l'ancienne. */
   private jobChanged(p: Player): void {
-    p.buffs = [];
+    // Les potions de renfort et huiles (2.19) ne viennent pas de la classe : elles restent.
+    p.buffs = p.buffs.filter((b) => b.item);
     p.hots = p.hots.filter((h) => h.item);
     p.spheres = 0;
     p.hiddenUntil = 0;
@@ -1128,15 +1133,24 @@ export class World {
   }
 
   /** Boit un consommable de l'inventaire (une unité). */
-  useItem(playerId: EntityId, uid: string): SkillResult {
+  useItem(playerId: EntityId, uid: string, targetId?: EntityId): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_item";
     if (p.respawnAt !== null) return "dead";
     const item = p.data.inventory.find((i) => i.uid === uid);
     const def = item ? ITEMS_BY_ID.get(item.def) : undefined;
     if (!item || def?.kind !== "consumable") return "invalid_item";
+    // Potion de renfort lancée sur un autre joueur (2.19, Lancer de potion) : niveau requis du receveur.
+    if (targetId !== undefined && targetId !== p.id) return this.throwBuffPotion(p, uid, def, targetId);
     if (def.minLevel > p.data.level) return "not_unlocked";
     if (this.incapacitated(p)) return "incapacitated";
+    // Potions de renfort et huiles (2.19) : sans recharge de potion.
+    if (def.buff || def.oil) {
+      consumeOne(p.data, uid);
+      p.inventoryDirty = true;
+      this.applyBuffPotion(p, def);
+      return "ok";
+    }
     if (this.time < p.itemCooldownUntil) return "cooldown";
     // Une seule potion de PV à la fois : refusée tant que le soin de la précédente agit.
     if (def.heal > 0 && this.potionHealing(p)) return "cooldown";
@@ -1171,9 +1185,11 @@ export class World {
   recipesFor(playerId: EntityId): Recipe[] {
     const p = this.players.get(playerId);
     return RECIPES.map((r) => {
-      const def = equipmentDef(r.item)!;
       const a = p?.stats.attributes;
-      const chance = craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1, 0, false, p ? this.craftBonus(p, def) : 0);
+      const def = equipmentDef(r.item);
+      const chance = def
+        ? craftBaseChance(def, p?.data.level ?? 1, a?.dex ?? 1, a?.luk ?? 1, 0, false, p ? this.craftBonus(p, def) : 0)
+        : this.potionBaseChance(p, r);
       return {
         id: r.id,
         item: createItem(r.item, { slotted: r.slotted, uid: `recipe:${r.id}` }),
@@ -1182,8 +1198,40 @@ export class World {
         minLevel: r.minLevel,
         slotted: r.slotted,
         baseChance: Math.round(chance),
+        ...(r.potion ? { requires: { skill: r.potion.skill, level: r.potion.level } } : {}),
       };
     });
+  }
+
+  /**
+   * Chance de base d'une potion (2.19), sans le dé : `20 + Préparation (3 par niveau) + Science des potions
+   * + 0,1 × (DEX + CHA) + 0,2 × niveau − difficulté`.
+   */
+  private potionBaseChance(p: Player | undefined, r: RecipeDef): number {
+    if (!p) return 0;
+    const a = p.stats.attributes;
+    return 20 + p.passives.craftPct.potion + 0.1 * (a.dex + a.luk) + 0.2 * p.data.level - (r.potion?.difficulty ?? 0);
+  }
+
+  /** Fabrication d'une potion de l'Alchimiste (2.19) : compétence exigée, ni éclats ni élément. */
+  private craftPotion(p: Player, recipe: RecipeDef, stars: number, element?: Element): SkillResult {
+    const need = recipe.potion!;
+    if (stars !== 0 || element !== undefined) return "invalid_item";
+    if (skillLevel(p.data, need.skill) < need.level) return "not_unlocked";
+    const cost = this.hasCost(p, recipe.materials, recipe.currency);
+    if (cost !== "ok") return cost;
+    if (!canHold(p.data, [createItem(recipe.item)])) return "inventory_full";
+    this.payCost(p, recipe.materials, recipe.currency);
+    const die = 1 + Math.floor(this.rng() * 10);
+    const chance = Math.min(100, Math.max(1, Math.round(this.potionBaseChance(p, recipe) + die)));
+    if (this.rng() * 100 >= chance) {
+      this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
+      return "ok";
+    }
+    const item = createItem(recipe.item);
+    addItems(p.data, [item]);
+    this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: true, chance, item } });
+    return "ok";
   }
 
   /** Compétences de fabrication (Science des armes, Forge d'Eitri, Fonte du minerai), en %. */
@@ -1218,6 +1266,7 @@ export class World {
     if (!p) return "invalid_item";
     if (p.respawnAt !== null) return "dead";
     const recipe = RECIPES_BY_ID.get(recipeId);
+    if (recipe?.potion) return this.craftPotion(p, recipe, stars, element);
     const def = recipe ? equipmentDef(recipe.item) : undefined;
     if (!recipe || !def || !recipeAccepts(recipe, def, stars, element)) return "invalid_item";
     if (recipe.minLevel > p.data.level) return "not_unlocked";
@@ -1890,6 +1939,7 @@ export class World {
 
     this.autoPotion(p, maxHp);
     this.autoCure(p);
+    this.autoBuffPotion(p);
 
     // Étourdi, gelé, pétrifié, endormi : rien d'autre (l'auto-combat attend).
     if (this.incapacitated(p)) return;
@@ -2058,6 +2108,60 @@ export class World {
       if (!best || def.heal > best.def.heal) best = { uid: item.uid, def };
     }
     if (best) this.drinkPotion(p, best.uid, best.def);
+  }
+
+  /**
+   * Potion de renfort lancée (2.19) : Lancer de potion appris, receveur vivant à `POTION_THROW_RANGE` tuiles, qui
+   * a le niveau requis. Pas de recharge (comme la potion bue).
+   */
+  private throwBuffPotion(p: Player, uid: string, def: ConsumableDef, targetId: EntityId): SkillResult {
+    if (!def.buff && !def.oil) return "invalid_item";
+    if (skillLevel(p.data, "potion_toss") <= 0) return "not_unlocked";
+    const target = this.players.get(targetId);
+    if (!target || target.respawnAt !== null || target.data.vending) return "invalid_target";
+    if (this.incapacitated(p)) return "incapacitated";
+    if (distance(p.pos, target.pos) > POTION_THROW_RANGE) return "out_of_range";
+    if (def.minLevel > target.data.level) return "not_unlocked";
+    consumeOne(p.data, uid);
+    p.inventoryDirty = true;
+    this.applyBuffPotion(target, def);
+    return "ok";
+  }
+
+  /** Renfort d'une potion ou d'une huile (2.19) : remplace celui du même groupe. */
+  private applyBuffPotion(p: Player, def: ConsumableDef): void {
+    const sameGroup = (b: Buff): boolean => {
+      const other = b.item ? ITEMS_BY_ID.get(b.item) : undefined;
+      if (other?.kind !== "consumable") return false;
+      return def.buff ? other.buff?.group === def.buff.group : !!def.oil && !!other.oil;
+    };
+    p.buffs = p.buffs.filter((b) => !sameGroup(b));
+    if (def.buff) {
+      p.buffs.push({ skill: `item:${def.id}`, item: def.id, stat: def.buff.stat, amount: def.buff.amount, until: this.time + def.buff.durationMs / 1000 });
+    } else if (def.oil) {
+      p.buffs.push({ skill: `item:${def.id}`, item: def.id, flag: "endow", element: def.oil.element, amount: 0, until: this.time + def.oil.durationMs / 1000 });
+    }
+    this.refreshStats(p);
+    p.selfDirty = true;
+  }
+
+  /**
+   * Potions de renfort automatiques (2.19, `AutoCombatConfig.buffPotions`) : sans potion de vitesse active, boit
+   * la plus forte du sac que le joueur peut boire. Les huiles restent à la main.
+   */
+  private autoBuffPotion(p: Player): void {
+    if (!p.data.autoCombat.config.buffPotions || this.incapacitated(p)) return;
+    if (p.buffs.some((b) => b.item && b.until > this.time && b.stat === "aspdPct")) return;
+    let best: { uid: string; def: ConsumableDef } | null = null;
+    for (const item of p.data.inventory) {
+      const def = ITEMS_BY_ID.get(item.def);
+      if (def?.kind !== "consumable" || !def.buff || def.minLevel > p.data.level) continue;
+      if (!best || def.buff.amount > best.def.buff!.amount) best = { uid: item.uid, def };
+    }
+    if (!best) return;
+    consumeOne(p.data, best.uid);
+    p.inventoryDirty = true;
+    this.applyBuffPotion(p, best.def);
   }
 
   /** Vrai tant que le soin d'une potion de PV agit (une seule à la fois). */
@@ -2444,7 +2548,7 @@ export class World {
     let best: { uid: string; def: ConsumableDef } | null = null;
     for (const item of p.data.inventory) {
       const def = ITEMS_BY_ID.get(item.def);
-      if (def?.kind !== "consumable" || def.minLevel > p.data.level) continue;
+      if (def?.kind !== "consumable" || def.minLevel > p.data.level || def.heal <= 0) continue;
       if (!best || def.heal < best.def.heal) best = { uid: item.uid, def };
     }
     return best;
@@ -4515,7 +4619,7 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
     companionPct: 0,
     raven: false,
     mimic: false,
-    craftPct: { weapon: 0, armor: 0 },
+    craftPct: { weapon: 0, armor: 0, potion: 0 },
     skillBoost: new Map(),
     lowHp: [],
   };
@@ -4571,8 +4675,11 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
         out.mimic = true;
         break;
       case "craftPct":
-        if (e.only !== "armor") out.craftPct.weapon += e.pct;
-        if (e.only !== "weapon") out.craftPct.armor += e.pct;
+        if (e.only === "potion") out.craftPct.potion += e.pct;
+        else {
+          if (e.only !== "armor") out.craftPct.weapon += e.pct;
+          if (e.only !== "weapon") out.craftPct.armor += e.pct;
+        }
         break;
       case "skillBoost":
         out.skillBoost.set(e.skill, { pct: e.pct, hitPct: e.hitPct });

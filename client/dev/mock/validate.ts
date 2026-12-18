@@ -77,7 +77,7 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   evolve: { shape: { t: isStr, job: oneOf(...EVOLUTIONS) } },
   learn_skill: { shape: { t: isStr, skill: isStr } },
   reset_skills: { shape: { t: isStr, tree: oneOf("base", "evolution") } },
-  use_item: { shape: { t: isStr, item: isStr } },
+  use_item: { shape: { t: isStr, item: isStr, target: isStr }, optional: ["target"] },
   buy: { shape: { t: isStr, item: isStr, quantity: isNum } },
   storage_deposit: { shape: { t: isStr, item: isStr, quantity: isNum } },
   storage_withdraw: { shape: { t: isStr, item: isStr, quantity: isNum } },

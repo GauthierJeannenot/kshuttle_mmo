@@ -1,5 +1,14 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.17 (`PROTOCOL_VERSION` 19).
+ * Contrat de protocole client <-> serveur — version 2.19 (`PROTOCOL_VERSION` 21).
+ *
+ * Nouveautés de la 2.19 : potions de renfort de l'alchimiste (choix de Gauthier, 18/12/2026). Certaines recettes
+ * donnent un consommable et exigent une compétence de la classe active (`Recipe.requires`, compétence
+ * Préparation de l'Alchimiste ; refus `not_unlocked`) ; leur chance ne dépend que du personnage (ni éclats ni
+ * élément). Potions de vitesse d'attaque et huiles d'arme (élément de l'arme) : renforts longs venus d'un objet
+ * (`ActiveBuff.item`, `skill` alors absent), une seule potion de vitesse et une seule huile à la fois (la nouvelle
+ * remplace l'ancienne), cumulables avec les renforts des compétences, sans recharge de potion, perdues à la mort.
+ * Avec Lancer de potion, on les lance sur un autre joueur à `POTION_THROW_RANGE` tuiles (`use_item.target`). En auto,
+ * `AutoCombatConfig.buffPotions` reboit la meilleure potion de vitesse du sac quand la sienne a expiré.
  *
  * Nouveautés de la 2.17 : échoppe de joueur façon Vending de Ragnarok, ouverte à tous (choix de Gauthier,
  * 18/12/2026). On la monte partout hors combat (`vend_open`, `VENDING`, refus `too_close`), assis, sans rien
@@ -123,7 +132,10 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 19;
+export const PROTOCOL_VERSION = 21;
+
+/** Portée du lancer d'une potion de renfort sur un autre joueur (2.19, Lancer de potion), en tuiles. */
+export const POTION_THROW_RANGE = 6;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -1099,6 +1111,8 @@ export interface ItemInstance {
   equip?: EquipInfo;
   /** Âme seulement. */
   soul?: SoulInfo;
+  /** Potion de renfort ou huile (2.19) : peut se lancer sur un autre joueur (`use_item.target`, Lancer de potion). */
+  throwable?: true;
 }
 
 /** Ligne d'une échoppe (2.17). */
@@ -1140,6 +1154,12 @@ export interface Recipe {
   minLevel: number;
   /** Recette à composants de boss : donne la version à emplacements d'âme (ni élément ni éclats). */
   slotted: boolean;
+  /**
+   * Compétence de la classe active exigée (2.19, potions de l'Alchimiste : Préparation). Ces recettes donnent un
+   * consommable, sans éclats ni élément ; chance : `20 + 3 × Préparation + Science des potions + 0,1 × (DEX + CHA)
+   * + 0,2 × niveau − difficulté`, plus un dé de 1 à 10 au tirage.
+   */
+  requires?: { skill: SkillId; level: number };
   /**
    * Chance de réussite, en %, avant élément et éclats : arme `25 + 0,2 × niveau + 0,1 × (DEX + CHA)
    * + d(1..10) + {40, 20, 10}[niveau d'arme]`, puis −25 avec un élément, −15 par éclat ; armure : même formule
@@ -1209,6 +1229,12 @@ export interface AutoCombatConfig {
    * L'auto-combat ne se déplace jamais de lui-même vers un boss plus lointain. Un `focus` manuel reste toujours permis.
    */
   bosses: "avoid" | "focus";
+  /**
+   * Potions de renfort (2.19) : quand aucune potion de vitesse d'attaque n'agit, le serveur boit la plus forte que
+   * le joueur possède et peut boire (auto-combat ou jeu manuel, en combat comme hors combat). Les huiles restent
+   * à la main. Absent = non.
+   */
+  buffPotions?: boolean;
 }
 
 /** Durée d'une panne d'équipement (Brise-arme, Brise-armure d'un boss), en ms (2.13). */
@@ -1350,7 +1376,10 @@ export interface SelfState {
 }
 
 export interface ActiveBuff {
-  skill: SkillId;
+  /** Compétence à l'origine du renfort ; absente pour une potion de renfort (2.19, voir `item`). */
+  skill?: SkillId;
+  /** Potion de renfort ou huile à l'origine du renfort (2.19). */
+  item?: ItemDefId;
   /**
    * Montant négatif = affaiblissement. Absent (2.11) : effet sans stat, décrit par la compétence (élément d'arme
    * `element`, ATK d'arme maximale, sans malus de taille, riposte, lien de protection, barrière…).
@@ -1491,7 +1520,11 @@ export type ClientMessage =
    * Refus : `invalid_item` (absent ou pas un consommable), `not_unlocked` (niveau requis),
    * `cooldown` (recharge des potions), `dead`.
    */
-  | { t: "use_item"; item: ItemUid }
+  /**
+   * Boire un consommable. `target` (2.19) : lancer une potion de renfort sur un autre joueur à `POTION_THROW_RANGE`
+   * tuiles au plus, avec la compétence Lancer de potion apprise (sinon `not_unlocked` ; trop loin `out_of_range`).
+   */
+  | { t: "use_item"; item: ItemUid; target?: EntityId }
   /**
    * Acheter `quantity` unités d'un article de la boutique (entier de 1 à `LIMITS.buyMax`).
    * Refus : `invalid_item` (pas en boutique), `not_enough_currency`, `inventory_full`, `dead`.

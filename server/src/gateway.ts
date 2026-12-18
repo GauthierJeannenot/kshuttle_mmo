@@ -637,7 +637,7 @@ export class GameServer {
         reply("reset_skills", w.resetTree(player.id, msg.tree));
         return;
       case "use_item":
-        reply("use_item", w.useItem(player.id, msg.item));
+        reply("use_item", w.useItem(player.id, msg.item, msg.target));
         return;
       case "buy":
         reply("buy", w.buy(player.id, msg.item, msg.quantity));

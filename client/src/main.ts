@@ -190,6 +190,7 @@ async function start(): Promise<void> {
     equip: (uid) => session.equip(uid),
     unequip: (slot) => session.unequip(slot),
     useItem: (uid) => session.useItem(uid),
+    throwItem: (uid) => session.throwItem(uid),
     refine: (uid) => session.refine(uid),
     forgeAffix: (uid) => session.forgeAffix(uid),
     insertSoul: (soul, item) => session.insertSoul(soul, item),
@@ -503,7 +504,7 @@ async function start(): Promise<void> {
     skillWin.update(me, state.skills);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
-    forgeWin.update(state.recipes, me, state.inventory, state.forgeRanking);
+    forgeWin.update(state.recipes, me, state.inventory, state.forgeRanking, state.skills);
     cartWin.update(state.inventory, state.cart, state.inventorySize, me?.cartSize ?? 0, me?.inCombat ?? false);
     vendWin.update(me, state.inventory, playerName());
     vendShopWin.update(state.vendShop, (state.vendShop && state.latest.get(state.vendShop.vendor)?.name) ?? "", me?.currency ?? 0);

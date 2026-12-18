@@ -254,6 +254,7 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
     hunt: parseHuntArea(raw.hunt),
     cureAilments: parseCureAilments(raw.cureAilments, def.cureAilments),
     bosses: raw.bosses === "focus" ? "focus" : def.bosses,
+    ...(raw.buffPotions === true ? { buffPotions: true } : {}),
   };
 }
 

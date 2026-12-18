@@ -316,6 +316,20 @@ export class GameSession {
   }
 
   /**
+   * Lance une potion de renfort ou une huile sur le joueur sélectionné (2.19, Lancer de potion). Sans joueur
+   * sélectionné : rien n'est envoyé, un avis le dit.
+   */
+  throwItem(item: ItemUid): boolean {
+    const s = this.state;
+    const sel = s.target ? s.latest.get(s.target) : undefined;
+    if (!sel || sel.kind !== "player" || sel.id === s.you) {
+      s.notify("rejected", "Sélectionnez d'abord le joueur qui recevra la potion.", performance.now());
+      return false;
+    }
+    return this.send({ t: "use_item", item, target: sel.id });
+  }
+
+  /**
    * Boit la meilleure potion utilisable (touche H). Refus locaux évidents (aucune potion,
    * recharge, K.O.) signalés sans rien envoyer.
    */
