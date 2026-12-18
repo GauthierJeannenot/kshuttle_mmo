@@ -17,6 +17,8 @@ const MOVING_GRACE_MS = 150;
 /** Un évènement plus vieux que ça (ms) n'est pas rejoué (entité apparue après coup). */
 const CUE_MAX_AGE_MS = 400;
 const FADE_S = 0.12;
+/** Fondu plus long pour s'asseoir et se relever. */
+const SIT_FADE_S = 0.25;
 
 type ClipKey = keyof typeof CLIPS;
 
@@ -38,6 +40,8 @@ export interface AnimInput {
   pos: Vec2;
   dead: boolean;
   cue: AnimCue | undefined;
+  /** Assis (`EntityState.sitting`) : clip `Sit` joué une fois puis figé, si le modèle l'a. */
+  sitting?: boolean;
 }
 
 export class CharacterAnimator {
@@ -66,7 +70,7 @@ export class CharacterAnimator {
       const clip = THREE.AnimationClip.findByName(clips, CLIPS[key]);
       if (clip) this.actions.set(key, this.mixer.clipAction(clip));
     }
-    for (const key of ["attack", "hit", "death"] as const) {
+    for (const key of ["attack", "hit", "death", "sit"] as const) {
       const a = this.actions.get(key);
       if (!a) continue;
       a.setLoop(THREE.LoopOnce, 1);
@@ -113,7 +117,9 @@ export class CharacterAnimator {
         this.seenAttack = Math.max(this.seenAttack, cue.attackAt);
         this.seenHit = Math.max(this.seenHit, cue.hitAt);
       }
-      if (input.now >= this.oneShotUntil) {
+      if (input.now >= this.oneShotUntil && input.sitting && this.actions.has("sit")) {
+        this.play("sit", SIT_FADE_S);
+      } else if (input.now >= this.oneShotUntil) {
         const moving = input.now < this.movingUntil;
         this.play(moving ? "walk" : "idle", FADE_S);
         const walk = this.actions.get("walk");
