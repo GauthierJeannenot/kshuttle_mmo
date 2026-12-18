@@ -214,8 +214,11 @@ export type PassiveEffect =
   | { kind: "ravenAtk"; flat: number }
   /** Dégâts des compagnons en plus, en %. */
   | { kind: "companionPct"; pct: number }
-  /** Chance de tirer une deuxième fois le butin en composants, en %. */
-  | { kind: "lootPct"; pct: number }
+  /**
+   * Chance de tirer une deuxième fois le butin, en %, limitée aux composants visés : `weapon` = forge d'arme
+   * (Flair du nain), `potion` = potions que la Préparation débloque (Cueillette). Vaut aussi pour le groupe.
+   */
+  | { kind: "lootPct"; pct: number; scope: "weapon" | "potion" }
   /** Portée en plus avec ces armes (attaque normale et compétences à l'arc). */
   | { kind: "range"; tiles: number; weapons: WeaponType[] }
   /** Corbeau compagnon (ornement), requis par l'Assaut de Huginn. */
@@ -630,7 +633,9 @@ function describePassive(e: PassiveEffect, lv: number): string {
     case "companionPct":
       return `Compagnons : +${e.pct} % de dégâts.`;
     case "lootPct":
-      return `${e.pct} % de chance de tirer une seconde fois les composants du butin.`;
+      return e.scope === "weapon"
+        ? `${e.pct} % de chance de tirer une seconde fois les composants de forge d'arme (composant principal des armes, pierres élémentaires, éclats d'étoile). Vaut aussi pour le groupe.`
+        : `${e.pct} % de chance de tirer une seconde fois les composants des potions que vous savez préparer. Vaut aussi pour le groupe.`;
     case "range":
       return `+${num(e.tiles)} tuiles de portée avec ${weapons(e.weapons)}.`;
     case "raven":

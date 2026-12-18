@@ -1847,7 +1847,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     { kind: "elementResist", element: "fire", pct: 4 * lv },
     { kind: "elementResist", element: "neutral", pct: lv },
   ]), // Skin Tempering
-  passive("ore_sense", "Flair du nain", "smith", 1, () => [{ kind: "lootPct", pct: 5 }], { hilt_binding: 1 }), // Ore Discovery
+  // Ore Discovery, élargie à 5 niveaux et ciblée sur les composants de forge d'arme (demande de Gauthier, 19/12).
+  passive("ore_sense", "Flair du nain", "smith", 5, (lv) => [{ kind: "lootPct", pct: 10 * lv, scope: "weapon" }], { hilt_binding: 1 }),
   passive("weapon_forge", "Forge d'Eitri", "smith", 10, (lv) => [{ kind: "craftPct", pct: 2 * lv, only: "weapon" }], { weapon_lore: 1 }), // Smith (regroupées)
   passive("ore_smelting", "Fonte du minerai", "smith", 5, (lv) => [{ kind: "craftPct", pct: 2 * lv, only: "armor" }]), // Iron/Steel Tempering (regroupées)
   {
@@ -1930,6 +1931,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     ...passive("prepare_potion", "Préparation", "alchemist", 10, (lv) => [{ kind: "craftPct", pct: 3 * lv, only: "potion" }]),
     note: "Recettes (Fabrication) : Breuvage de vivacité au niveau 1, huiles de braise, givre, bourrasque et cairn au niveau 3, Breuvage de fougue au 5, Breuvage du berserkr au 8.",
   }, // Prepare Potion
+  // Sans équivalent dans Ragnarok (demande de Gauthier, 19/12) : pendant de Flair du nain pour les potions.
+  passive("forage", "Cueillette", "alchemist", 5, (lv) => [{ kind: "lootPct", pct: 10 * lv, scope: "potion" }], { prepare_potion: 1 }),
   passive("distill", "Distillation", "alchemist", 10, (lv) => [{ kind: "potionPct", pct: 2 * lv }], { potion_research: 5 }),
   {
     // Demonstration (Bomb) : zone de feu au sol

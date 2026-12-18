@@ -123,7 +123,7 @@ import {
   wornSoulEffects,
   type WornSoulEffects,
 } from "./equipment.ts";
-import { RECIPES, RECIPES_BY_ID, type RecipeDef } from "./content/recipes.ts";
+import { RECIPES, RECIPES_BY_ID, WEAPON_FORGE_MATERIALS, potionMaterials, type RecipeDef } from "./content/recipes.ts";
 import {
   addHomunXp,
   canLearnHomunSkill,
@@ -314,7 +314,8 @@ interface PassiveSet {
   shopPct: number;
   currencyPct: number;
   potionPct: number;
-  lootPct: number;
+  /** Second tirage des composants de forge d'arme / de potion, en %. */
+  loot: { weapon: number; potion: number };
   ravenAtk: number;
   companionPct: number;
   raven: boolean;
@@ -4043,10 +4044,7 @@ export class World {
     // Butin : chaque objet va à un membre proche tiré au sort.
     const byRecipient = new Map<Player, ItemInstance[]>();
     const loot = this.rollLoot(m.type.id);
-    // Flair du nain : chance de tirer une seconde fois les composants.
-    if (owner.passives.lootPct > 0 && this.rng() * 100 < owner.passives.lootPct) {
-      loot.push(...this.rollLoot(m.type.id).filter((i) => i.kind === "material"));
-    }
+    loot.push(...this.bonusLoot(m.type.id, sharers));
     for (const item of loot) {
       const p = n === 1 ? owner : sharers[Math.floor(this.rng() * n)]!;
       const list = byRecipient.get(p) ?? [];
@@ -4225,6 +4223,33 @@ export class World {
     if (levels.length === 0) return;
     this.refreshStats(p);
     for (const level of levels) this.events.push({ t: "event", kind: "job_level_up", target: p.id, job: p.data.job, level });
+  }
+
+  /**
+   * Flair du nain (forgeron) et Cueillette (alchimiste) : chance de tirer une seconde fois le butin, gardé pour
+   * les seuls composants visés. Le meilleur porteur parmi ceux qui partagent la victoire compte pour le groupe.
+   */
+  bonusLoot(type: MonsterTypeId, sharers: Player[]): ItemInstance[] {
+    let weapon = 0;
+    let potion = 0;
+    let prepare = 0;
+    for (const p of sharers) {
+      weapon = Math.max(weapon, p.passives.loot.weapon);
+      const prep = skillLevel(p.data, "prepare_potion");
+      if (p.passives.loot.potion > potion || (p.passives.loot.potion === potion && potion > 0 && prep > prepare)) {
+        potion = p.passives.loot.potion;
+        prepare = prep;
+      }
+    }
+    const out: ItemInstance[] = [];
+    if (weapon > 0 && this.rng() * 100 < weapon) {
+      out.push(...this.rollLoot(type).filter((i) => WEAPON_FORGE_MATERIALS.has(i.def)));
+    }
+    if (potion > 0 && prepare > 0 && this.rng() * 100 < potion) {
+      const wanted = potionMaterials(prepare);
+      out.push(...this.rollLoot(type).filter((i) => wanted.has(i.def)));
+    }
+    return out;
   }
 
   /** Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss). */
@@ -5096,7 +5121,7 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
     shopPct: 0,
     currencyPct: 0,
     potionPct: 0,
-    lootPct: 0,
+    loot: { weapon: 0, potion: 0 },
     ravenAtk: 0,
     companionPct: 0,
     raven: false,
@@ -5142,7 +5167,7 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
         out.potionPct += e.pct;
         break;
       case "lootPct":
-        out.lootPct += e.pct;
+        out.loot[e.scope] += e.pct;
         break;
       case "ravenAtk":
         out.ravenAtk += e.flat;
