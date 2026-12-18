@@ -6,7 +6,7 @@
  * Coût en monnaie : un quart de la valeur de l'objet (le double pour la version à emplacements).
  */
 
-import type { ItemDefId } from "../../../shared/protocol.ts";
+import { FORGE_ELEMENT_STONES, type ItemDefId } from "../../../shared/protocol.ts";
 import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
 
 export interface RecipeDef {
@@ -120,6 +120,25 @@ export const AWAKENING_RECIPE: RecipeDef = {
   slotted: false,
   potion: { skill: "mokkurkalfi_call", level: 1, difficulty: 0, fixedChance: 100 },
 };
+
+/**
+ * Composants visés par Flair du nain (forgeron) : le composant principal des armes de chaque palier (celui que
+ * consomme « Forger les affixes » sur une arme), les pierres élémentaires et les éclats d'étoile de la forge.
+ */
+export const WEAPON_FORGE_MATERIALS: ReadonlySet<ItemDefId> = new Set<ItemDefId>([
+  ...([1, 2, 3, 4] as const).map((t) => MATERIALS.weapon[t][0]![0]),
+  ...Object.values(FORGE_ELEMENT_STONES).filter((s): s is ItemDefId => !!s),
+  "star_shard",
+]);
+
+/** Composants visés par Cueillette (alchimiste) : ceux des potions débloquées à ce niveau de Préparation. */
+export function potionMaterials(prepareLevel: number): Set<ItemDefId> {
+  const out = new Set<ItemDefId>();
+  for (const r of POTION_RECIPES) {
+    if (r.potion && r.potion.level <= prepareLevel) for (const m of r.materials) out.add(m.item);
+  }
+  return out;
+}
 
 export const RECIPES: RecipeDef[] = [...ITEMS.flatMap((d) => (d.kind === "equipment" ? recipesFor(d) : [])), ...POTION_RECIPES, AWAKENING_RECIPE];
 
