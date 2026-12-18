@@ -48,6 +48,9 @@ import {
   REFINE,
   TWO_HANDED,
   type SelfState,
+  type HomunState,
+  type Evolution,
+  HOMUNCULUS,
   type ServerMessage,
   type Vec2,
   VENDING,
@@ -79,6 +82,8 @@ import {
   skillInfo,
   SPAWN,
   type MonsterType,
+  HOMUN_SKILLS,
+  mockHomun,
 } from "./content";
 
 const TICK_MS = 1000 / SERVER_TICK_HZ;
@@ -190,6 +195,8 @@ export interface Character extends Entity {
   storage: ItemInstance[];
   /** Chariot (contrat 2.16). */
   cartItems: ItemInstance[];
+  /** Homoncule (contrat 2.21), sans présence dans le monde dans le factice. */
+  homunState: HomunState | null;
   /** Échoppe ouverte (contrat 2.17), `null` = fermée. Les objets restent dans l'inventaire. */
   shop: MockShop | null;
   /** Quêtes journalières (le factice ne les remet jamais à zéro). */
@@ -255,6 +262,15 @@ export class MockWorld {
 
   // --- Personnages -----------------------------------------------------------------
 
+  /** Essais (`MOCK_JOB` = une évolution) : classe de départ au métier maximal, puis évolution. */
+  forceEvolution(c: Character, job: Evolution): void {
+    c.jobs = { [EVOLUTION_BASE[job]]: { level: MAX_JOB_LEVEL, xp: 0 }, [job]: { level: 1, xp: 0 } };
+    c.job = job;
+    // Alchimiste : Appel de l'homoncule déjà appris (absent des compétences factices), pour essayer l'homoncule.
+    if (job === "alchemist") c.skills.evolution = { mokkurkalfi_call: 1 };
+    this.refreshMaxHp(c);
+  }
+
   createCharacter(name: string, job: BaseClass, bot = false): Character {
     const pos = this.freeSpot(SPAWN, 3);
     const c: Character = {
@@ -306,6 +322,7 @@ export class MockWorld {
       bot,
       storage: [],
       cartItems: [],
+      homunState: null,
       shop: null,
       questsTaken: false,
       questAuto: false,
@@ -451,6 +468,7 @@ export class MockWorld {
       questsResetAt: this.wallBase + 24 * 3600_000,
       questsTaken: c.questsTaken,
       questAuto: c.questAuto,
+      ...(c.homunState ? { homun: structuredClone(c.homunState) } : {}),
       ...(c.shop ? { vending: { title: c.shop.title, entries: this.shopView(c.id)!.entries, sales: structuredClone(c.shop.sales), earned: c.shop.earned } } : {}),
     };
   }
@@ -666,6 +684,41 @@ export class MockWorld {
         else to.push(moved);
         this.dirtyInventory.add(c.id);
         this.out(c.id, { t: "storage", items: structuredClone(c.storage) });
+        break;
+      }
+      case "homun_create": {
+        if (c.job !== "alchemist") return this.reject(c, msg.t, "not_unlocked");
+        if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
+        // Le factice donne d'emblée un homoncule de niveau 9 (3 points) pour essayer la fenêtre.
+        c.homunState = mockHomun(msg.species, 9);
+        break;
+      }
+      case "homun_learn": {
+        const h = c.homunState;
+        const s = HOMUN_SKILLS.find((k) => k.id === msg.skill);
+        if (!h) return this.reject(c, msg.t, "not_unlocked");
+        if (!s || s.species !== h.species) return this.reject(c, msg.t, "invalid_skill");
+        const level = h.skills[s.id] ?? 0;
+        const reqOk = !s.requires || (h.skills[s.requires.skill] ?? 0) >= s.requires.level;
+        const ultOk = !s.ultimate || (h.evolved && h.intimacy >= HOMUNCULUS.evolveIntimacy);
+        if (level >= s.maxLevel) return this.reject(c, msg.t, "invalid_skill");
+        if (!reqOk || !ultOk) return this.reject(c, msg.t, "not_unlocked");
+        if (h.skillPoints <= 0) return this.reject(c, msg.t, "not_enough_points");
+        h.skills[s.id] = level + 1;
+        h.skillPoints -= 1;
+        break;
+      }
+      case "homun_evolve": {
+        const h = c.homunState;
+        const stone = c.inventory.findIndex((i) => i.def === HOMUNCULUS.evolveItem);
+        if (!h || h.evolved || h.dead || h.intimacy < HOMUNCULUS.evolveIntimacy) return this.reject(c, msg.t, "conditions");
+        if (stone < 0) return this.reject(c, msg.t, "not_enough_materials");
+        const item = c.inventory[stone]!;
+        if (item.quantity > 1) item.quantity -= 1;
+        else c.inventory.splice(stone, 1);
+        this.dirtyInventory.add(c.id);
+        h.evolved = true;
+        h.name = HOMUNCULUS.names[h.species][1];
         break;
       }
       case "cart_put":

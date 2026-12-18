@@ -3,6 +3,7 @@
  */
 import { MONSTER_SKILL_NAMES, NPC, PARTY, type NpcRole } from "../../../shared/protocol";
 import type {
+  HomunSkillInfo,
   ChatChannel,
   ClientMessage,
   EntityId,
@@ -134,6 +135,15 @@ export class GameState {
   recipes: Recipe[] = [];
   /** Chariot (2.16, `welcome` puis `cart`) ; sa taille est `me.cartSize`. */
   cart: ItemInstance[] = [];
+  /** Compétences d'homoncule, toutes espèces (2.21, `welcome`). */
+  homunSkills: HomunSkillInfo[] = [];
+  private buffSkillList: Array<Pick<SkillInfo, "id" | "name">> | null = null;
+
+  /** Compétences du joueur et de l'homoncule (ces dernières sous `homun:<id>`), pour nommer les renforts. */
+  buffSkills(): ReadonlyArray<Pick<SkillInfo, "id" | "name">> {
+    this.buffSkillList ??= [...this.skills, ...this.homunSkills.map((s) => ({ id: `homun:${s.id}`, name: s.name }))];
+    return this.buffSkillList;
+  }
   /** Classement des forgerons (2.16), à la dernière demande ; `null` = jamais reçu. */
   forgeRanking: { entries: Array<{ name: string; points: number }>; points: number } | null = null;
   /** PNJ vers lequel le joueur marche pour lui parler (sa fenêtre s'ouvre à l'arrivée). */
@@ -177,6 +187,8 @@ export class GameState {
         this.storageSize = msg.storageSize ?? 0;
         this.recipes = msg.recipes ?? [];
         this.cart = msg.cart ?? [];
+        this.homunSkills = msg.homunSkills ?? [];
+        this.buffSkillList = null;
         this.newItems.clear();
         this.auto.clearPending();
         this.enterZone(msg.zone);

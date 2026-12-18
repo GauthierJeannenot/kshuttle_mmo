@@ -113,6 +113,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (data.storage !== undefined && (!Array.isArray(data.storage) || !data.storage.every(isItem))) return null;
       // Contrat 2.16 : chariot (absent = vide).
       if (data.cart !== undefined && (!Array.isArray(data.cart) || !data.cart.every(isItem))) return null;
+      // Contrat 2.21 : compétences d'homoncule (absentes = aucune).
+      if (data.homunSkills !== undefined && (!Array.isArray(data.homunSkills) || !data.homunSkills.every((k) => isObject(k) && typeof k.id === "string" && typeof k.name === "string"))) return null;
       // Contrat 2.9 : recettes de la forge (absentes = aucune).
       if (data.recipes !== undefined && (!Array.isArray(data.recipes) || !data.recipes.every((r) => isObject(r) && typeof r.id === "string" && isItem(r.item)))) return null;
       break;

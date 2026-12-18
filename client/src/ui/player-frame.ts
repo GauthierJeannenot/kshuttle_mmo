@@ -47,9 +47,10 @@ export class PlayerFrame {
   }
 
   /** Renforts actifs avec leur temps restant (`serverNow` = horloge serveur estimée). */
-  private updateBuffs(me: SelfState | null, skills: readonly SkillInfo[], serverNow: number | null, itemName: (def: string) => string): void {
+  private updateBuffs(me: SelfState | null, skills: readonly Pick<SkillInfo, "id" | "name">[], serverNow: number | null, itemName: (def: string) => string): void {
     const active = me && serverNow !== null ? me.buffs.filter((b) => b.until > serverNow) : [];
     const hots = me && serverNow !== null ? (me.hots ?? []).filter((h) => h.until > serverNow) : [];
+    // Renfort donné par l'homoncule (2.21) : compétence `homun:<id>`, nommée par la liste des compétences d'homoncule.
     const skillName = (id: string) => skills.find((s) => s.id === id)?.name ?? id;
     const casting = me?.casting && serverNow !== null && me.casting.until > serverNow ? me.casting : null;
     this.buffs.replaceChildren(
@@ -79,7 +80,7 @@ export class PlayerFrame {
     me: SelfState | null,
     entity: EntityState | undefined,
     name: string,
-    skills: readonly SkillInfo[] = [],
+    skills: readonly Pick<SkillInfo, "id" | "name">[] = [],
     serverNow: number | null = null,
     itemName: (def: string) => string = (def) => def,
   ): void {

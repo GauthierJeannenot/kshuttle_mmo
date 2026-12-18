@@ -20,6 +20,10 @@ import {
   type MonsterTypeInfo,
   type Rarity,
   type HuntInfo,
+  type HomunSkillInfo,
+  type HomunSpecies,
+  type HomunState,
+  HOMUNCULUS,
   type Job,
   type SkillLevelInfo,
   type ShopOffer,
@@ -443,3 +447,40 @@ export function makeStack(def: string, name: string, kind: ItemInstance["kind"],
 }
 
 for (const t of MONSTER_TYPES) SOUL_NAMES[t.soul.def] = t.soul.name;
+
+// --- Homoncule (contrat 2.21) ------------------------------------------------------
+
+/** Deux compétences par espèce (la seconde ultime), pour essayer la fenêtre de l'homoncule. */
+export const HOMUN_SKILLS: HomunSkillInfo[] = (
+  [
+    ["eir", "Mains d'Eir", "Bénédiction d'Eir"],
+    ["mokkur", "Peau d'argile", "Fureur du géant"],
+    ["hrafn", "Vol du corbeau", "Piqué de Huginn"],
+    ["glod", "Braise vive", "Brasier de Surt"],
+  ] as Array<[HomunSpecies, string, string]>
+).flatMap(([species, first, ultimate]) => [
+  { id: `${species}_a`, name: first, species, maxLevel: 5, levels: [1, 2, 3, 4, 5].map((l) => `Niveau ${l} : effet ×${l}`) },
+  { id: `${species}_u`, name: ultimate, species, maxLevel: 3, ultimate: true as const, requires: { skill: `${species}_a`, level: 1 }, levels: [1, 2, 3].map((l) => `Niveau ${l} : ultime ×${l}`) },
+]);
+
+/** Homoncule factice : stats grossières, croissance linéaire. */
+export function mockHomun(species: HomunSpecies, level = 1, evolved = false): HomunState {
+  const maxHp = 60 + level * 18;
+  return {
+    species,
+    name: HOMUNCULUS.names[species][evolved ? 1 : 0],
+    evolved,
+    level,
+    xp: 0,
+    xpToNext: level >= HOMUNCULUS.maxLevel ? 0 : 40 * level,
+    hp: maxHp,
+    maxHp,
+    dead: false,
+    summoned: true,
+    hunger: 60,
+    intimacy: HOMUNCULUS.intimacyStart,
+    skillPoints: Math.floor(level / HOMUNCULUS.skillPointEvery),
+    skills: {},
+    stats: { str: 10 + level, agi: 10 + level, vit: 10 + level, int: 10 + level, dex: 10 + level, luk: 10, atk: 20 + level * 3, matk: 15 + level * 3, def: 5, mdef: 5, hit: 20 + level, flee: 20 + level, attackDelayMs: 1200 },
+  };
+}

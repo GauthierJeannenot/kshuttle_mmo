@@ -2,7 +2,7 @@
  * Validation stricte des messages client par le serveur FACTICE, à l'image de ce que promet le contrat :
  * un champ absent, en trop ou de mauvais type donne `bad_message`. Sert à repérer tôt les écarts du client.
  */
-import { AUTO_SKILL_SLOTS, BASE_CLASSES, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, EVOLUTIONS, BUILD_SLOTS, LIMITS } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, BASE_CLASSES, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, EVOLUTIONS, BUILD_SLOTS, HOMUN_SPECIES, LIMITS } from "../../../shared/protocol";
 
 type Check = (v: unknown) => boolean;
 
@@ -85,6 +85,9 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   cart_put: { shape: { t: isStr, item: isStr, quantity: isNum } },
   cart_take: { shape: { t: isStr, item: isStr, quantity: isNum } },
   forge_ranking: { shape: { t: isStr } },
+  homun_create: { shape: { t: isStr, species: oneOf(...HOMUN_SPECIES) } },
+  homun_learn: { shape: { t: isStr, skill: isStr } },
+  homun_evolve: { shape: { t: isStr } },
   vend_open: {
     shape: {
       t: isStr,

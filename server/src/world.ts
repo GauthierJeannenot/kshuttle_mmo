@@ -3638,7 +3638,7 @@ export class World {
   /** Coup de l'homoncule sur un monstre : le monstre libre (ou qui le visait) se retourne contre lui. */
   private homunHit(owner: Player, h: HomunRuntime, m: Monster, amount: number, skill: string): void {
     const before = m.aggroTarget;
-    this.damageMonster(m, owner, amount, skill as SkillId);
+    this.damageMonster(m, owner, amount, skill as SkillId, false, h.id);
     if (this.isAlive(m) && (before === null || before === h.id || m.type.ai.changeTarget)) m.aggroTarget = h.id;
     // Soif de sang : vol de vie.
     const steal = this.homunBuff(h, "steal");
@@ -3962,7 +3962,7 @@ export class World {
   }
 
   /** Inflige des dégâts ; renvoie les dégâts réellement infligés. */
-  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false): number {
+  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false, via?: EntityId): number {
     // Attribution au premier qui frappe ; les autres peuvent frapper sans rien gagner.
     this.engage(m, attacker);
     // Marque des Nornes : ce coup fait double dégâts.
@@ -3975,7 +3975,7 @@ export class World {
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
     if (m.type.mvp && dealt > 0) m.damageBy.set(attacker.id, (m.damageBy.get(attacker.id) ?? 0) + dealt);
-    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
+    this.events.push({ t: "event", kind: "damage", target: m.id, source: via ?? attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
     if (m.hp <= 0) this.killMonster(m, attacker.id);
     return dealt;
   }

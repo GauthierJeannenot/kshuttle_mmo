@@ -380,3 +380,17 @@ h3.full { color: #ffb3ad; }
 .vend-table td.num, .vend-table th.num { text-align: right; }
 .vend-sales { max-height: 140px; overflow-y: auto; font-size: 12px; }
 .vend-row-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+
+/* Homoncule (contrat 2.21). */
+.win-homun { width: 400px; }
+.homun-status .bar { margin: 3px 0; }
+.bar-fill.hunger { background: linear-gradient(#e8c060, #b88a2a); }
+.bar-fill.intimacy { background: linear-gradient(#f08cb4, #c45282); }
+.homun-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px; font-size: 12px; margin: 6px 0; }
+.homun-skills h3 { margin: 8px 0 2px; }
+.homun-skill { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.homun-skill .item-name { flex: 1; }
+.homun-species-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+.homun-species { text-align: left; padding: 6px; }
+.homun-footer { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.win-homun button:disabled { opacity: 0.45; cursor: not-allowed; }

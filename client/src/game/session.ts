@@ -14,6 +14,7 @@ import {
   type Element,
   type EquipSlot,
   type Evolution,
+  type HomunSpecies,
   type ItemUid,
   type SkillTree,
   type ServerMessage,
@@ -416,6 +417,21 @@ export class GameSession {
   /** Chariot (2.16) : sortir un objet. */
   cartTake(item: ItemUid, quantity: number): boolean {
     return this.send({ t: "cart_take", item, quantity });
+  }
+
+  /** Homoncule (2.21) : créer (ou remplacer) son homoncule de cette espèce. */
+  homunCreate(species: HomunSpecies): boolean {
+    return this.send({ t: "homun_create", species });
+  }
+
+  /** Homoncule (2.21) : dépenser un point de compétence. */
+  homunLearn(skill: string): boolean {
+    return this.send({ t: "homun_learn", skill });
+  }
+
+  /** Homoncule (2.21) : évolution (intimité et Pierre d'éveil). */
+  homunEvolve(): boolean {
+    return this.send({ t: "homun_evolve" });
   }
 
   /** Demande le classement des forgerons (2.16). */

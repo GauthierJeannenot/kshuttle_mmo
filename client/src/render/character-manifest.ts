@@ -11,7 +11,7 @@
  * Marchand V2 de Gauthier (déjà rigué, clips Walk, Attack et Sit) : clips renommés, Idle, Hit et
  * Death ajoutés par modeles/marchand/rig_marchand_v2.py.
  */
-import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
+import { baseClassOf, type BaseClass, type EntityState, type HomunSpecies, type Job } from "../../../shared/protocol";
 
 export interface CharacterModelFile {
   /** Chemin relatif à `MODELS_BASE_URL`. */
@@ -42,6 +42,19 @@ export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> 
 export function characterModelFor(job: Job | undefined): CharacterModelFile | null {
   if (!job) return null;
   return CHARACTER_MANIFEST[baseClassOf(job)] ?? null;
+}
+
+/**
+ * Homoncules de l'Alchimiste (contrat 2.21) : un modèle par espèce et par forme (`evolved`), mêmes clips.
+ * Vide tant que les modèles ne sont pas livrés : l'homoncule garde la forme simple.
+ */
+export const HOMUN_MANIFEST: Partial<Record<`${HomunSpecies}${"" | "_evolved"}`, CharacterModelFile>> = {};
+
+/** Modèle d'une entité : classe pour un joueur, espèce et forme pour un homoncule, sinon null. */
+export function entityModelFor(e: Pick<EntityState, "kind" | "job" | "homun">): CharacterModelFile | null {
+  if (e.kind === "player") return characterModelFor(e.job);
+  if (e.homun) return HOMUN_MANIFEST[`${e.homun.species}${e.homun.evolved ? "_evolved" : ""}`] ?? null;
+  return null;
 }
 
 /** Noms des clips attendus dans chaque fichier. */

@@ -151,6 +151,7 @@ export function welcome(extra: Partial<Extract<ServerMessage, { t: "welcome" }>>
     inventory: [],
     inventorySize: 100,
     cart: [],
+    homunSkills: [],
     shop: [],
     storage: [],
     storageSize: 100,
