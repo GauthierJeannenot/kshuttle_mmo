@@ -5,9 +5,11 @@
 import type { BaseClass, Job } from "../../../shared/protocol";
 import type { KeyValueStore } from "../storage";
 
+/** Règles du serveur (server/src/passwords.ts), rappelées ici pour guider la saisie. */
+export const USERNAME_MAX = 20;
+export const PASSWORD_MIN = 8;
+
 export interface AccountConfig {
-  /** Identifiant client OAuth Google (public), ou null si la connexion Google n'est pas configurée. */
-  googleClientId: string | null;
   maxCharacters: number;
   /** Serveur de test : jeu sans compte (ancien écran). */
   guests: boolean;
@@ -39,6 +41,8 @@ export function apiBaseFor(serverUrl: string): string {
 }
 
 const sessionKey = (base: string) => `projet-mmo.account.${base}`;
+/** Dernier nom de compte utilisé (pré-rempli à la connexion suivante, jamais le mot de passe). */
+const usernameKey = (base: string) => `projet-mmo.account-name.${base}`;
 
 export class AccountApi {
   constructor(
@@ -73,10 +77,37 @@ export class AccountApi {
     }
   }
 
-  async loginGoogle(credential: string): Promise<CharacterSummary[]> {
-    const r = await this.request<{ session: string; characters: CharacterSummary[] }>("POST", "/auth/google", { credential });
+  /** Dernier nom de compte connecté sur ce navigateur. */
+  get username(): string | null {
+    try {
+      return this.storage.getItem(usernameKey(this.base));
+    } catch {
+      return null;
+    }
+  }
+
+  private rememberUsername(value: string | null | undefined): void {
+    if (!value) return;
+    try {
+      this.storage.setItem(usernameKey(this.base), value);
+    } catch {
+      // Stockage indisponible : le nom ne sera pas pré-rempli.
+    }
+  }
+
+  async login(username: string, password: string): Promise<CharacterSummary[]> {
+    const r = await this.request<{ session: string; username: string; characters: CharacterSummary[] }>("POST", "/auth/login", {
+      username,
+      password,
+    });
     this.session = r.session;
+    this.rememberUsername(r.username);
     return r.characters;
+  }
+
+  /** Change le mot de passe ; les autres sessions du compte sont fermées par le serveur. */
+  async changePassword(current: string, next: string): Promise<void> {
+    await this.authed("POST", "/auth/password", { current, next });
   }
 
   async logout(): Promise<void> {
@@ -91,7 +122,9 @@ export class AccountApi {
   }
 
   async characters(): Promise<CharacterSummary[]> {
-    return (await this.authed<{ characters: CharacterSummary[] }>("GET", "/characters")).characters;
+    const r = await this.authed<{ username?: string | null; characters: CharacterSummary[] }>("GET", "/characters");
+    this.rememberUsername(r.username);
+    return r.characters;
   }
 
   async createCharacter(name: string, job: BaseClass): Promise<CharacterSummary[]> {

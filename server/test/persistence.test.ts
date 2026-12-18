@@ -149,14 +149,31 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
     }
   });
 
-  it("comptes : identité, session, personnage unique, jeton de jeu, déconnexion", async () => {
+  it("comptes : nom unique, mot de passe, blocage, session, personnage unique, jeton de jeu, déconnexion", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {
-      const subject = `test-${Date.now()}-${Math.random()}`;
-      const accountId = await store.accountForIdentity({ provider: "google", subject, email: null });
-      assert.equal(await store.accountForIdentity({ provider: "google", subject, email: "a@exemple.fr" }), accountId);
-      const other = await store.accountForIdentity({ provider: "google", subject: `${subject}-autre`, email: null });
+      const username = `t${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`.slice(0, 20);
+      const accountId = (await store.createAccount(username, "empreinte-1"))!;
+      assert.ok(accountId > 0);
+      assert.equal(await store.createAccount(username, "autre"), null, "nom déjà pris");
+      const other = (await store.createAccount(`${username.slice(0, 18)}-b`, "x"))!;
       assert.notEqual(other, accountId);
+      assert.equal(await store.accountName(accountId), username);
+      assert.equal(await store.findAccountId(username), accountId);
+      assert.deepEqual(await store.findLogin(username), { accountId, passwordHash: "empreinte-1", lockedUntil: null });
+
+      // Blocage au 3e échec d'affilée, levé par une connexion réussie ou un nouveau mot de passe.
+      await store.recordLoginFailure(accountId, 3, 60_000);
+      await store.recordLoginFailure(accountId, 3, 60_000);
+      assert.equal((await store.findLogin(username))!.lockedUntil, null);
+      await store.recordLoginFailure(accountId, 3, 60_000);
+      assert.ok((await store.findLogin(username))!.lockedUntil! > new Date());
+      await store.recordLoginSuccess(accountId);
+      assert.equal((await store.findLogin(username))!.lockedUntil, null);
+
+      const listed = (await store.listAccounts()).find((a) => a.username === username)!;
+      assert.equal(listed.character, null);
+      assert.ok(listed.lastLoginAt);
 
       const session = await store.createSession(accountId, new Date(Date.now() + 60_000));
       assert.equal(await store.findSession(session), accountId);
@@ -177,8 +194,21 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
       assert.equal(await store.findByToken(play), null, "jeton précédent de la session remplacé");
       assert.equal((await store.findByToken(replaced))?.data.job, "mage");
 
-      await store.deleteSession(session);
+      // Changement de mot de passe : seule la session gardée survit.
+      const kept = await store.createSession(accountId, new Date(Date.now() + 60_000));
+      await store.setPassword(accountId, "empreinte-2", kept);
+      assert.equal(await store.passwordHashOf(accountId), "empreinte-2");
+      assert.equal(await store.findSession(kept), accountId);
+      assert.equal(await store.findSession(session), null);
       assert.equal(await store.findByToken(replaced), null, "jetons de jeu morts avec la session");
+
+      await store.deleteSession(kept);
+      assert.equal(await store.findSession(kept), null);
+
+      assert.equal(await store.deleteAccount(username), true);
+      assert.equal(await store.findLogin(username), null);
+      assert.deepEqual(await store.listCharacters(accountId), [], "personnage supprimé avec le compte");
+      await store.deleteAccount(`${username.slice(0, 18)}-b`);
     } finally {
       await store.close();
     }

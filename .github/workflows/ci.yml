@@ -95,7 +95,7 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DB_URL }}
           PORT: "8080"
-          # Le test de fumée joue sans compte Google : mode invité réservé aux tests.
+          # Le test de fumée joue sans compte : mode invité réservé aux tests.
           ALLOW_GUESTS: "1"
         run: |
           nohup npx tsx src/main.ts > server.log 2>&1 &
@@ -173,7 +173,7 @@ jobs:
         run: |
           cp deploy/.env.example deploy/.env
           sed -i -e 's/^DOMAIN=.*/DOMAIN=localhost/' -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' deploy/.env
-          # Le test de fumée joue sans compte Google.
+          # Le test de fumée joue sans compte.
           echo "ALLOW_GUESTS=1" >> deploy/.env
       - name: Construire et démarrer la pile
         run: $COMPOSE up -d --build --wait --wait-timeout 120

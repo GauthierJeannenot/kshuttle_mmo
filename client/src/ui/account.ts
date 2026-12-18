@@ -1,12 +1,13 @@
 /**
- * Écran de connexion au compte (contrat 2.14) : bouton « Se connecter avec Google », création du
- * personnage du compte (un seul par compte), puis « Jouer ». Renvoie le nom et le jeton de jeu à
- * envoyer dans `hello`.
+ * Écran de connexion au compte (contrat 2.14) : nom de compte et mot de passe (comptes créés par
+ * l'administrateur, pas d'inscription), création du personnage du compte (un seul par compte), puis
+ * « Jouer ». Permet aussi de changer son mot de passe. Renvoie le nom et le jeton de jeu à envoyer
+ * dans `hello`.
  */
 import { LIMITS } from "../../../shared/protocol";
 import { JOB_LABELS } from "../game/labels";
 import { cleanText, validateName } from "../game/text";
-import { ApiError, type AccountApi, type AccountConfig, type CharacterSummary } from "../net/accounts";
+import { ApiError, PASSWORD_MIN, USERNAME_MAX, type AccountApi, type AccountConfig, type CharacterSummary } from "../net/accounts";
 import { createClassPicker } from "./class-picker";
 import { el } from "./dom";
 
@@ -16,45 +17,17 @@ export interface AccountLogin {
   token: string;
 }
 
-/** API minimale de Google Identity Services utilisée ici. */
-interface GoogleId {
-  initialize(opts: { client_id: string; callback: (r: { credential: string }) => void; ux_mode?: "popup"; auto_select?: boolean }): void;
-  renderButton(parent: HTMLElement, opts: Record<string, string | number>): void;
-  disableAutoSelect(): void;
-}
-declare global {
-  interface Window {
-    google?: { accounts: { id: GoogleId } };
-  }
-}
-
-const GIS_SRC = "https://accounts.google.com/gsi/client";
-let gisLoading: Promise<GoogleId> | null = null;
-
-/** Charge la bibliothèque Google Identity Services, une seule fois. */
-function loadGoogle(): Promise<GoogleId> {
-  if (window.google?.accounts?.id) return Promise.resolve(window.google.accounts.id);
-  gisLoading ??= new Promise<GoogleId>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = GIS_SRC;
-    script.async = true;
-    script.onload = () => (window.google?.accounts?.id ? resolve(window.google.accounts.id) : reject(new Error("Google indisponible")));
-    script.onerror = () => {
-      gisLoading = null;
-      reject(new Error("Google injoignable"));
-    };
-    document.head.appendChild(script);
-  });
-  return gisLoading;
-}
-
 function errorText(err: unknown): string {
   if (err instanceof ApiError) {
     switch (err.code) {
-      case "invalid_credential":
-        return "Google n'a pas pu confirmer ton identité, réessaie.";
-      case "google_disabled":
-        return "La connexion Google n'est pas encore configurée sur ce serveur.";
+      case "invalid_credentials":
+        return "Nom de compte ou mot de passe incorrect.";
+      case "account_locked":
+        return `Trop d'essais : ${err.message.replace(/^trop d'essais : /, "")}.`;
+      case "wrong_password":
+        return "Mot de passe actuel incorrect.";
+      case "weak_password":
+        return `Nouveau mot de passe refusé : ${err.message}.`;
       case "account_full":
         return "Ce compte a déjà son personnage.";
       case "bad_name":
@@ -81,7 +54,7 @@ export function showAccount(
       "div",
       { className: "login-card" },
       el("h1", {}, "Projet MMO"),
-      el("p", { className: "login-sub" }, "Un compte Google garde ta progression"),
+      el("p", { className: "login-sub" }, "Connecte-toi avec le compte qu'on t'a fourni"),
       body,
       error,
       el("p", { className: "login-server" }, `Serveur : ${opts.serverUrl}`),
@@ -89,23 +62,29 @@ export function showAccount(
     const screen = el("div", { className: "login-screen" }, card);
     root.appendChild(screen);
 
+    /** Message sous le formulaire : erreur (rouge) ou confirmation (vert). */
+    const say = (text: string, ok = false) => {
+      error.textContent = text;
+      error.classList.toggle("ok", ok);
+    };
+
     const fail = (err: unknown) => {
-      error.textContent = errorText(err);
-      if (err instanceof ApiError && err.status === 401) showSignIn();
+      say(errorText(err));
+      // Session refusée : retour au formulaire de connexion (pas pour un simple mauvais mot de passe).
+      if (err instanceof ApiError && err.status === 401 && err.code !== "invalid_credentials") showSignIn();
     };
 
     const logoutButton = () => {
       const b = el("button", { type: "button", className: "secondary" }, "Se déconnecter");
       b.addEventListener("click", async () => {
         await api.logout();
-        window.google?.accounts.id.disableAutoSelect();
-        error.textContent = "";
+        say("");
         showSignIn();
       });
       return b;
     };
 
-    // --- Étape 1 : connexion Google -----------------------------------------------------
+    // --- Étape 1 : nom de compte et mot de passe ----------------------------------------
     function showSignIn(): void {
       if (!config) {
         const retry = el("button", { type: "button" }, "Réessayer");
@@ -113,29 +92,100 @@ export function showAccount(
         body.replaceChildren(el("p", {}, "Le serveur ne répond pas."), retry);
         return;
       }
-      if (!config.googleClientId) {
-        body.replaceChildren(el("p", {}, "La connexion Google n'est pas encore configurée sur ce serveur."));
-        return;
-      }
-      const slot = el("div", { className: "google-slot" }, "Chargement de Google…");
-      body.replaceChildren(slot);
-      const clientId = config.googleClientId;
-      loadGoogle()
-        .then((google) => {
-          google.initialize({
-            client_id: clientId,
-            ux_mode: "popup",
-            callback: (r) => {
-              error.textContent = "";
-              api.loginGoogle(r.credential).then(showCharacters, fail);
-            },
-          });
-          slot.replaceChildren();
-          google.renderButton(slot, { theme: "filled_blue", size: "large", text: "signin_with", shape: "pill", locale: "fr" });
-        })
-        .catch(() => {
-          slot.textContent = "Impossible de charger la connexion Google (bloqueur de contenu ?).";
+      const username = el("input", {
+        type: "text",
+        name: "username",
+        autocomplete: "username",
+        maxLength: USERNAME_MAX,
+        placeholder: "Nom de compte",
+        value: api.username ?? "",
+      });
+      const password = el("input", { type: "password", name: "password", autocomplete: "current-password", placeholder: "Mot de passe" });
+      const submit = el("button", { type: "submit" }, "Se connecter");
+      const form = el(
+        "form",
+        { className: "login-form" },
+        el("label", {}, "Nom de compte", username),
+        el("label", {}, "Mot de passe", password),
+        el("div", { className: "login-actions" }, submit),
+        el("p", { className: "login-hint" }, "Pas de compte ou mot de passe oublié ? Demande à l'administrateur du jeu."),
+      );
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        if (!username.value.trim() || !password.value) {
+          say("Saisis ton nom de compte et ton mot de passe.");
+          return;
+        }
+        submit.disabled = true;
+        say("");
+        api.login(username.value.trim(), password.value).then(showCharacters, (err) => {
+          submit.disabled = false;
+          password.value = "";
+          fail(err);
+          password.focus();
         });
+      });
+      body.replaceChildren(form);
+      (username.value ? password : username).focus();
+    }
+
+    // --- Changement de mot de passe ------------------------------------------------------
+    function passwordButton(back: () => void): HTMLButtonElement {
+      const b = el("button", { type: "button", className: "secondary" }, "Changer de mot de passe");
+      b.addEventListener("click", () => {
+        say("");
+        showPasswordChange(back);
+      });
+      return b;
+    }
+
+    function showPasswordChange(back: () => void): void {
+      const current = el("input", { type: "password", autocomplete: "current-password" });
+      const next = el("input", { type: "password", autocomplete: "new-password", minLength: PASSWORD_MIN });
+      const confirm = el("input", { type: "password", autocomplete: "new-password" });
+      const save = el("button", { type: "submit" }, "Enregistrer");
+      const cancel = el("button", { type: "button", className: "secondary" }, "Annuler");
+      cancel.addEventListener("click", () => {
+        say("");
+        back();
+      });
+      const form = el(
+        "form",
+        { className: "login-form" },
+        // Champ caché : aide les gestionnaires de mots de passe à associer le nouveau mot de passe au compte.
+        el("input", { type: "text", autocomplete: "username", value: api.username ?? "", hidden: true, readOnly: true }),
+        el("label", {}, "Mot de passe actuel", current),
+        el("label", {}, `Nouveau mot de passe (${PASSWORD_MIN} caractères minimum)`, next),
+        el("label", {}, "Confirmer le nouveau mot de passe", confirm),
+        el("div", { className: "login-actions" }, save, cancel),
+      );
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        if ([...next.value].length < PASSWORD_MIN) {
+          say(`Le nouveau mot de passe doit faire au moins ${PASSWORD_MIN} caractères.`);
+          next.focus();
+          return;
+        }
+        if (next.value !== confirm.value) {
+          say("Les deux nouveaux mots de passe diffèrent.");
+          confirm.focus();
+          return;
+        }
+        save.disabled = true;
+        say("");
+        api.changePassword(current.value, next.value).then(
+          () => {
+            back();
+            say("Mot de passe changé. Tes autres appareils sont déconnectés.", true);
+          },
+          (err) => {
+            save.disabled = false;
+            fail(err);
+          },
+        );
+      });
+      body.replaceChildren(form);
+      current.focus();
     }
 
     // --- Étape 2 : personnage du compte ---------------------------------------------------
@@ -162,6 +212,7 @@ export function showAccount(
       body.replaceChildren(
         el("div", { className: "account-character" }, el("strong", {}, c.name), el("span", {}, `${JOB_LABELS[c.job]} · niveau ${c.level}`)),
         el("div", { className: "login-actions" }, play, logoutButton()),
+        el("div", { className: "login-actions" }, passwordButton(() => showCharacters(characters))),
       );
       play.focus();
     }
@@ -176,17 +227,18 @@ export function showAccount(
         el("label", {}, "Nom", input),
         el("div", { className: "login-field" }, el("span", {}, "Classe de départ"), picker.element),
         el("div", { className: "login-actions" }, create, logoutButton()),
+        el("div", { className: "login-actions" }, passwordButton(showCreate)),
       );
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const problem = validateName(input.value);
         if (problem) {
-          error.textContent = problem;
+          say(problem);
           input.focus();
           return;
         }
         create.disabled = true;
-        error.textContent = "";
+        say("");
         api.createCharacter(cleanText(input.value), picker.value()).then(showCharacters, (err) => {
           create.disabled = false;
           fail(err);

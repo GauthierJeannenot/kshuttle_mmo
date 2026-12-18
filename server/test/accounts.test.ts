@@ -1,19 +1,36 @@
 /**
- * Tests de l'API des comptes : vrai serveur HTTP + WebSocket, stockage en mémoire, vérification
- * Google simulée (un faux jeton « ok:<sub> » est accepté).
+ * Tests de l'API des comptes : vrai serveur HTTP + WebSocket, stockage en mémoire, comptes créés
+ * directement dans le stockage (comme le fait la commande d'administration).
  */
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { CLOSE_CODES, PROTOCOL_VERSION } from "../../shared/protocol.ts";
-import type { VerifiedIdentity } from "../src/accounts.ts";
 import { GameServer, silentLogger } from "../src/gateway.ts";
+import { hashPassword, normalizeUsername, passwordProblem } from "../src/passwords.ts";
 import { is, MemoryCharacterStore, TestClient } from "./helpers.ts";
 
-const fakeVerify = async (credential: string): Promise<VerifiedIdentity | null> =>
-  credential.startsWith("ok:") ? { provider: "google", subject: credential.slice(3), email: `${credential.slice(3)}@exemple.fr` } : null;
+const PASSWORD = "cheval-de-bois";
 
-describe("comptes Google", () => {
+describe("règles des comptes", () => {
+  it("nom de compte : 3 à 20 caractères a-z 0-9 - _, mis en minuscules", () => {
+    assert.equal(normalizeUsername("  Astrid_42 "), "astrid_42");
+    assert.equal(normalizeUsername("ab"), null);
+    assert.equal(normalizeUsername("a".repeat(21)), null);
+    assert.equal(normalizeUsername("åsa"), null);
+    assert.equal(normalizeUsername("deux mots"), null);
+    assert.equal(normalizeUsername(42), null);
+  });
+
+  it("mot de passe : au moins 8 caractères, sans règle de composition", () => {
+    assert.equal(passwordProblem("aaaaaaaa"), null);
+    assert.ok(passwordProblem("court"));
+    assert.ok(passwordProblem("x".repeat(129)));
+    assert.equal(passwordProblem("ééééééé"), passwordProblem("court"), "compte les caractères, pas les octets");
+  });
+});
+
+describe("comptes par nom et mot de passe", () => {
   let server: GameServer;
   let store: MemoryCharacterStore;
   let port: number;
@@ -31,8 +48,10 @@ describe("comptes Google", () => {
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   }
 
-  async function login(sub: string): Promise<string> {
-    const r = await api("POST", "/api/auth/google", { credential: `ok:${sub}` });
+  /** Crée le compte au besoin (comme la commande d'administration) puis se connecte. */
+  async function login(username: string, password = PASSWORD): Promise<string> {
+    if (!(await store.findLogin(username))) await store.createAccount(username, await hashPassword(PASSWORD));
+    const r = await api("POST", "/api/auth/login", { username, password });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     return r.body.session as string;
   }
@@ -50,7 +69,7 @@ describe("comptes Google", () => {
       store,
       logger: silentLogger,
       spawnMonsters: false,
-      accounts: { store, googleClientId: "client-test", verifyGoogle: fakeVerify, rate: { perSecond: 100, burst: 1000 } },
+      accounts: { store, rate: { perSecond: 100, burst: 1000 }, lockout: { maxFailures: 3, lockMs: 60_000 } },
     });
     port = await server.start();
   });
@@ -60,15 +79,60 @@ describe("comptes Google", () => {
     await server.stop();
   });
 
-  it("config : identifiant client Google, un personnage par compte, pas d'invité", async () => {
+  it("config : un personnage par compte, pas d'invité", async () => {
     const r = await api("GET", "/api/config");
-    assert.deepEqual(r.body, { googleClientId: "client-test", maxCharacters: 1, guests: false });
+    assert.deepEqual(r.body, { maxCharacters: 1, guests: false });
   });
 
-  it("jeton Google refusé : 401", async () => {
-    const r = await api("POST", "/api/auth/google", { credential: "faux" });
-    assert.equal(r.status, 401);
-    assert.equal(r.body.error, "invalid_credential");
+  it("l'ancienne route Google n'existe plus", async () => {
+    // Route inconnue : sans session, refusée comme toute route protégée.
+    assert.equal((await api("POST", "/api/auth/google", { credential: "x" })).status, 401);
+  });
+
+  it("nom inconnu ou mauvais mot de passe : même réponse 401", async () => {
+    await store.createAccount("dora", await hashPassword(PASSWORD));
+    const unknown = await api("POST", "/api/auth/login", { username: "personne", password: PASSWORD });
+    const wrong = await api("POST", "/api/auth/login", { username: "dora", password: "pas-le-bon" });
+    assert.equal(unknown.status, 401);
+    assert.deepEqual(wrong.body, unknown.body);
+    assert.equal((await api("POST", "/api/auth/login", { username: "dora" })).status, 400);
+  });
+
+  it("nom sans distinction de casse ; connexion renvoie le nom du compte", async () => {
+    await login("erik");
+    const r = await api("POST", "/api/auth/login", { username: " ERIK ", password: PASSWORD });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.username, "erik");
+    assert.equal((await api("GET", "/api/characters", undefined, r.body.session)).body.username, "erik");
+  });
+
+  it("blocage après trop de mauvais mots de passe, même avec le bon ensuite", async () => {
+    await store.createAccount("freya", await hashPassword(PASSWORD));
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await api("POST", "/api/auth/login", { username: "freya", password: "mauvais!" })).status, 401);
+    }
+    const locked = await api("POST", "/api/auth/login", { username: "freya", password: PASSWORD });
+    assert.equal(locked.status, 429);
+    assert.equal(locked.body.error, "account_locked");
+    // Fin du blocage : le bon mot de passe passe de nouveau.
+    const id = (await store.findLogin("freya"))!.accountId;
+    store.accounts.get(id)!.lockedUntil = new Date(Date.now() - 1);
+    assert.equal((await api("POST", "/api/auth/login", { username: "freya", password: PASSWORD })).status, 200);
+  });
+
+  it("changement de mot de passe : ancien refusé, autres sessions fermées", async () => {
+    const first = await login("gunnar");
+    const other = await login("gunnar");
+    assert.equal((await api("POST", "/api/auth/password", { current: "faux-faux", next: "nouveau-secret" }, first)).status, 403);
+    assert.equal((await api("POST", "/api/auth/password", { current: PASSWORD, next: "court" }, first)).body.error, "weak_password");
+    assert.equal((await api("POST", "/api/auth/password", { current: PASSWORD, next: "nouveau-secret" })).status, 401);
+
+    const ok = await api("POST", "/api/auth/password", { current: PASSWORD, next: "nouveau-secret" }, first);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await api("GET", "/api/characters", undefined, first)).status, 200, "la session courante reste ouverte");
+    assert.equal((await api("GET", "/api/characters", undefined, other)).status, 401, "les autres sessions sont fermées");
+    assert.equal((await api("POST", "/api/auth/login", { username: "gunnar", password: PASSWORD })).status, 401);
+    assert.equal((await api("POST", "/api/auth/login", { username: "gunnar", password: "nouveau-secret" })).status, 200);
   });
 
   it("routes du compte sans session : 401", async () => {
@@ -108,7 +172,7 @@ describe("comptes Google", () => {
     assert.equal(welcome.self.job, "mage");
     c.close();
 
-    // Même compte Google, nouvelle session : retrouve le même personnage.
+    // Même compte, nouvelle session : retrouve le même personnage.
     const again = await login("alice");
     assert.equal((await api("GET", "/api/characters", undefined, again)).body.characters[0].name, "Astrid");
   });

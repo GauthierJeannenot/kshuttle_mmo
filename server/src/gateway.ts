@@ -84,13 +84,13 @@ export interface GameServerOptions {
   /** Ne pas lancer la boucle de ticks (les tests appellent `runTick` eux-mêmes). */
   manualTicks?: boolean;
   /**
-   * Comptes : stockage et identifiant client Google. Sans `accounts`, l'API `/api` répond 404.
-   * `verifyGoogle` remplace la vérification Google dans les tests.
+   * Comptes : stockage, débit et blocage après échecs (réglables pour les tests). Sans `accounts`,
+   * l'API `/api` répond 404.
    */
-  accounts?: Pick<AccountApiOptions, "store" | "googleClientId" | "rate"> & { verifyGoogle?: AccountApiOptions["verify"] };
+  accounts?: Pick<AccountApiOptions, "store" | "rate" | "lockout">;
   /**
    * Mode invité (tests et développement local uniquement) : `hello` sans jeton de compte crée un
-   * personnage anonyme, comme avant les comptes. Désactivé en production : il faut un compte Google.
+   * personnage anonyme, comme avant les comptes. Désactivé en production : il faut un compte.
    */
   allowGuests?: boolean;
 }
@@ -143,9 +143,8 @@ export class GameServer {
     this.api = options.accounts
       ? new AccountApi({
           store: options.accounts.store,
-          googleClientId: options.accounts.googleClientId,
-          verify: options.accounts.verifyGoogle,
           rate: options.accounts.rate,
+          lockout: options.accounts.lockout,
           starter: (job) => starterCharacterData(this.world.zone.info.id, this.world.zone.playerSpawn, job),
           logger: this.logger,
           guests: this.allowGuests,
