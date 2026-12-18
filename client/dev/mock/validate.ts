@@ -84,6 +84,16 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   cart_put: { shape: { t: isStr, item: isStr, quantity: isNum } },
   cart_take: { shape: { t: isStr, item: isStr, quantity: isNum } },
   forge_ranking: { shape: { t: isStr } },
+  vend_open: {
+    shape: {
+      t: isStr,
+      title: isStr,
+      entries: (v) => Array.isArray(v) && v.every((e) => isObj(e) && exactKeys(e, { item: isStr, quantity: isNum, price: isNum }) === null),
+    },
+  },
+  vend_close: { shape: { t: isStr } },
+  vend_browse: { shape: { t: isStr, vendor: isStr } },
+  vend_buy: { shape: { t: isStr, vendor: isStr, item: isStr, quantity: isNum, price: isNum } },
   quest_claim: { shape: { t: isStr, quest: isStr } },
   quest_take: { shape: { t: isStr } },
   quest_auto: { shape: { t: isStr, enabled: isBool } },

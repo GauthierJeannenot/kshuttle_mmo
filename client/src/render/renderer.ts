@@ -96,6 +96,8 @@ interface EntityVisual {
   hpFill: HTMLDivElement;
   nameEl: HTMLSpanElement;
   tagEl: HTMLSpanElement;
+  /** Enseigne d'échoppe (2.17), au-dessus du nom ; cliquable (`data-vendor`). */
+  signEl: HTMLButtonElement;
   /** Chariot du marchand (2.16), créé au premier besoin. */
   cart: THREE.Group | null;
 }
@@ -418,6 +420,11 @@ export class Renderer {
       v.group.add(v.cart);
     }
     if (v.cart) v.cart.visible = !!e.cart && !dead && !hidden;
+    // Échoppe (2.17) : enseigne au-dessus du nom, « (absent) » pour un vendeur hors ligne.
+    const sign = e.vending && !dead && !hidden ? `🛒 ${e.vending}${e.offline ? " · absent" : ""}` : "";
+    if (v.signEl.textContent !== sign) v.signEl.textContent = sign;
+    v.signEl.hidden = sign === "";
+    v.signEl.title = sign ? `Échoppe de ${e.name} : cliquer pour voir` : "";
     // Plumes de cygne (Valkyrie, contrat 2.11) : une puce par plume.
     const spheres = e.spheres ? ` ${"◆".repeat(e.spheres)}` : "";
     v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" ? e.name : `${e.name} · ${e.level}${spheres}`;
@@ -453,9 +460,15 @@ export class Renderer {
     bar.hidden = e.kind === "npc" || e.kind === "gate";
     const tagEl = document.createElement("span");
     tagEl.className = "label-tag";
-    label.append(nameEl, bar, tagEl);
+    // Enseigne d'échoppe (2.17) : seul élément cliquable de l'étiquette.
+    const signEl = document.createElement("button");
+    signEl.type = "button";
+    signEl.className = "label-sign";
+    signEl.dataset.vendor = e.id;
+    signEl.hidden = true;
+    label.append(signEl, nameEl, bar, tagEl);
     this.overlay.appendChild(label);
-    return { group, body, nose, material, kind: e.kind, label, hpFill, nameEl, tagEl, modelFile: null, character: null, footRing, cart: null };
+    return { group, body, nose, material, kind: e.kind, label, hpFill, nameEl, tagEl, signEl, modelFile: null, character: null, footRing, cart: null };
   }
 
   /** Modèle animé selon la classe active : chargement, changement de classe, animation. */

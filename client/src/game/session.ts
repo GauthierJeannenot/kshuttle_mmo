@@ -375,6 +375,26 @@ export class GameSession {
     return this.send({ t: "storage_withdraw", item, quantity });
   }
 
+  /** Échoppe (2.17) : ouvrir la sienne, sur place. */
+  vendOpen(title: string, entries: Array<{ item: ItemUid; quantity: number; price: number }>): boolean {
+    return this.send({ t: "vend_open", title, entries });
+  }
+
+  /** Échoppe (2.17) : fermer la sienne. */
+  vendClose(): boolean {
+    return this.send({ t: "vend_close" });
+  }
+
+  /** Échoppe (2.17) : voir celle d'un autre joueur (réponse `vend_shop`). */
+  vendBrowse(vendor: EntityId): boolean {
+    return this.send({ t: "vend_browse", vendor });
+  }
+
+  /** Échoppe (2.17) : acheter `quantity` unités d'une ligne au prix vu. */
+  vendBuy(vendor: EntityId, item: ItemUid, quantity: number, price: number): boolean {
+    return this.send({ t: "vend_buy", vendor, item, quantity, price });
+  }
+
   /** Chariot (2.16) : ranger un objet du sac. */
   cartPut(item: ItemUid, quantity: number): boolean {
     return this.send({ t: "cart_put", item, quantity });

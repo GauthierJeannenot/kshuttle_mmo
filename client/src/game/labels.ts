@@ -38,6 +38,9 @@ export const REJECT_TEXT: Record<RejectReason, string> = {
   wrong_weapon: "Cette compétence exige une autre arme",
   conditions: "Conditions non remplies",
   not_on_bar: "Pas sur la barre de compétences",
+  vending: "Impossible : votre échoppe est ouverte (fermez-la d'abord)",
+  not_vending: "Aucune échoppe ouverte",
+  too_close: "Trop près d'un PNJ, d'une porte ou d'une autre échoppe : éloignez-vous un peu",
 };
 
 /** Abréviations des six attributs, à la façon de Ragnarok (CHA = chance). */

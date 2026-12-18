@@ -20,6 +20,7 @@ import type {
   SkillInfo,
   Vec2,
   ZoneInfo,
+  VendingEntry,
 } from "../../../shared/protocol";
 import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
 import { AutoCombatModel } from "./autocombat";
@@ -137,6 +138,10 @@ export class GameState {
   forgeRanking: { entries: Array<{ name: string; points: number }>; points: number } | null = null;
   /** PNJ vers lequel le joueur marche pour lui parler (sa fenêtre s'ouvre à l'arrivée). */
   npcGoal: EntityId | null = null;
+  /** Échoppe vers laquelle le joueur marche (2.17) : elle s'ouvre à portée (`VENDING.range`). */
+  vendGoal: EntityId | null = null;
+  /** Échoppe d'un autre joueur ouverte à l'écran (2.17, `vend_shop`) ; `null` = aucune. */
+  vendShop: { vendor: EntityId; title: string; entries: VendingEntry[] } | null = null;
   /** Objets arrivés depuis la dernière ouverture de l'inventaire. */
   readonly newItems = new Set<string>();
   readonly auto = new AutoCombatModel();
@@ -204,6 +209,21 @@ export class GameState {
       case "cart":
         this.cart = msg.items;
         break;
+      case "vend_shop":
+        this.vendShop = { vendor: msg.vendor, title: msg.title, entries: msg.entries };
+        break;
+      case "vend_sold":
+        this.notify("info", `Échoppe : ${msg.sale.buyer} achète ${msg.sale.quantity} × ${msg.sale.name} (+${msg.sale.quantity * msg.sale.price} ◉)`, now);
+        break;
+      case "vend_closed":
+        if (msg.vendor === this.you) {
+          const why = msg.reason === "sold_out" ? "tout est vendu" : msg.reason === "died" ? "vous avez été vaincu" : "fermée";
+          this.notify("info", `Échoppe fermée : ${why}.`, now);
+        } else if (this.vendShop?.vendor === msg.vendor) {
+          this.vendShop = null;
+          this.notify("info", msg.reason === "sold_out" ? "Cette échoppe a tout vendu." : "Cette échoppe vient de fermer.", now);
+        }
+        break;
       case "forge_ranking":
         this.forgeRanking = { entries: msg.entries, points: msg.points };
         break;
@@ -247,6 +267,8 @@ export class GameState {
         this.onParty(msg.party);
         break;
       case "rejected":
+        // Échoppe refusée (trop loin, fermée entre-temps) : on referme sa fenêtre.
+        if (msg.action === "vend_browse") this.vendShop = null;
         this.onRejected(msg.action, msg.reason, now);
         break;
       case "chat":
@@ -520,6 +542,13 @@ export class GameState {
   }
 
   /** PNJ du rôle donné à portée d'interaction (`NPC.range`), d'après le dernier instantané. */
+  /** Distance entre soi et une entité visible (Infinity si l'une manque). */
+  distanceTo(id: EntityId): number {
+    const me = this.selfEntity;
+    const e = this.latest.get(id);
+    return me && e ? Math.hypot(e.pos.x - me.pos.x, e.pos.y - me.pos.y) : Infinity;
+  }
+
   npcInReach(role: NpcRole): boolean {
     const me = this.selfEntity;
     if (!me) return false;
