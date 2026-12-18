@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import pg from "pg";
 import { jobXpToNext, MAX_JOB_LEVEL } from "../../shared/protocol.ts";
-import { addItems, addJobXp, addXp, createItem, raiseAttribute, equip, evolve, learnSkill, newCharacterData } from "../src/character.ts";
+import { addItems, addJobXp, addXp, createItem, raiseAttribute, equip, learnSkill, newCharacterData } from "../src/character.ts";
+import { evolveForTest } from "./evolve-helper.ts";
 import { MIGRATIONS } from "../src/migrations.ts";
 import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
 
@@ -18,7 +19,7 @@ function richCharacter() {
   // Gardien au métier maximal, une compétence apprise, puis évolution en Rempart (métier 3).
   c.jobs.guardian = { level: MAX_JOB_LEVEL, xp: 0 };
   learnSkill(c, "shield_bash");
-  evolve(c, "bulwark");
+  evolveForTest(c, "bulwark");
   addJobXp(c, jobXpToNext("bulwark", 1) + jobXpToNext("bulwark", 2));
   assert.equal(learnSkill(c, "shield_bash"), "ok");
   assert.equal(learnSkill(c, "oak_wall"), "ok");
@@ -53,7 +54,7 @@ function richCharacter() {
     config: { skillOrder: ["shield_bash"], supportOrder: ["oak_wall"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40, hunt: { mode: "radius", tiles: 6 }, cureAilments: [], bosses: "avoid" },
   };
   // Seconde évolution : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
-  evolve(c, "thunder");
+  evolveForTest(c, "thunder");
   raiseAttribute(c, "str", 1);
   learnSkill(c, "shield_bash");
   learnSkill(c, "shield_bash");

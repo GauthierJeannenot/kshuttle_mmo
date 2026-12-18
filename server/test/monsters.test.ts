@@ -122,12 +122,12 @@ describe("comportements", () => {
       m.nextAttackAt = Infinity;
       m.pos = { x: p.pos.x + 1, y: p.pos.y };
       assert.equal(world.useSkill(p.id, "shield_bash", m.id), "ok");
-      ticks(world, 60);
+      ticks(world, 200); // recharge du Rempart (tempo de classe)
     }
     for (const m of [dvergr, boar]) {
       m.pos = { x: p2.pos.x + 1, y: p2.pos.y };
       assert.equal(world.useSkill(p2.id, "shield_bash", m.id), "ok");
-      ticks(world, 60);
+      ticks(world, 200); // recharge du Rempart (tempo de classe)
     }
     assert.equal(dvergr.aggroTarget, p2.id);
     assert.equal(boar.aggroTarget, p.id);
