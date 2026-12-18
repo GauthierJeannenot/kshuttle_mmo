@@ -168,8 +168,12 @@ export function refineTable(def: EquipmentDef): { safe: number; rates: readonly 
   return def.weapon ? REFINE.weapon[def.weapon.level] : REFINE.armor;
 }
 
-/** Tente de raffiner de `refine` à `refine + 1` : réussite, ou casse (au-delà du sûr). */
-export function rollRefine(def: EquipmentDef, refine: number, rng: Rng): "success" | "break" {
+/**
+ * Tente de raffiner de `refine` à `refine + 1` : réussite, ou casse (au-delà du sûr).
+ * `safeBonus` : paliers sûrs en plus (Forgeron, `SMITH_SAFE_REFINE_BONUS`).
+ */
+export function rollRefine(def: EquipmentDef, refine: number, rng: Rng, safeBonus = 0): "success" | "break" {
+  if (refine < refineTable(def).safe + safeBonus) return "success";
   const rate = refineTable(def).rates[refine] ?? 0;
   return rng() * 100 < rate ? "success" : "break";
 }

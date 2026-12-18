@@ -78,14 +78,14 @@ describe("persistance : conversion des objets", () => {
   });
 
   it("un objet dont la définition a disparu est ignoré", () => {
-    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false, worn: false }]);
-    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [], wardrobe: [] });
+    const back = rowsToItems([{ uid: "x", def: "objet_retire", rarity: "common", quantity: 1, stats: null, equipped_slot: null, position: 0, in_storage: false, in_cart: false, worn: false }]);
+    assert.deepEqual(back, { inventory: [], equipment: {}, storage: [], wardrobe: [], cart: [] });
   });
 
   it("objets d'avant la 2.9 : anciens emplacements convertis, bonus aléatoires abandonnés", () => {
     const back = rowsToItems([
-      { uid: "h", def: "moss_hood", rarity: "uncommon", quantity: 1, stats: { def: 3, maxHp: 20 }, equipped_slot: "head", position: 0, in_storage: false, worn: false },
-      { uid: "b", def: "linen_tunic", rarity: "common", quantity: 1, stats: { def: 1 }, equipped_slot: "body", position: 1, in_storage: false, worn: false },
+      { uid: "h", def: "moss_hood", rarity: "uncommon", quantity: 1, stats: { def: 3, maxHp: 20 }, equipped_slot: "head", position: 0, in_storage: false, in_cart: false, worn: false },
+      { uid: "b", def: "linen_tunic", rarity: "common", quantity: 1, stats: { def: 1 }, equipped_slot: "body", position: 1, in_storage: false, in_cart: false, worn: false },
     ]);
     assert.equal(back.equipment.head_top?.uid, "h");
     assert.equal(back.equipment.armor?.uid, "b");
@@ -118,6 +118,38 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
       await store.save(record.id, c);
       assert.deepEqual((await store.findByToken(token))!.data.inventory, c.inventory);
       assert.equal(await store.findByToken("jeton-inconnu"), null);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("échoppe (2.17) : échange sauvegardé d'un bloc, objet passé à l'acheteur, vendeurs rechargés", async () => {
+    const store = await PgCharacterStore.connect(url!);
+    try {
+      const seller = newCharacterData("town", { x: 5.5, y: 5.5 }, "merchant");
+      const tusks = createItem("rime_tusk", { quantity: 5 });
+      seller.inventory.push(tusks);
+      seller.vending = { title: "Défenses", entries: [{ uid: tusks.uid, quantity: 5, price: 20 }], sales: [], earned: 0 };
+      const v = await store.create("Vendeuse", seller);
+      const b = await store.create("Client", newCharacterData("town", { x: 6.5, y: 5.5 }, "archer"));
+      assert.ok((await store.loadVendors()).some((r) => r.id === v.record.id && r.data.vending?.title === "Défenses"));
+
+      // L'objet entier change de main en gardant son uid : la sauvegarde conjointe ne heurte pas la clé.
+      const sellerAfter = structuredClone(seller);
+      sellerAfter.inventory = [];
+      sellerAfter.vending = undefined;
+      sellerAfter.currency = 100;
+      const buyerAfter = (await store.findByToken(b.token))!.data;
+      buyerAfter.inventory.push(structuredClone(tusks));
+      await store.saveMany([
+        { id: b.record.id, data: buyerAfter },
+        { id: v.record.id, data: sellerAfter },
+      ]);
+      const vf = (await store.findByToken(v.token))!.data;
+      assert.equal(vf.vending, undefined);
+      assert.equal(vf.currency, 100);
+      assert.ok((await store.findByToken(b.token))!.data.inventory.some((i) => i.uid === tusks.uid));
+      assert.ok(!(await store.loadVendors()).some((r) => r.id === v.record.id));
     } finally {
       await store.close();
     }

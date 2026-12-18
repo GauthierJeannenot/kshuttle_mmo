@@ -50,8 +50,10 @@ export type DamageFormula =
   | "asura"
   /** Charge : 100 % + 100 % par tranche de 3 tuiles parcourues. */
   | "charge"
-  /** Coup de besace : 150 % + 100 % × remplissage de l'inventaire. */
-  | "satchel";
+  /** Roue de braise (2.16) : 150 % + 1 % par emplacement occupé du chariot (dans la limite de sa taille). */
+  | "cart_revolution"
+  /** Charge du chariot (2.16) : 100 % + (emplacements occupés × niveau / 2) %. */
+  | "cart_termination";
 
 export interface DamageEffect {
   kind: "damage";
@@ -201,7 +203,8 @@ export type PassiveEffect =
   | { kind: "skillBoost"; skill: SkillId; pct: number; hitPct: number }
   /** Fabrication : chance de réussite en plus (`armor` : seulement armures, `weapon` : seulement armes). */
   | { kind: "craftPct"; pct: number; only?: "weapon" | "armor" }
-  | { kind: "inventory"; slots: number }
+  /** Chariot (2.16) : emplacements du chariot. */
+  | { kind: "cart"; slots: number }
   | { kind: "potionPct"; pct: number }
   /** Dégâts du corbeau en plus (utilisé par la formule `raven`). */
   | { kind: "ravenAtk"; flat: number }
@@ -437,8 +440,10 @@ function formulaText(f: DamageFormula, lv: number): string {
       return `ATK × 8 + ${250 + 150 * lv} dégâts, sans DEF`;
     case "charge":
       return "100 % de l'ATK, +100 % par tranche de 3 tuiles parcourues,";
-    case "satchel":
-      return "150 % de l'ATK, +100 % selon le remplissage de l'inventaire,";
+    case "cart_revolution":
+      return "150 % de l'ATK, +1 % par objet rangé dans le chariot,";
+    case "cart_termination":
+      return `100 % de l'ATK, +${num(lv / 2)} % par objet rangé dans le chariot,`;
   }
 }
 
@@ -608,8 +613,8 @@ function describePassive(e: PassiveEffect, lv: number): string {
       return `La compétence liée fait +${e.pct} % de dégâts et +${e.hitPct} % de chance de toucher.`;
     case "craftPct":
       return `Fabrication${e.only === "weapon" ? " d'armes" : e.only === "armor" ? " d'armures" : ""} : +${e.pct} % de réussite.`;
-    case "inventory":
-      return `+${e.slots} emplacements d'inventaire.`;
+    case "cart":
+      return `Chariot de ${e.slots} emplacements, ouvert partout hors combat, sans ralentir.`;
     case "potionPct":
       return `Potions +${e.pct} % plus efficaces.`;
     case "ravenAtk":

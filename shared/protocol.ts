@@ -8,6 +8,14 @@
  * (`EntityState.offline`), le vendeur reste attaquable et sa mort la ferme (`vend_closed`). Ventes vues par
  * le vendeur (`vend_sold`, `SelfState.vending`). Pas de liste des échoppes ni d'achat à distance.
  *
+ * Nouveautés de la 2.16 : marchand personnalisé (choix de Gauthier, 18/12/2026). Chariot : deuxième sac du
+ * marchand et de ses évolutions, ouvert par la compétence Chariot (`SelfState.cartSize`, 0 = pas de chariot),
+ * contenu dans `welcome.cart` puis le message `cart`, rangé et sorti par `cart_put` et `cart_take` (hors combat,
+ * refus `cart_full`), dessiné derrière le joueur (`EntityState.cart`). Marchand, Forgeron et Alchimiste ne portent
+ * plus que haches et masses (`JOB_WEAPONS`). Classement des forgerons (`FORGE_RANKING`, `forge_ranking`) : les
+ * armes forgées portent toujours le nom de leur forgeron (`WeaponInfo.crafter`) et gagnent de l'ATK tant qu'il
+ * est parmi les meilleurs. Le Forgeron raffine plus sûrement (`SMITH_SAFE_REFINE_BONUS`).
+ *
  * Nouveautés de la 2.15 : les potions de PV soignent sur la durée (une minute, un `event` `heal` avec `item`
  * tous les `EFFECT_TICK_MS`) au lieu d'un coup, +2 % par point de VIT comme dans Ragnarok. Le soin en cours apparaît dans `SelfState.hots` :
  * `ActiveHot.item` (potion à l'origine), `ActiveHot.skill` devient facultatif. Une seule potion de PV à la
@@ -698,6 +706,8 @@ export interface EntityState {
   gateTo?: ZoneId;
   /** PNJ seulement : ce que fait le PNJ. */
   npcRole?: NpcRole;
+  /** Joueurs seulement (2.16) : tire un chariot (`SelfState.cartSize` > 0). */
+  cart?: true;
   /** Joueurs seulement (2.17) : échoppe ouverte, titre de l'enseigne. */
   vending?: string;
   /** Joueurs seulement (2.17) : vendeur hors ligne, échoppe tenue sans son joueur. */
@@ -930,9 +940,9 @@ export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
   thief: ["dagger", "sword_1h", "bow"],
   shadowblade: ["katar", "dagger"],
   vargr: ["dagger", "sword_1h", "bow"],
-  merchant: ["axe_1h", "axe_2h", "mace", "dagger", "sword_1h"],
+  merchant: ["axe_1h", "axe_2h", "mace"],
   smith: ["axe_1h", "axe_2h", "mace"],
-  alchemist: ["axe_1h", "mace", "dagger"],
+  alchemist: ["axe_1h", "axe_2h", "mace"],
 };
 
 /**
@@ -959,6 +969,23 @@ export const REFINE = {
   },
   /** Annonce à tout le serveur (`announce`) : +10 réussi, ou casse en tentant ce niveau ou plus. */
   announceBreakFrom: 8,
+} as const;
+
+/** Paliers sûrs de raffinage en plus quand la classe active est le Forgeron (2.16). */
+export const SMITH_SAFE_REFINE_BONUS = 1;
+
+/**
+ * Classement des forgerons (2.16). Seule une réussite avec le Forgeron pour classe active rapporte des points :
+ * objet fabriqué de niveau 1, 2 ou 3 (niveau d'arme, ou palier d'armure borné à 3) → `craftPoints[niveau − 1]`,
+ * raffinage +10 réussi → `refineMaxPoints`. Les `size` premiers (au moins 1 point) donnent `atkBonus` ATK d'arme
+ * en plus aux armes qui portent leur nom (`WeaponInfo.crafter`), tant qu'ils restent classés : ce bonus compte
+ * dans les stats (`SelfState.derived`), pas dans `EquipInfo.total`.
+ */
+export const FORGE_RANKING = {
+  size: 10,
+  atkBonus: 10,
+  craftPoints: [1, 3, 10],
+  refineMaxPoints: 25,
 } as const;
 
 /** Forge : ATK d'arme ajoutée par 0, 1, 2 ou 3 éclats d'étoile (« solide », « très solide », « indestructible »). */
@@ -1012,7 +1039,10 @@ export interface WeaponInfo {
   type: WeaponType;
   level: 1 | 2 | 3 | 4;
   atk: number;
-  /** Arme forgée sans emplacement : élément (pierre élémentaire), éclats d'étoile (0 à 3) et nom du forgeron. */
+  /**
+   * Arme forgée sans emplacement : élément (pierre élémentaire), éclats d'étoile (0 à 3) et nom du forgeron.
+   * 2.16 : toute arme fabriquée sans emplacement d'âme porte le nom de son forgeron (voir `FORGE_RANKING`).
+   */
   element?: Element;
   stars?: number;
   crafter?: string;
@@ -1218,8 +1248,13 @@ export interface SelfState {
   xpToNext: number;
   currency: number;
   huntCurrency: number;
-  /** Taille de l'inventaire, Dos de mule compris (2.11). */
+  /** Taille de l'inventaire (2.16 : Dos de mule n'existe plus, c'est celle du jeu). */
   inventorySize: number;
+  /**
+   * Taille du chariot, en emplacements (2.16) : 10 par niveau de Chariot de la classe active, 0 sans chariot.
+   * Sous le contenu (compétence oubliée, autre classe), on peut seulement sortir des objets.
+   */
+  cartSize: number;
   /** Classe active. `attributes`, `unspentPoints`, `skills`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
   job: Job;
   /** Niveau et XP de métier de la classe active ; `jobXpToNext` = 0 au métier maximal. */
@@ -1482,6 +1517,15 @@ export type ClientMessage =
   /** Reprendre `quantity` unités d'un objet du coffre. Refus : `too_far`, `invalid_item`, `inventory_full`, `dead`. */
   | { t: "storage_withdraw"; item: ItemUid; quantity: number }
   /**
+   * Ranger `quantity` unités d'un objet de l'inventaire dans le chariot (2.16), partout hors combat.
+   * Refus : `not_unlocked` (pas de chariot), `cart_full`, `invalid_item`, `in_combat`, `dead`.
+   */
+  | { t: "cart_put"; item: ItemUid; quantity: number }
+  /** Sortir `quantity` unités d'un objet du chariot (2.16), même sans chariot actif. Refus : `invalid_item`, `inventory_full`, `in_combat`, `dead`. */
+  | { t: "cart_take"; item: ItemUid; quantity: number }
+  /** Demander le classement des forgerons (2.16) : réponse `forge_ranking`. */
+  | { t: "forge_ranking" }
+  /**
    * Rendre une quête terminée, à `NPC.range` au plus du donneur de quêtes.
    * Refus : `too_far`, `quest_not_done` (inconnue, pas finie ou déjà rendue), `inventory_full`, `dead`.
    */
@@ -1571,6 +1615,8 @@ export type RejectReason =
   | "no_party"
   | "too_far"
   | "storage_full"
+  /** Chariot plein, ou plus petit que son contenu (2.16). */
+  | "cart_full"
   | "quest_not_done"
   | "quests_not_taken"
   | "not_enough_materials"
@@ -1606,8 +1652,10 @@ export type ServerMessage =
       skills: SkillInfo[];
       self: SelfState;
       inventory: ItemInstance[];
-      /** Taille de l'inventaire, en emplacements, sans Dos de mule (voir `SelfState.inventorySize`). */
+      /** Taille de l'inventaire, en emplacements (voir `SelfState.inventorySize`). */
       inventorySize: number;
+      /** Contenu du chariot (2.16), même sans chariot actif ; sa taille est `SelfState.cartSize`. */
+      cart: ItemInstance[];
       /** Articles de la boutique. */
       shop: ShopOffer[];
       /** Contenu du coffre et sa taille, en emplacements. */
@@ -1628,6 +1676,13 @@ export type ServerMessage =
   | { t: "inventory"; items: ItemInstance[] }
   /** Coffre complet, à chaque changement. */
   | { t: "storage"; items: ItemInstance[] }
+  /** Chariot complet, à chaque changement (2.16). */
+  | { t: "cart"; items: ItemInstance[] }
+  /**
+   * Classement des forgerons (2.16), en réponse à `forge_ranking` : les `FORGE_RANKING.size` premiers, du
+   * meilleur au moins bon (égalité : le premier arrivé), et ses propres points.
+   */
+  | { t: "forge_ranking"; entries: Array<{ name: string; points: number }>; points: number }
   /** Quête rendue : récompense déjà appliquée (inventaire, `self`). */
   | { t: "quest_reward"; quest: string; currency: number; xp: number; jobXp: number; items: ItemInstance[] }
   /** Butin reçu (déjà ajouté à l'inventaire). `lost` = ce qui n'a pas tenu, inventaire plein. */

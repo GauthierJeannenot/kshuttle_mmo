@@ -13,6 +13,8 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "loot",
   "hunt_reward",
   "storage",
+  "cart",
+  "forge_ranking",
   "quest_reward",
   "craft_result",
   "refine_result",
@@ -101,6 +103,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!data.inventory.every(isItem)) return null;
       // Contrat 2.4 : coffre (absent = vide, pour ne pas planter sur un serveur plus ancien).
       if (data.storage !== undefined && (!Array.isArray(data.storage) || !data.storage.every(isItem))) return null;
+      // Contrat 2.16 : chariot (absent = vide).
+      if (data.cart !== undefined && (!Array.isArray(data.cart) || !data.cart.every(isItem))) return null;
       // Contrat 2.9 : recettes de la forge (absentes = aucune).
       if (data.recipes !== undefined && (!Array.isArray(data.recipes) || !data.recipes.every((r) => isObject(r) && typeof r.id === "string" && isItem(r.item)))) return null;
       break;
@@ -127,7 +131,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "storage":
+    case "cart":
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "forge_ranking":
+      if (typeof data.points !== "number" || !Array.isArray(data.entries)) return null;
+      if (!data.entries.every((e) => isObject(e) && typeof e.name === "string" && typeof e.points === "number")) return null;
       break;
     case "quest_reward":
       if (typeof data.quest !== "string" || typeof data.currency !== "number" || typeof data.xp !== "number") return null;

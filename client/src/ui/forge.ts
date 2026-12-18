@@ -2,7 +2,7 @@
  * Forge (menu, sans PNJ) : recettes de fabrication de la classe active ou de toutes les classes, composants
  * possédés / requis, chance de réussite, éclats d'étoile et pierre élémentaire pour une arme forgée.
  */
-import { FORGE_ELEMENT_STONES, type Element, type ItemInstance, type Recipe, type SelfState } from "../../../shared/protocol";
+import { FORGE_ELEMENT_STONES, FORGE_RANKING, SMITH_SAFE_REFINE_BONUS, type Element, type ItemInstance, type Recipe, type SelfState } from "../../../shared/protocol";
 import { countOwned, craftChance, displayName, itemLines, jobsText, missingMaterials, recipesForJob } from "../game/inventory";
 import { RARITY_COLORS } from "../game/labels";
 import { ELEMENT_NAMES } from "../game/monster-traits";
@@ -11,6 +11,14 @@ import { FloatingWindow, Memo } from "./window";
 
 export interface ForgeActions {
   craft(recipe: string, stars: number, element?: Element): void;
+  /** Demande le classement des forgerons (2.16). */
+  ranking(): void;
+}
+
+/** Classement des forgerons reçu du serveur (2.16). */
+export interface ForgeRankingView {
+  entries: ReadonlyArray<{ name: string; points: number }>;
+  points: number;
 }
 
 const STONE_ELEMENTS = Object.keys(FORGE_ELEMENT_STONES) as Element[];
@@ -32,12 +40,13 @@ export class ForgeWindow {
   open(): void {
     this.memo.reset();
     this.win.show();
+    this.actions.ranking();
   }
 
-  update(recipes: readonly Recipe[], me: SelfState | null, inventory: readonly ItemInstance[]): void {
+  update(recipes: readonly Recipe[], me: SelfState | null, inventory: readonly ItemInstance[], ranking: ForgeRankingView | null = null): void {
     if (!this.win.visible || !me) return;
     const owned = inventory.map((i) => [i.def, i.quantity]);
-    if (!this.memo.changed(JSON.stringify([recipes.length, me.currency, me.level, me.job, owned, this.allBuilds, [...this.options]]))) return;
+    if (!this.memo.changed(JSON.stringify([recipes.length, me.currency, me.level, me.job, owned, this.allBuilds, [...this.options], ranking]))) return;
 
     const toggle = el("label", { className: "forge-filter" }, el("input", { type: "checkbox", checked: this.allBuilds }), " Toutes les classes");
     toggle.querySelector("input")!.addEventListener("change", (e) => {
@@ -99,8 +108,32 @@ export class ForgeWindow {
 
     this.win.body.replaceChildren(
       el("p", { className: "hint" }, `Fabrication : les composants viennent des monstres ; la version [n] demande un composant de boss. ${me.currency} ◉.`),
+      me.job === "smith"
+        ? el("p", { className: "hint" }, `Forgeron : meilleure réussite, ${SMITH_SAFE_REFINE_BONUS} palier de raffinage sûr en plus, et des points au classement.`)
+        : "",
       toggle,
       el("div", { className: "forge-list" }, ...(rows.length > 0 ? rows : [el("p", { className: "hint" }, "Aucune recette.")])),
+      this.rankingView(ranking),
+    );
+  }
+
+  /** Classement des forgerons (2.16) : les meilleurs donnent de l'ATK aux armes qui portent leur nom. */
+  private rankingView(ranking: ForgeRankingView | null): HTMLElement {
+    const refresh = el("button", { type: "button", className: "small" }, "Actualiser");
+    refresh.addEventListener("click", () => this.actions.ranking());
+    const rows = (ranking?.entries ?? []).map((e, i) => el("li", {}, `${i + 1}. ${e.name}`, el("small", { className: "inv-kind" }, ` ${e.points} pts`)));
+    return el(
+      "div",
+      { className: "forge-ranking" },
+      el("h3", {}, "Classement des forgerons ", refresh),
+      el(
+        "p",
+        { className: "hint" },
+        `Points avec le Forgeron : objet de niveau 1, 2 ou 3 = ${FORGE_RANKING.craftPoints.join(", ")} ; +10 réussi = ${FORGE_RANKING.refineMaxPoints}. ` +
+          `Les ${FORGE_RANKING.size} premiers donnent +${FORGE_RANKING.atkBonus} ATK aux armes à leur nom.` +
+          (ranking ? ` Vos points : ${ranking.points}.` : ""),
+      ),
+      rows.length > 0 ? el("ol", { className: "forge-ranking-list" }, ...rows) : el("p", { className: "hint" }, ranking ? "Aucun forgeron classé." : "Chargement…"),
     );
   }
 }

@@ -188,6 +188,15 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
   {
+    version: 10,
+    name: "marchand personnalisé : chariot et classement des forgerons",
+    // Contrat 2.16 (choix de Gauthier, 18/12/2026) : objets rangés dans le chariot, points au classement des forgerons.
+    sql: `
+      ALTER TABLE items ADD COLUMN in_cart BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE characters ADD COLUMN forge_points INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
     version: 11,
     name: "échoppe de joueur",
     // Contrat 2.17 (choix de Gauthier, 18/12/2026) : échoppe ouverte (titre, lignes uid/quantité/prix, ventes),

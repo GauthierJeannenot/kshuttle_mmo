@@ -1761,11 +1761,13 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   passive("loki_mimicry", "Mimétisme de Loki", "vargr", 10, (lv) => [{ kind: "mimic" }, { kind: "stat", stat: "aspdPct", amount: lv }], { ambush: 5 }),
 
   // ===== Marchand (classe de départ) ==========================================
-  // Enlarge Weight Limit : sans poids chez nous, des emplacements d'inventaire.
-  passive("pack_mule", "Dos de mule", "merchant", 10, (lv) => [{ kind: "inventory", slots: 2 * lv }]),
-  passive("bargain", "Bon marché", "merchant", 10, (lv) => [{ kind: "shopPct", pct: [7, 9, 11, 13, 15, 17, 19, 21, 23, 24][lv - 1]! }], { pack_mule: 3 }), // Discount
+  // Marchand personnalisé (choix de Gauthier, 18/12/2026) : il se spécialise par son chariot (rangement et
+  // arme), plus de commerce passif (Enlarge Weight Limit, Discount et Overcharge retirés).
+  // Pushcart : ouvre le chariot, sans ralentir (choix de Gauthier).
+  passive("pushcart", "Chariot", "merchant", 10, (lv) => [{ kind: "cart", slots: 10 * lv }]),
+  mastery("axe_mastery", "Maîtrise de la hache", "merchant", 3, ["axe_1h", "axe_2h"]), // Axe Mastery
   {
-    // Mammonite
+    // Mammonite : 1 ◉ par niveau au lieu de 5 (choix de Gauthier) ; l'auto-combat la garde pour les cibles fraîches.
     id: "gold_strike",
     name: "Frappe dorée",
     tree: "merchant",
@@ -1773,8 +1775,9 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     target: "enemy",
     damage: "physical",
     cooldownMs: 2000,
-    needs: (lv) => ({ currency: 5 * lv }),
+    needs: (lv) => ({ currency: lv }),
     effects: (lv) => [{ kind: "damage", type: "physical", pct: 100 + 50 * lv }],
+    note: "L'auto-combat ne la lance que sur un monstre à plus de 30 % de ses PV.",
   },
   {
     // Crazy Uproar (Loud Exclamation)
@@ -1788,21 +1791,44 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     cooldownMs: 5000,
     effects: () => [{ kind: "buff", stat: "str", amount: 4, durationMs: 300_000 }],
   },
-  // Overcharge : sans revente chez nous, des pièces en plus sur les monstres.
-  // Overcharge : les monstres ne lâchent pas de pièces ici ; le bonus porte sur le recyclage (notre « vente »).
-  passive("silver_tongue", "Bagou", "merchant", 10, (lv) => [{ kind: "currencyPct", pct: [2, 5, 7, 9, 11, 13, 15, 18, 21, 24][lv - 1]! }], { bargain: 3 }),
   {
-    // Cart Revolution (sans charrette : selon l'inventaire)
-    id: "satchel_swing",
-    name: "Coup de besace",
+    // Cart Revolution, en feu chez nous (choix de Gauthier) : 150 % + 1 % par emplacement occupé du chariot.
+    id: "ember_wheel",
+    name: "Roue de braise",
     tree: "merchant",
     maxLevel: 1,
     target: "enemy",
-    requires: { pack_mule: 5 },
+    requires: { pushcart: 1 },
+    element: "fire",
     damage: "physical",
     area: { radius: 1.5, center: "target" },
     cooldownMs: 3000,
-    effects: () => [{ kind: "damage", type: "physical", formula: "satchel", hitPct: 100 }, { kind: "knockback", tiles: 2 }],
+    effects: () => [{ kind: "damage", type: "physical", formula: "cart_revolution", element: "fire", hitPct: 100 }, { kind: "knockback", tiles: 2 }],
+  },
+  {
+    // Cart Boost : vitesse de marche, avec le chariot.
+    id: "cart_boost",
+    name: "Élan du chariot",
+    tree: "merchant",
+    maxLevel: 5,
+    target: "self",
+    requires: { pushcart: 5 },
+    range: 0,
+    cooldownMs: 3000,
+    effects: (lv) => [{ kind: "buff", stat: "moveSpeedPct", amount: 5 * lv, durationMs: 60_000 }],
+  },
+  {
+    // Cart Termination : un coup selon le chargement du chariot.
+    id: "cart_charge",
+    name: "Charge du chariot",
+    tree: "merchant",
+    maxLevel: 5,
+    target: "enemy",
+    requires: { ember_wheel: 1 },
+    damage: "physical",
+    cooldownMs: 5000,
+    needs: (lv) => ({ currency: lv }),
+    effects: () => [{ kind: "damage", type: "physical", formula: "cart_termination" }],
   },
 
   // ===== Forgeron (évolution du marchand) =====================================
@@ -1891,7 +1917,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   },
 
   // ===== Alchimiste (évolution du marchand) ===================================
-  mastery("axe_mastery", "Maîtrise de la hache", "alchemist", 3, ["axe_1h", "axe_2h"]), // Axe Mastery
+  // Axe Mastery : passée dans l'arbre du marchand (2.16).
   passive("potion_research", "Science des potions", "alchemist", 10, (lv) => [
     { kind: "potionPct", pct: 5 * lv },
   ]), // Potion Research

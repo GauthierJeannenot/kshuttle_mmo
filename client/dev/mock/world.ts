@@ -182,6 +182,8 @@ export interface Character extends Entity {
   bot: boolean;
   /** Coffre (contrat 2.4). */
   storage: ItemInstance[];
+  /** Chariot (contrat 2.16). */
+  cartItems: ItemInstance[];
   /** Quêtes journalières (le factice ne les remet jamais à zéro). */
   quests: DailyQuest[];
   /** Quêtes prises chez la messagère (contrat 2.6) : les victoires ne comptent qu'ensuite. */
@@ -237,7 +239,8 @@ export class MockWorld {
       level: 1,
       job,
       jobs: { [job]: { level: bot ? 10 : 1, xp: 0 } },
-      skills: { base: {}, evolution: {} },
+      // Marchand du factice : Chariot appris d'office pour essayer le chariot tout de suite (2.16).
+      skills: { base: job === "merchant" ? { pushcart: 1 } : {}, evolution: {} },
       presets: {},
       spawn: { ...SPAWN },
       deadUntil: null,
@@ -272,6 +275,7 @@ export class MockWorld {
       hunts: {},
       bot,
       storage: [],
+      cartItems: [],
       questsTaken: false,
       questAuto: false,
       quests: MONSTER_TYPES.slice(0, DAILY_QUESTS.perDay).map((t, i) => ({
@@ -384,6 +388,7 @@ export class MockWorld {
       currency: c.currency,
       huntCurrency: c.huntCurrency,
       inventorySize: INVENTORY_SIZE,
+      cartSize: this.cartSize(c),
       job: c.job,
       jobLevel: this.jobLevel(c),
       jobXp: c.jobs[c.job]?.xp ?? 0,
@@ -612,6 +617,32 @@ export class MockWorld {
         this.out(c.id, { t: "storage", items: structuredClone(c.storage) });
         break;
       }
+      case "cart_put":
+      case "cart_take": {
+        if (this.isDead(c)) return this.reject(c, msg.t, "dead");
+        if (msg.t === "cart_put" && this.cartSize(c) === 0) return this.reject(c, msg.t, "not_unlocked");
+        const [from, to, size, full] =
+          msg.t === "cart_put"
+            ? ([c.inventory, c.cartItems, this.cartSize(c), "cart_full"] as const)
+            : ([c.cartItems, c.inventory, INVENTORY_SIZE, "inventory_full"] as const);
+        const idx = from.findIndex((i) => i.uid === msg.item);
+        const item = from[idx];
+        if (!item || !Number.isInteger(msg.quantity) || msg.quantity < 1 || msg.quantity > item.quantity) return this.reject(c, msg.t, "invalid_item");
+        const stack = item.kind !== "equipment" ? to.find((i) => i.def === item.def && i.rarity === item.rarity) : undefined;
+        if (!stack && to.length >= size) return this.reject(c, msg.t, full);
+        const whole = msg.quantity === item.quantity;
+        const moved = { ...structuredClone(item), uid: whole ? item.uid : `${item.uid}-${this.tick}`, quantity: msg.quantity };
+        if (whole) from.splice(idx, 1);
+        else item.quantity -= msg.quantity;
+        if (stack) stack.quantity += msg.quantity;
+        else to.push(moved);
+        this.dirtyInventory.add(c.id);
+        this.out(c.id, { t: "cart", items: structuredClone(c.cartItems) });
+        break;
+      }
+      case "forge_ranking":
+        this.out(c.id, { t: "forge_ranking", entries: [{ name: "Eitri", points: 120 }, { name: "Brokkr", points: 75 }], points: 0 });
+        break;
       case "quest_take": {
         if (this.isDead(c)) return this.reject(c, msg.t, "dead");
         if (!this.nearNpc(c, "quests")) return this.reject(c, msg.t, "too_far");
@@ -860,6 +891,7 @@ export class MockWorld {
         s.job = c.job;
         if (c.cast) s.casting = { skill: c.cast.skill, until: this.wallBase + c.cast.until };
         if (c.seated) s.sitting = true;
+        if (this.cartSize(c) > 0) s.cart = true;
       }
       return s;
     }).concat(
@@ -1209,6 +1241,11 @@ export class MockWorld {
   }
 
   /** Niveau appris (l'attaque normale : 1). */
+  /** Taille du chariot (2.16) : 10 par niveau de Chariot. */
+  cartSize(c: Character): number {
+    return 10 * this.learned(c, "pushcart");
+  }
+
   private learned(c: Character, id: string): number {
     if (SKILLS.find((s) => s.id === id)?.basic) return 1;
     return c.skills.base[id] ?? c.skills.evolution[id] ?? 0;

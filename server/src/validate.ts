@@ -62,6 +62,9 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   buy: { required: ["t", "item", "quantity"], optional: [] },
   storage_deposit: { required: ["t", "item", "quantity"], optional: [] },
   storage_withdraw: { required: ["t", "item", "quantity"], optional: [] },
+  cart_put: { required: ["t", "item", "quantity"], optional: [] },
+  cart_take: { required: ["t", "item", "quantity"], optional: [] },
+  forge_ranking: { required: ["t"], optional: [] },
   quest_claim: { required: ["t", "quest"], optional: [] },
   quest_take: { required: ["t"], optional: [] },
   quest_auto: { required: ["t", "enabled"], optional: [] },
@@ -352,7 +355,9 @@ export function parseClientMessage(raw: string): ParseResult {
     }
 
     case "storage_deposit":
-    case "storage_withdraw": {
+    case "storage_withdraw":
+    case "cart_put":
+    case "cart_take": {
       if (!isId(data.item)) return fail("item invalide");
       // La quantité réelle est bornée par la pile, vérifiée par la simulation.
       if (!Number.isInteger(data.quantity) || (data.quantity as number) < 1 || (data.quantity as number) > MAX_STACK_QUANTITY) {
@@ -363,6 +368,9 @@ export function parseClientMessage(raw: string): ParseResult {
 
     case "quest_take":
       return { ok: true, msg: { t: "quest_take" } };
+
+    case "forge_ranking":
+      return { ok: true, msg: { t: "forge_ranking" } };
 
     case "craft": {
       if (!isId(data.recipe)) return fail("recipe invalide");

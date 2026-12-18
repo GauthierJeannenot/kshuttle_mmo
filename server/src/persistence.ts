@@ -55,6 +55,7 @@ import { DEFAULT_JOB } from "./content/progression.ts";
 import { SKILLS_BY_ID, spentPoints, treeOf, treePoints } from "./content/skills.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
+import type { ForgeRankingEntry } from "./forge-ranking.ts";
 
 export interface CharacterRecord {
   id: number;
@@ -76,6 +77,8 @@ export interface CharacterStore {
   /** Personnages dont l'échoppe était ouverte (à remettre en jeu, hors ligne, au démarrage). */
   loadVendors(): Promise<CharacterRecord[]>;
   close(): Promise<void>;
+  /** Classement des forgerons sauvegardé (2.16) : meilleur d'abord, premier arrivé d'abord. Absent = vide. */
+  forgeRanking?(): Promise<ForgeRankingEntry[]>;
 }
 
 export function generateToken(): string {
@@ -104,6 +107,8 @@ export interface ItemRow {
   position: number;
   /** Vrai : objet rangé dans le coffre. */
   in_storage: boolean;
+  /** Vrai : objet rangé dans le chariot (2.16). */
+  in_cart: boolean;
   /** Vrai : objet porté par un build inactif seulement (garde-robe). */
   worn: boolean;
 }
@@ -120,10 +125,14 @@ export function itemsToRows(data: CharacterData): ItemRow[] {
     equipped_slot: null,
     position,
     in_storage: false,
+    in_cart: false,
     worn: false,
   }));
   data.storage.forEach((item, position) =>
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: state(item), equipped_slot: null, position, in_storage: true, worn: false }),
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: state(item), equipped_slot: null, position, in_storage: true, in_cart: false, worn: false }),
+  );
+  data.cart.forEach((item, position) =>
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: item.quantity, stats: state(item), equipped_slot: null, position, in_storage: false, in_cart: true, worn: false }),
   );
   // Un objet porté à plusieurs emplacements (couvre-chef couvrant) : une seule ligne, au premier.
   const seen = new Set<string>();
@@ -131,10 +140,10 @@ export function itemsToRows(data: CharacterData): ItemRow[] {
     const item = data.equipment[slot];
     if (!item || seen.has(item.uid)) continue;
     seen.add(item.uid);
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: state(item), equipped_slot: slot, position: 0, in_storage: false, worn: false });
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: state(item), equipped_slot: slot, position: 0, in_storage: false, in_cart: false, worn: false });
   }
   data.wardrobe.forEach((item, position) =>
-    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: state(item), equipped_slot: null, position, in_storage: false, worn: true }),
+    rows.push({ uid: item.uid, def: item.def, rarity: item.rarity, quantity: 1, stats: state(item), equipped_slot: null, position, in_storage: false, in_cart: false, worn: true }),
   );
   return rows;
 }
@@ -175,8 +184,9 @@ export function parseEquipState(raw: unknown, slotsOfDef: number): EquipState | 
  * Reconstruit inventaire et équipement. Nom, sorte et emplacement viennent de la définition
  * actuelle ; un objet dont la définition a disparu du contenu est ignoré.
  */
-export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | "equipment" | "storage" | "wardrobe"> {
+export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | "equipment" | "storage" | "wardrobe" | "cart"> {
   const inventory: ItemInstance[] = [];
+  const cart: ItemInstance[] = [];
   const wardrobe: ItemInstance[] = [];
   const storage: ItemInstance[] = [];
   const equipment: Partial<Record<EquipSlot, ItemInstance>> = {};
@@ -193,6 +203,8 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
     }
     if (row.in_storage) {
       storage.push(item);
+    } else if (row.in_cart) {
+      cart.push(item);
     } else if (row.worn && def.kind === "equipment") {
       wardrobe.push(item);
     } else if (row.equipped_slot && def.kind === "equipment") {
@@ -208,7 +220,7 @@ export function rowsToItems(rows: ItemRow[]): Pick<CharacterData, "inventory" | 
       inventory.push(item);
     }
   }
-  return { inventory, equipment, storage, wardrobe };
+  return { inventory, equipment, storage, wardrobe, cart };
 }
 
 function isJob(v: unknown): v is Job {
@@ -382,12 +394,14 @@ interface CharacterRow {
   auto_config: Partial<AutoCombatConfig> | null;
   hunts: Record<string, HuntProgress> | null;
   quests: unknown;
+  /** Classement des forgerons (2.16). */
+  forge_points: number;
   /** Échoppe ouverte (2.17), NULL = fermée. */
   vending: unknown;
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, build, presets, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, vending";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending";
 
 /** Relit une échoppe sauvegardée ; ne garde que les lignes dont l'objet est encore dans l'inventaire. */
 export function parseVending(raw: unknown, inventory: readonly ItemInstance[]): StoredVending | undefined {
@@ -447,6 +461,7 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     autoCombat: { enabled: row.auto_enabled, config: autoConfig },
     hunts: parseHunts(row.hunts),
     quests: parseQuests(row.quests),
+    forgePoints: Math.max(0, Number(row.forge_points) || 0),
     ...items,
   };
   const vending = parseVending(row.vending, data.inventory);
@@ -511,7 +526,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
     const row = res.rows[0];
     if (!row) return null;
     const items = await this.pool.query<ItemRow>(
-      "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn FROM items WHERE character_id = $1",
+      "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage, in_cart, worn FROM items WHERE character_id = $1",
       [row.id],
     );
     return { id: Number(row.id), name: row.name, data: rowToData(row, items.rows) };
@@ -736,7 +751,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
     const out: CharacterRecord[] = [];
     for (const row of res.rows) {
       const items = await this.pool.query<ItemRow>(
-        "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn FROM items WHERE character_id = $1",
+        "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage, in_cart, worn FROM items WHERE character_id = $1",
         [row.id],
       );
       out.push({ id: Number(row.id), name: row.name, data: rowToData(row, items.rows) });
@@ -751,7 +766,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
       `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
          allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
          auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
-         jobs = $19, skills = $20, vending = $21, updated_at = now()
+         jobs = $19, skills = $20, forge_points = $21, vending = $22, updated_at = now()
        WHERE id = $1`,
       [
         id,
@@ -774,19 +789,27 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
         JSON.stringify(data.presets),
         JSON.stringify(data.jobs),
         JSON.stringify(data.skills),
+        data.forgePoints,
         data.vending ? JSON.stringify(data.vending) : null,
       ],
     );
     const rows = itemsToRows(data);
     if (rows.length > 0) {
       await client.query(
-        `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn)
-         SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage, x.worn
+        `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage, in_cart, worn)
+         SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage, x.in_cart, x.worn
          FROM jsonb_to_recordset($2::jsonb)
-           AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean, worn boolean)`,
+           AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean, in_cart boolean, worn boolean)`,
         [id, JSON.stringify(rows)],
       );
     }
+  }
+
+  async forgeRanking(): Promise<ForgeRankingEntry[]> {
+    const res = await this.pool.query<{ name: string; forge_points: number }>(
+      "SELECT name, forge_points FROM characters WHERE forge_points > 0 ORDER BY forge_points DESC, updated_at ASC, id ASC",
+    );
+    return res.rows.map((r: { name: string; forge_points: number }) => ({ name: r.name, points: Number(r.forge_points) }));
   }
 
   async close(): Promise<void> {
