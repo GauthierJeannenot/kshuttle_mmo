@@ -18,6 +18,8 @@ import {
   SUPPORT_SKILL_SLOTS,
   BASE_CLASSES,
   ELEMENTS,
+  HOMUN_SPECIES,
+  type HomunSpecies,
   EVOLUTIONS,
   JOBS,
   LIMITS,
@@ -65,6 +67,9 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   cart_put: { required: ["t", "item", "quantity"], optional: [] },
   cart_take: { required: ["t", "item", "quantity"], optional: [] },
   forge_ranking: { required: ["t"], optional: [] },
+  homun_create: { required: ["t", "species"], optional: [] },
+  homun_learn: { required: ["t", "skill"], optional: [] },
+  homun_evolve: { required: ["t"], optional: [] },
   quest_claim: { required: ["t", "quest"], optional: [] },
   quest_take: { required: ["t"], optional: [] },
   quest_auto: { required: ["t", "enabled"], optional: [] },
@@ -374,6 +379,15 @@ export function parseClientMessage(raw: string): ParseResult {
 
     case "forge_ranking":
       return { ok: true, msg: { t: "forge_ranking" } };
+
+    case "homun_create":
+      if (!(HOMUN_SPECIES as readonly unknown[]).includes(data.species)) return fail("species inconnue");
+      return { ok: true, msg: { t: "homun_create", species: data.species as HomunSpecies } };
+    case "homun_learn":
+      if (!isId(data.skill)) return fail("skill invalide");
+      return { ok: true, msg: { t: "homun_learn", skill: data.skill } };
+    case "homun_evolve":
+      return { ok: true, msg: { t: "homun_evolve" } };
 
     case "craft": {
       if (!isId(data.recipe)) return fail("recipe invalide");

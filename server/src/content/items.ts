@@ -10,7 +10,7 @@
  * Valeur de référence (`value`) : prix de Ragnarok ÷ 20 (1 ◉ ≈ 20 zénys) ; le recyclage en rend la moitié.
  */
 
-import { JOB_WEAPONS, JOBS, type Element, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type StatusAilment, type WeaponType } from "../../../shared/protocol.ts";
+import { HOMUNCULUS, JOB_WEAPONS, JOBS, type Element, type HomunSpecies, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type StatusAilment, type WeaponType } from "../../../shared/protocol.ts";
 
 interface BaseDef {
   id: ItemDefId;
@@ -96,6 +96,8 @@ export interface ConsumableDef extends BaseDef {
   buff?: { group: "aspd"; stat: StatKey; amount: number; durationMs: number };
   /** Huile d'arme de l'Alchimiste (2.19) : élément de l'arme pour la durée (une seule huile à la fois). */
   oil?: { element: Element; durationMs: number };
+  /** Aliment d'homoncule de cette espèce (2.21) : mangé seul depuis le sac, ou donné à la main. */
+  homunFood?: HomunSpecies;
 }
 
 export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
@@ -119,6 +121,7 @@ export function consumableDescription(def: ConsumableDef): string {
   const parts: string[] = [];
   if (def.heal > 0) parts.push(`Rend ${def.heal} PV en ${POTION_HEAL_MS / 1000} s.`);
   if (def.cures?.length) parts.push(`Soigne : ${def.cures.map((a) => CURE_NAMES[a]).join(", ")}.`);
+  if (def.homunFood) return `Aliment de ${HOMUNCULUS.names[def.homunFood][0]} : rend ${HOMUNCULUS.feedAmount} de faim et ${HOMUNCULUS.intimacyPerFeed} d'intimité. Il le mange seul quand il a faim.`;
   if (def.buff) {
     return `Vitesse d'attaque +${def.buff.amount} % pendant ${def.buff.durationMs / 60_000} min (une seule potion de vitesse à la fois, cumulable avec les compétences ; perdue à la mort).${level}`;
   }
@@ -220,6 +223,8 @@ export const ITEMS: ItemDef[] = [
   { id: "boss_core_z1", name: "Cœur de la Forêt de fer", kind: "material", rarity: "epic", value: 500 },
   { id: "boss_core_z2", name: "Croc de Hati", kind: "material", rarity: "epic", value: 1000 },
   { id: "boss_core_z3", name: "Enclume de Brokkr", kind: "material", rarity: "epic", value: 2000 },
+  // Évolution de l'homoncule (2.21) : forgée avec un composant de chaque boss.
+  { id: "awakening_stone", name: "Pierre d'éveil", kind: "material", rarity: "legendary", value: 5000 },
 
   // --- Armes (Ragnarok : ATK d'arme, niveau d'arme, niveau requis) -----------
   // Armes de niveau 1 : niveau requis ramené à 1 (Ragnarok : 2 à 4, mais on y joue d'abord en novice ;
@@ -309,6 +314,11 @@ export const ITEMS: ItemDef[] = [
   { id: "sage_infusion", name: "Infusion de sauge", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 2, cures: ["poison", "silence", "blind", "confusion"] }, // Green Potion
   { id: "urd_water", name: "Eau de la source d'Urd", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["curse"] }, // Holy Water
   { id: "eir_elixir", name: "Élixir d'Eir", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 25, cures: ["poison", "silence", "blind", "confusion", "curse"] }, // Panacea
+  // Aliments d'homoncule (2.21), un par espèce (Ragnarok : Pet Food, Zargon, Garlet, Scell), en boutique.
+  { id: "honeycomb", name: "Rayon de miel", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 6, homunFood: "eir" },
+  { id: "clay_loaf", name: "Pain d'argile", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 6, homunFood: "mokkur" },
+  { id: "rowan_berries", name: "Baies de sorbier", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 6, homunFood: "hrafn" },
+  { id: "peat_ember", name: "Braise de tourbe", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 6, homunFood: "glod" },
   // Potions de renfort de l'Alchimiste (2.19), fabriquées seulement (recettes de Préparation), pas en boutique.
   { id: "vigor_draught", name: "Breuvage de vivacité", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 30, buff: { group: "aspd", stat: "aspdPct", amount: 10, durationMs: 1_800_000 } }, // Concentration Potion
   { id: "fury_draught", name: "Breuvage de fougue", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 20, value: 80, buff: { group: "aspd", stat: "aspdPct", amount: 15, durationMs: 1_800_000 } }, // Awakening Potion

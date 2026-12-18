@@ -1,5 +1,16 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.19 (`PROTOCOL_VERSION` 21).
+ * Contrat de protocole client <-> serveur — version 2.21 (`PROTOCOL_VERSION` 23).
+ *
+ * Nouveautés de la 2.21 : homoncule de l'Alchimiste, complet comme dans Ragnarok (choix de Gauthier, 18/12/2026).
+ * Quatre espèces (`HomunSpecies`), choisies par `homun_create` (en changer = repartir du niveau 1) ; appelé et
+ * renvoyé par la compétence Appel de l'homoncule, ramené à la vie par Résurrection de l'homoncule (l'auto-combat
+ * la lance seul). Il a ses PV, son niveau et son XP (`HOMUNCULUS.xpSharePct` % de l'XP de base de son maître en
+ * plus), sa faim (il mange seul l'aliment de son espèce, acheté en boutique ; affamé, il perd de l'intimité, sans
+ * jamais s'enfuir) et son intimité (perte à chaque mort). Points de compétence répartis à la main (`homun_learn`),
+ * compétences lancées seules par l'homoncule (`welcome.homunSkills`). Évolution (`homun_evolve`) à l'intimité
+ * `HOMUNCULUS.evolveIntimacy` avec une Pierre d'éveil (recette : un composant de chaque boss). Visible comme
+ * compagnon (`companionType` `"homunculus"`, `EntityState.homun`), les monstres peuvent le frapper ;
+ * état complet dans `SelfState.homun`. Le golem d'argile disparaît.
  *
  * Nouveautés de la 2.19 : potions de renfort de l'alchimiste (choix de Gauthier, 18/12/2026). Certaines recettes
  * donnent un consommable et exigent une compétence de la classe active (`Recipe.requires`, compétence
@@ -132,7 +143,51 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 23;
+
+/** Espèces d'homoncule (2.21) : soigneur (Lif), tank (Amistr), attaque rapide (Filir), mage (Vanilmirth). */
+export const HOMUN_SPECIES = ["eir", "mokkur", "hrafn", "glod"] as const;
+export type HomunSpecies = (typeof HOMUN_SPECIES)[number];
+
+/** Règles de l'homoncule (2.21). Intimité de 0 à `intimacyMax`, faim de 0 à `hungerMax`. */
+export const HOMUNCULUS = {
+  /** Noms de l'espèce : forme de base, forme évoluée. */
+  names: {
+    eir: ["Eirling", "Eirvættr"],
+    mokkur: ["Mökkurkálfi", "Leirjötunn"],
+    hrafn: ["Hrafnling", "Hrafnstormr"],
+    glod: ["Glóðling", "Surtling"],
+  } as Record<HomunSpecies, readonly [string, string]>,
+  /** Aliment de chaque espèce (boutique). */
+  food: { eir: "honeycomb", mokkur: "clay_loaf", hrafn: "rowan_berries", glod: "peat_ember" } as Record<HomunSpecies, ItemDefId>,
+  maxLevel: 99,
+  /** Part de l'XP de base gagnée par le maître que l'homoncule reçoit en plus, en %. */
+  xpSharePct: 10,
+  hungerMax: 100,
+  /** Faim perdue par minute de jeu (Ragnarok : 1 par minute). */
+  hungerPerMinute: 1,
+  /** Il mange seul (un aliment du sac) quand sa faim tombe à ce seuil ou en dessous. */
+  feedBelow: 25,
+  /** Faim rendue par un aliment. */
+  feedAmount: 50,
+  intimacyMax: 1000,
+  /** Intimité d'un homoncule nouveau-né. */
+  intimacyStart: 250,
+  /** Intimité gagnée à chaque repas. */
+  intimacyPerFeed: 20,
+  /** Intimité perdue par minute à faim 0 (sans aliment dans le sac). */
+  intimacyStarvingPerMinute: 5,
+  /** Intimité perdue à chaque mort. */
+  intimacyPerDeath: 50,
+  /** Intimité exigée pour évoluer (et pour l'ultime). */
+  evolveIntimacy: 910,
+  /** Objet consommé par l'évolution. */
+  evolveItem: "awakening_stone" as ItemDefId,
+  /** Un point de compétence tous les `skillPointEvery` niveaux (Ragnarok). */
+  skillPointEvery: 3,
+  /** Distance au-delà de laquelle il rejoint son maître d'un bond, en tuiles. */
+  leash: 12,
+} as const;
 
 /** Portée du lancer d'une potion de renfort sur un autre joueur (2.19, Lancer de potion), en tuiles. */
 export const POTION_THROW_RANGE = 6;
@@ -595,7 +650,7 @@ export const SUPPORT_SKILL_SLOTS = 5;
 export const BASIC_ATTACK: SkillId = "attack";
 
 /** Types de compagnon (`EntityState.companionType`) : golem d'argile et plante carnivore de l'Alchimiste. */
-export type CompanionType = "clay_golem" | "carnivorous_sprout";
+export type CompanionType = "carnivorous_sprout" | "homunculus";
 
 /**
  * Effets d'état (contrat 2.12), repris de Ragnarok pre-renewal. Chances et durées réduites par les attributs de la
@@ -694,6 +749,8 @@ export interface EntityState {
   /** Compagnons seulement : joueur qui l'a invoqué, et type. */
   owner?: EntityId;
   companionType?: CompanionType;
+  /** Homoncule seulement (2.21) : espèce et forme. */
+  homun?: { species: HomunSpecies; evolved: boolean };
   /**
    * Monstres seulement : affaiblissements en cours (absent = aucun). Une compétence relancée sur
    * le même monstre remplace son affaiblissement précédent.
@@ -1373,6 +1430,47 @@ export interface SelfState {
    * (le reste : refus `vending`, `move` ignoré). Les objets en vente restent dans l'inventaire.
    */
   vending?: VendingState;
+  /** Homoncule de l'Alchimiste (2.21), absent tant qu'aucun n'a été créé ; gardé en changeant de classe. */
+  homun?: HomunState;
+}
+
+/** Compétence d'homoncule (2.21, `welcome.homunSkills`) : lancée seule par l'homoncule qui l'a apprise. */
+export interface HomunSkillInfo {
+  id: string;
+  name: string;
+  species: HomunSpecies;
+  maxLevel: number;
+  /** Compétence exigée avant (même espèce). */
+  requires?: { skill: string; level: number };
+  /** Ultime : forme évoluée et `HOMUNCULUS.evolveIntimacy` exigées. */
+  ultimate?: true;
+  /** Texte chiffré, un par niveau. */
+  levels: string[];
+}
+
+/** État de son homoncule (2.21). */
+export interface HomunState {
+  species: HomunSpecies;
+  /** Nom de la forme actuelle (`HOMUNCULUS.names`). */
+  name: string;
+  evolved: boolean;
+  level: number;
+  xp: number;
+  /** XP pour le niveau suivant (0 au niveau maximal). */
+  xpToNext: number;
+  hp: number;
+  maxHp: number;
+  /** Mort : attend Résurrection de l'homoncule. */
+  dead: boolean;
+  /** Présent dans le monde (appelé). */
+  summoned: boolean;
+  hunger: number;
+  intimacy: number;
+  /** Points de compétence non dépensés. */
+  skillPoints: number;
+  skills: Record<string, number>;
+  /** Stats de l'homoncule (méthodes de Ragnarok pour les homoncules, croissance moyenne). */
+  stats: { str: number; agi: number; vit: number; int: number; dex: number; luk: number; atk: number; matk: number; def: number; mdef: number; hit: number; flee: number; attackDelayMs: number };
 }
 
 export interface ActiveBuff {
@@ -1563,6 +1661,14 @@ export type ClientMessage =
   /** Demander le classement des forgerons (2.16) : réponse `forge_ranking`. */
   | { t: "forge_ranking" }
   /**
+   * Homoncule (2.21), Alchimiste avec Appel de l'homoncule seulement (sinon `not_unlocked`) : `homun_create` crée
+   * (ou remplace, en repartant du niveau 1) son homoncule de cette espèce, hors combat ; `homun_learn` dépense un
+   * point de compétence ; `homun_evolve` le fait évoluer (intimité, Pierre d'éveil consommée, sinon `conditions`).
+   */
+  | { t: "homun_create"; species: HomunSpecies }
+  | { t: "homun_learn"; skill: string }
+  | { t: "homun_evolve" }
+  /**
    * Rendre une quête terminée, à `NPC.range` au plus du donneur de quêtes.
    * Refus : `too_far`, `quest_not_done` (inconnue, pas finie ou déjà rendue), `inventory_full`, `dead`.
    */
@@ -1700,6 +1806,8 @@ export type ServerMessage =
       storageSize: number;
       /** Recettes de fabrication. */
       recipes: Recipe[];
+      /** Compétences des homoncules, toutes espèces (2.21). */
+      homunSkills: HomunSkillInfo[];
     }
   /**
    * Instantané complet de la zone. `ackSeq` = `seq` du dernier `move` APPLIQUÉ par un tick

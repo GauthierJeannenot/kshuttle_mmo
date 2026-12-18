@@ -359,14 +359,20 @@ describe("effets des compétences", () => {
     assert.equal(world.selfState(p, 0).job, "archer");
   });
 
-  it("compagnon : le golem d'argile apparaît sur la carte, rattaché à son maître", () => {
+  it("compagnon : l'homoncule (2.21) apparaît sur la carte, rattaché à son maître", () => {
     const { world, p } = setup("alchemist", { mokkurkalfi_call: 1 });
+    // Sans homoncule créé : Appel refusé.
+    assert.equal(world.useSkill(p.id, "mokkurkalfi_call", null), "conditions");
+    assert.equal(world.homunCreate(p.id, "hrafn"), "ok");
+    const homun = world.snapshot().find((e) => e.kind === "companion");
+    assert.ok(homun, "homoncule visible");
+    assert.equal(homun.owner, p.id);
+    assert.equal(homun.companionType, "homunculus");
+    assert.deepEqual(homun.homun, { species: "hrafn", evolved: false });
+    // Appel : le renvoie, puis le rappelle.
     assert.equal(world.useSkill(p.id, "mokkurkalfi_call", null), "ok");
     finishCast(world, p);
-    const golem = world.snapshot().find((e) => e.kind === "companion");
-    assert.ok(golem, "golem visible");
-    assert.equal(golem.owner, p.id);
-    assert.equal(golem.companionType, "clay_golem");
+    assert.equal(world.snapshot().filter((e) => e.kind === "companion").length, 0);
   });
 
   it("le gardien en auto va au contact et utilise sa compétence apprise", () => {

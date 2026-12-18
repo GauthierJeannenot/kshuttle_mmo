@@ -2029,20 +2029,32 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     ],
   },
   {
-    // Bioethics + Call Homunculus
+    // Bioethics + Call Homunculus (2.21 : homoncule complet ; l'identifiant du golem d'argile est gardé)
     id: "mokkurkalfi_call",
-    name: "Appel de Mökkurkálfi",
+    name: "Appel de l'homoncule",
     tree: "alchemist",
     maxLevel: 1,
     target: "self",
     range: 0,
-    castMs: 2000,
-    cooldownMs: 30_000,
-    afterCastMs: 1000,
-    effects: () => [{ kind: "summon", companion: "clay_golem", durationMs: 3_600_000 }],
-    note: "Le golem vous suit et frappe votre cible (10 + 3 × niveau de dégâts) ; il disparaît à votre mort ou en changeant de zone.",
+    castMs: 1000,
+    cooldownMs: 3000,
+    afterCastMs: 500,
+    effects: () => [{ kind: "homun_call" }],
+    note: "Quatre espèces au choix (fenêtre Homoncule). Il vous suit, frappe votre cible et lance seul ses compétences.",
   },
-  // Resurrect Homunculus : chez nous le golem n'est jamais visé, le remodelage le rend plus fort.
-  passive("mokkurkalfi_mend", "Remodelage", "alchemist", 5, (lv) => [{ kind: "companionPct", pct: 10 * lv }], { mokkurkalfi_call: 1 }),
+  {
+    // Resurrect Homunculus (l'identifiant de l'ancien Remodelage est gardé)
+    id: "mokkurkalfi_mend",
+    name: "Résurrection de l'homoncule",
+    tree: "alchemist",
+    maxLevel: 5,
+    target: "self",
+    requires: { mokkurkalfi_call: 1 },
+    range: 0,
+    castMs: 2000,
+    cooldownMs: 5000,
+    afterCastMs: 1000,
+    effects: (lv) => [{ kind: "homun_revive", hpPct: 20 * lv }],
+  },
 ];
 

@@ -5,6 +5,7 @@
  * Aucune dépendance au réseau ni à la simulation : tout est testable directement.
  */
 
+import type { HomunData } from "./homunculus.ts";
 import { randomUUID } from "node:crypto";
 import type {
   Attribute,
@@ -84,6 +85,8 @@ export interface CharacterData {
   cart: ItemInstance[];
   /** Points au classement des forgerons (2.16, `FORGE_RANKING`). */
   forgePoints: number;
+  /** Homoncule de l'Alchimiste (2.21), absent tant qu'aucun n'a été créé. */
+  homun?: HomunData;
   /** Quêtes journalières du jour `day` (voir `quests.ts`). */
   quests: StoredQuests;
   /** Échoppe ouverte (contrat 2.17), absente = fermée. Sauvegardée pour les échoppes hors ligne. */

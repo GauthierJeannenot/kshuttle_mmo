@@ -207,6 +207,15 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX characters_vending_idx ON characters ((vending IS NOT NULL)) WHERE vending IS NOT NULL;
     `,
   },
+  {
+    version: 13,
+    name: "homoncule de l'alchimiste",
+    // Contrat 2.21 (choix de Gauthier, 18/12/2026) : homoncule (espèce, niveau, XP, PV, faim, intimité,
+    // compétences), NULL = aucun.
+    sql: `
+      ALTER TABLE characters ADD COLUMN homun JSONB;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

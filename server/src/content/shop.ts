@@ -23,6 +23,11 @@ export const SHOP: ShopEntry[] = [
   { item: "sage_infusion", price: 2 },
   { item: "urd_water", price: 1 },
   { item: "eir_elixir", price: 25 },
+  // Aliments d'homoncule (2.21).
+  { item: "honeycomb", price: 6 },
+  { item: "clay_loaf", price: 6 },
+  { item: "rowan_berries", price: 6 },
+  { item: "peat_ember", price: 6 },
 ];
 
 export const SHOP_BY_ITEM: ReadonlyMap<ItemDefId, ShopEntry> = new Map(SHOP.map((e) => [e.item, e]));
