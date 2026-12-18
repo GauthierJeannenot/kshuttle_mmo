@@ -387,7 +387,7 @@ describe("attribution, XP et butin", () => {
     const xp = p.data.xp;
     world.useSkill(p.id, "ash_arrow", wight.id);
     wight.hp = 1;
-    ticks(world, 40); // délai d'ASPD
+    ticks(world, 20 * 10); // recharge de la Flèche de frêne (9 s)
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     const gained = p.data.xp - xp;
     assert.ok(gained > 0 && gained < MONSTER_TYPES_BY_ID.get("moss_wight")!.xp);

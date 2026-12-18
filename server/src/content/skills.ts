@@ -664,6 +664,22 @@ function describeLevel(s: SkillSource, lv: number, def: SkillLevelDef): string {
 // Registre
 // ---------------------------------------------------------------------------
 
+/**
+ * Recharge minimale des coups physiques sans incantation, en ms par 100 % d'ATK infligés (tous coups compris).
+ * Sans PM (choix du 16/12/2026), rien ne bornait plus les gros coups de Ragnarok (Bash 400 % toutes les 2 s) ;
+ * cette recharge joue le rôle des PM (choix de Gauthier du 18/12/2026 : rallonger les recharges, règle des 60 %).
+ * Les sorts restent bornés par leur incantation.
+ */
+export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
+
+/** Part d'ATK totale d'un niveau de compétence physique sans incantation (0 sinon). */
+function physicalBurstPct(effects: SkillEffect[], castMs: number): number {
+  if (castMs > 0) return 0;
+  let pct = 0;
+  for (const e of effects) if (e.kind === "damage" && e.type === "physical") pct += (e.pct ?? 100) * (e.hits ?? 1);
+  return pct;
+}
+
 function buildSkill(s: SkillSource): SkillDef {
   const levels: SkillLevelDef[] = [];
   for (let lv = 1; lv <= s.maxLevel; lv++) {
@@ -678,6 +694,7 @@ function buildSkill(s: SkillSource): SkillDef {
       passives: s.passives?.(lv) ?? [],
       needs: at(s.needs, lv, {}),
     };
+    if (!s.basic) def.cooldownMs = Math.max(def.cooldownMs, Math.round((physicalBurstPct(def.effects, def.castMs) / 100) * PHYSICAL_COOLDOWN_PER_100_PCT));
     const area = at(s.area, lv, undefined);
     if (area) def.area = area;
     def.description = describeLevel(s, lv, def);

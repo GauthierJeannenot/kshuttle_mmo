@@ -172,7 +172,7 @@ describe("partage d'une victoire en groupe", () => {
       kill();
       wight.respawnAt = null;
       wight.hp = wight.maxHp;
-      for (let t = 0; t < 60; t++) world.step();
+      for (let t = 0; t < 20 * 10; t++) world.step(); // recharge de la Flèche de frêne (9 s)
     }
     const loot = world.drainOutbox().filter((o) => o.msg.t === "loot");
     const total = loot.reduce((n, o) => n + o.msg.items.length, 0);

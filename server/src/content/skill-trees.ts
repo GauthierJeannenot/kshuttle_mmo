@@ -63,8 +63,8 @@ function bolt(id: string, name: string, element: "fire" | "water" | "wind" | "ea
     element,
     damage: "magic",
     range: SPELL_RANGE,
-    castMs: (lv) => 700 * lv,
-    afterCastMs: (lv) => 800 + 200 * lv,
+    castMs: (lv) => 400 * lv,
+    afterCastMs: (lv) => 500 + 100 * lv,
     cooldownMs: 1000,
     effects: (lv) => [{ kind: "damage", type: "magic", hits: lv, element }],
   };
@@ -135,7 +135,8 @@ function doubleStrafe(id: string, name: string, tree: SkillSource["tree"]): Skil
     target: "enemy",
     damage: "physical",
     range: BOW_RANGE,
-    cooldownMs: 2000,
+    // Règle des 60 % (18/12/2026) : l'archer, le plus rapide, tire sa Flèche de frêne toutes les 9 s.
+    cooldownMs: 9000,
     needs: { weapons: BOW },
     effects: (lv) => [{ kind: "damage", type: "physical", hits: 2, pct: 100 + 10 * lv }],
   };
@@ -531,7 +532,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     damage: "physical",
     range: BOW_RANGE,
     area: { radius: 1, center: "target" },
-    cooldownMs: 2500,
+    cooldownMs: 5000,
     needs: { weapons: BOW },
     effects: (lv) => [{ kind: "damage", type: "physical", pct: 75 + 5 * lv }, { kind: "knockback", tiles: 2 }],
   },
@@ -984,8 +985,9 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     cooldownMs: 2000,
     afterCastMs: 1000,
     effects: (lv) => [
-      { kind: "buff", stat: "agi", amount: 2 + lv, durationMs: 40_000 + 20_000 * lv },
+      { kind: "buff", stat: "agi", amount: 2 + 2 * lv, durationMs: 40_000 + 20_000 * lv },
       { kind: "buff", stat: "moveSpeedPct", amount: 25, durationMs: 40_000 + 20_000 * lv },
+      { kind: "buff", stat: "aspdPct", amount: 3 * lv, durationMs: 40_000 + 20_000 * lv },
     ],
   },
   {
@@ -1029,9 +1031,9 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     cooldownMs: 2000,
     afterCastMs: 1000,
     effects: (lv) => [
-      { kind: "buff", stat: "str", amount: lv, durationMs: 40_000 + 20_000 * lv },
-      { kind: "buff", stat: "int", amount: lv, durationMs: 40_000 + 20_000 * lv },
-      { kind: "buff", stat: "dex", amount: lv, durationMs: 40_000 + 20_000 * lv },
+      { kind: "buff", stat: "str", amount: 2 * lv, durationMs: 40_000 + 20_000 * lv },
+      { kind: "buff", stat: "int", amount: 2 * lv, durationMs: 40_000 + 20_000 * lv },
+      { kind: "buff", stat: "dex", amount: 2 * lv, durationMs: 40_000 + 20_000 * lv },
     ],
   },
   {

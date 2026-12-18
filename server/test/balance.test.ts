@@ -25,29 +25,36 @@ import { runBot } from "./sim-helpers.ts";
 describe("équilibrage du combat (stats de Ragnarok)", () => {
   const stages = [
     { zone: "jarnvidr", jobs: BASE_CLASSES as readonly Job[], from: 1, to: 10, gear: null, minutes: 110, maxDeaths: 5 },
-    { zone: "hrimheidr", jobs: BASE_CLASSES as readonly Job[], from: 10, to: 20, gear: TIER2_GEAR, minutes: 140, maxDeaths: 15 },
+    { zone: "hrimheidr", jobs: BASE_CLASSES as readonly Job[], from: 10, to: 20, gear: TIER2_GEAR, minutes: 150, maxDeaths: 15 },
     { zone: "nidafjoll", jobs: EVOLUTIONS as readonly Job[], from: 20, to: 30, gear: TIER3_GEAR, minutes: 150, maxDeaths: 30 },
   ] as const;
-  /** Exceptions mesurées (graine 7, morts) : lanceurs et chasseurs fragiles face aux Dvergar et aux Trolls. */
+  /** Exceptions mesurées (graine 7, morts) : lanceurs et chasseurs fragiles face aux Dvergar agressifs. */
   const deathAllowance: Record<string, number> = {
-    "hrimheidr/merchant": 35,
-    "nidafjoll/hunter": 50,
-    "nidafjoll/skald": 170,
-    "nidafjoll/runecaster": 310,
-    "nidafjoll/vitki": 290,
-    "nidafjoll/shadowblade": 60,
+    "hrimheidr/archer": 25,
+    "hrimheidr/merchant": 30,
+    "nidafjoll/hunter": 125,
+    "nidafjoll/skald": 375,
+    "nidafjoll/runecaster": 210,
+    "nidafjoll/vitki": 220,
+    "nidafjoll/shadowblade": 100,
+    "nidafjoll/vargr": 75,
   };
-  /** Temps imparti (min) des classes lentes, mesuré graine 7 : à resserrer avec la règle des 60 % de la meilleure. */
+  /** Temps imparti (min) des classes lentes, mesuré graine 7 (+25 % environ). Évolutions : 60 % pas encore tenus. */
   const minutesAllowance: Record<string, number> = {
-    "jarnvidr/mage": 190,
-    "jarnvidr/support": 150,
-    "hrimheidr/mage": 300,
-    "hrimheidr/support": 300,
+    "jarnvidr/mage": 135,
+    "jarnvidr/support": 120,
+    "jarnvidr/merchant": 120,
+    "hrimheidr/guardian": 200,
+    "hrimheidr/mage": 170,
+    "hrimheidr/support": 190,
     "hrimheidr/merchant": 230,
-    "nidafjoll/skald": 220,
-    "nidafjoll/runecaster": 500,
-    "nidafjoll/vitki": 520,
-    "nidafjoll/valkyrie": 430,
+    "nidafjoll/hunter": 220,
+    "nidafjoll/skald": 390,
+    "nidafjoll/runecaster": 280,
+    "nidafjoll/vitki": 340,
+    "nidafjoll/valkyrie": 230,
+    "nidafjoll/shadowblade": 195,
+    "nidafjoll/vargr": 210,
   };
   /**
    * Classe de groupe (contrat 2.11) : comme le prêtre de Ragnarok, la Völva n'a qu'un sort d'attaque (Étincelle de
@@ -73,4 +80,22 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
       });
     }
   }
+});
+
+/**
+ * Règle des 60 % (choix de Gauthier du 18/12/2026) : du niveau 1 au niveau 20, chaque classe de départ met au plus
+ * 1/0,6 fois le temps de la plus rapide, en auto-combat seul (graine 7).
+ */
+describe("règle des 60 % : classes de départ, niveau 1 → 20", () => {
+  it("chaque classe de départ va au moins à 60 % du rythme de la plus rapide", () => {
+    const minutes = new Map<Job, number>();
+    for (const job of BASE_CLASSES) {
+      const a = runBot(job, 300, { stopAtLevel: 10, seed: 7 });
+      const b = runBot(job, 400, { zone: "hrimheidr", startLevel: 10, gear: gearFor(TIER2_GEAR, job), stopAtLevel: 20, seed: 7 });
+      assert.ok(a.levelTimes.has(10) && b.levelTimes.has(20), `${job} n'atteint pas le niveau 20`);
+      minutes.set(job, (a.levelTimes.get(10)! + b.levelTimes.get(20)!) / 60);
+    }
+    const best = Math.min(...minutes.values());
+    for (const [job, m] of minutes) assert.ok(best / m >= 0.6, `${job} : ${Math.round(m)} min contre ${Math.round(best)} min (${Math.round((best / m) * 100)} %)`);
+  });
 });

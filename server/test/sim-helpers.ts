@@ -55,6 +55,16 @@ export function targetsForLevel(level: number, zone: ZoneId = "jarnvidr"): Monst
   return [types.reduce((a, b) => (b.level < a.level ? b : a)).id];
 }
 
+/** Morts sur un même type de monstre, à un même niveau, après lesquelles le bot cesse de le chasser. */
+export const BOT_AVOID_AFTER_DEATHS = 2;
+
+/** Cibles du bot sans les types qui l'ont trop tué (au moins une cible gardée : la plus faible). */
+export function avoidTypes(targets: MonsterTypeId[], deathsBy: ReadonlyMap<MonsterTypeId, number>): MonsterTypeId[] {
+  const kept = targets.filter((t) => (deathsBy.get(t) ?? 0) < BOT_AVOID_AFTER_DEATHS);
+  if (kept.length > 0) return kept;
+  return [targets.reduce((a, b) => (MONSTER_TYPES_BY_ID.get(b)!.level < MONSTER_TYPES_BY_ID.get(a)!.level ? b : a))];
+}
+
 /** Potions emportées par le bot (stock large, achetées en ville par un vrai joueur) et seuil de la potion automatique. */
 const BOT_POTIONS: ItemDefId[] = ["mead_sip", "mead_horn", "heidrun_mead"];
 const BOT_POTION_BELOW_PCT = 40;
@@ -294,8 +304,11 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   const stopAt = opts.stopAtLevel ?? 10;
   const run: BotRun = { levelTimes: new Map(), deaths: 0, kills: 0, loot: 0, finalLevel: startLevel };
   const ticks = minutes * 60 * 20;
+  // Comme un vrai joueur, le bot évite un type de monstre qui l'a tué `BOT_AVOID_AFTER_DEATHS` fois à ce niveau
+  // (il le retire de ses cibles jusqu'au niveau suivant ; un monstre agressif peut encore l'attaquer).
+  const deathsBy = new Map<MonsterTypeId, number>();
   for (let i = 0; i < ticks; i++) {
-    const t = targetsForLevel(p.data.level, zone.info.id);
+    const t = avoidTypes(targetsForLevel(p.data.level, zone.info.id), deathsBy);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
       world.setAutoConfig(p.id, { ...botBars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
@@ -315,7 +328,12 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
         for (const id of botLearn(copy)) world.learn(p.id, id);
         world.setAutoConfig(p.id, { ...p.data.autoCombat.config, ...botBars(p.data) });
       }
-      if (ev.kind === "death" && ev.target === p.id) run.deaths++;
+      if (ev.kind === "death" && ev.target === p.id) {
+        run.deaths++;
+        const killer = ev.source ? world.allMonsters().find((m) => m.id === ev.source)?.type.id : undefined;
+        if (killer) deathsBy.set(killer, (deathsBy.get(killer) ?? 0) + 1);
+      }
+      if (ev.kind === "level_up") deathsBy.clear();
       if (ev.kind === "death" && ev.target !== p.id) run.kills++;
     }
     for (const o of world.drainOutbox()) if ("items" in o.msg) run.loot += o.msg.items.length;
