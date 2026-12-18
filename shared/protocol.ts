@@ -12,6 +12,15 @@
  * compagnon (`companionType` `"homunculus"`, `EntityState.homun`), les monstres peuvent le frapper ;
  * état complet dans `SelfState.homun`. Le golem d'argile disparaît.
  *
+ * Nouveautés de la 2.20 : un personnage, une classe (choix de Gauthier, 18/12/2026). La classe de départ est
+ * choisie à la création ; l'évolution, prise au métier `MAX_JOB_LEVEL` (`evolve`), est définitive : plus de
+ * retour à la classe de départ ni de passage à l'autre évolution. `set_job` disparaît. À la place, chaque
+ * personnage a `BUILD_SLOTS` builds enregistrés (`SelfState.build`, `set_build`) : attributs, compétences,
+ * barre d'auto-combat, liste de soutien et équipement propres. Un build se refait à volonté : remise à zéro des
+ * attributs (`reset_attributes`, nouvelle) et des compétences (`reset_skills`), gratuites, partout, hors combat.
+ * `SelfState.wornElsewhere` désigne les autres builds (`builds`) au lieu des autres classes (`jobs`).
+ * Les personnages d'avant sont effacés (migration serveur 12), les comptes restent.
+ *
  * Nouveautés de la 2.19 : potions de renfort de l'alchimiste (choix de Gauthier, 18/12/2026). Certaines recettes
  * donnent un consommable et exigent une compétence de la classe active (`Recipe.requires`, compétence
  * Préparation de l'Alchimiste ; refus `not_unlocked`) ; leur chance ne dépend que du personnage (ni éclats ni
@@ -587,9 +596,10 @@ export const EVOLUTIONS: readonly Evolution[] = Object.keys(EVOLUTION_BASE) as E
 
 /**
  * Classe jouable : une classe de départ, ou une évolution (qui garde l'arbre de sa classe de départ).
- * Chaque classe est un préréglage complet : attributs, compétences apprises, ordre d'auto-combat, équipement.
- * Toutes partagent le niveau de base, l'XP de base, l'inventaire, les monnaies, les cibles d'auto-combat,
- * la zone de chasse et les seuils de potion et de repos.
+ * 2.20 : un personnage n'a qu'une classe, celle de départ choisie à la création, puis l'évolution qu'il prend
+ * (définitive). Ses `BUILD_SLOTS` builds sont des préréglages complets de cette classe : attributs, compétences
+ * apprises, ordre d'auto-combat, équipement. Tous partagent le niveau de base et de métier, les XP,
+ * l'inventaire, les monnaies, les cibles d'auto-combat, la zone de chasse et les seuils de potion et de repos.
  */
 export type Job = BaseClass | Evolution;
 export const JOBS: readonly Job[] = [...BASE_CLASSES, ...EVOLUTIONS];
@@ -610,6 +620,13 @@ export function isEvolution(job: Job): job is Evolution {
  * niveau de base `EVOLUTION_MIN_LEVEL`.
  */
 export const MAX_JOB_LEVEL = 41;
+
+/**
+ * Nombre de builds enregistrés par personnage (2.20), numérotés de 0 à `BUILD_SLOTS - 1` (affichés 1 à 3).
+ * Un nouveau personnage, comme une évolution, garde dans chaque build ses attributs, son équipement encore
+ * portable et l'arbre de départ ; l'arbre de l'évolution part vide.
+ */
+export const BUILD_SLOTS = 3;
 
 /** Niveau de base minimal pour évoluer, en plus du métier `MAX_JOB_LEVEL` de la classe de départ (choix de Gauthier, 18/12/2026). */
 export const EVOLUTION_MIN_LEVEL = 20;
@@ -1342,28 +1359,36 @@ export interface SelfState {
    * Sous le contenu (compétence oubliée, autre classe), on peut seulement sortir des objets.
    */
   cartSize: number;
-  /** Classe active. `attributes`, `unspentPoints`, `skills`, `equipment` et `autoCombat.config.skillOrder` sont les siens. */
+  /** Classe du personnage (sa classe de départ, ou son évolution une fois prise). */
   job: Job;
-  /** Niveau et XP de métier de la classe active ; `jobXpToNext` = 0 au métier maximal. */
+  /**
+   * Build actif (2.20), de 0 à `BUILD_SLOTS - 1`. `attributes`, `unspentPoints`, `skills`, `equipment`,
+   * `autoCombat.config.skillOrder` et `supportOrder` sont les siens.
+   */
+  build: number;
+  /** Niveau et XP de métier de la classe ; `jobXpToNext` = 0 au métier maximal. */
   jobLevel: number;
   jobXp: number;
   jobXpToNext: number;
-  /** Classes débloquées, avec leur niveau de métier (une classe de départ au métier max débloque ses évolutions). */
+  /**
+   * Niveaux de métier : la classe de départ, et l'évolution une fois prise (la classe de départ y reste au
+   * métier max). La classe de départ au métier max et au niveau `EVOLUTION_MIN_LEVEL` peut évoluer.
+   */
   jobs: Partial<Record<Job, number>>;
   /**
-   * Arbres de la classe active : celui de sa classe de départ, et celui de l'évolution (`null` pour une classe
-   * de départ). Une évolution a sa propre répartition de l'arbre de départ, avec les points du métier max.
+   * Arbres du build actif : celui de la classe de départ, et celui de l'évolution (`null` avant l'évolution).
+   * Après l'évolution, l'arbre de départ a les points du métier max.
    */
   skills: { base: TreeState; evolution: TreeState | null };
-  /** Attributs de la classe active sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
+  /** Attributs du build actif sans bonus (de `ATTRIBUTE_MIN` à `ATTRIBUTE_MAX`). */
   attributes: Record<Attribute, number>;
   /** Bonus d'attributs de l'équipement et des renforts (affichés « 50 + 7 »). */
   attributeBonus: Record<Attribute, number>;
   /** Stats dérivées, équipement et renforts compris. */
   derived: DerivedStats;
   /**
-   * Points d'attributs non dépensés de la classe active : `attributePointsAt(level)` moins le coût des attributs.
-   * Chaque classe a sa propre répartition.
+   * Points d'attributs non dépensés du build actif : `attributePointsAt(level)` moins le coût des attributs.
+   * Chaque build a sa propre répartition.
    */
   unspentPoints: number;
   /** Incantation en cours (`until` = fin, temps serveur), `null` = aucune. */
@@ -1376,7 +1401,7 @@ export interface SelfState {
     /** Monstre que l'auto-combat attaque ou rejoint en ce moment ; `null` = aucun. */
     target: EntityId | null;
   };
-  /** Équipement de la classe active. */
+  /** Équipement du build actif. */
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   /**
    * Équipement en panne (2.13, Brise-arme ou Brise-armure d'un boss) : l'objet ne compte plus dans les stats
@@ -1384,10 +1409,10 @@ export interface SelfState {
    */
   broken?: Array<{ slot: EquipSlot; until: number }>;
   /**
-   * Objets portés par au moins une autre classe mais pas par la classe active, avec ces classes.
-   * Ils ne sont pas dans l'inventaire et s'équipent directement (`equip`).
+   * Objets portés par au moins un autre build mais pas par le build actif, avec ces builds (2.20 : `builds`
+   * remplace `jobs`). Ils ne sont pas dans l'inventaire et s'équipent directement (`equip`).
    */
-  wornElsewhere: Array<{ item: ItemInstance; jobs: Job[] }>;
+  wornElsewhere: Array<{ item: ItemInstance; builds: number[] }>;
   /** Fin de recharge par compétence (temps serveur). */
   cooldownsUntil: Record<SkillId, number>;
   /** Fin du délai après lancer de la dernière compétence, temps serveur. */
@@ -1401,7 +1426,7 @@ export interface SelfState {
   buffs: ActiveBuff[];
   /** Soins sur la durée reçus en cours (un `event` `heal` tous les `EFFECT_TICK_MS`). */
   hots: ActiveHot[];
-  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_job`). */
+  /** Vrai tant que le joueur a frappé ou été frappé il y a moins de 5 s (bloque `set_build`, `evolve` et les remises à zéro). */
   inCombat: boolean;
   /** Progression des paliers de chasse, par type de monstre (absent = aucune victoire). */
   hunts: Record<MonsterTypeId, HuntProgress>;
@@ -1560,29 +1585,29 @@ export type ClientMessage =
   | { t: "focus"; target: EntityId | null }
   | { t: "auto_toggle"; enabled: boolean }
   /**
-   * Configuration de l'auto-combat : `skillOrder` et `supportOrder` sont enregistrés pour la classe active ; le
-   * reste est commun à toutes les classes. `skillOrder` : au plus `AUTO_SKILL_SLOTS` compétences, `supportOrder`
+   * Configuration de l'auto-combat : `skillOrder` et `supportOrder` sont enregistrés pour le build actif ; le
+   * reste est commun à tous les builds. `skillOrder` : au plus `AUTO_SKILL_SLOTS` compétences, `supportOrder`
    * au plus `SUPPORT_SKILL_SLOTS`, sans doublon (`bad_message` au-delà). Le serveur retire celles qui ne sont pas
    * apprises, les renforts de la barre et ce qui n'est pas un renfort de la liste de soutien.
    */
   | { t: "auto_config"; config: AutoCombatConfig }
   /**
-   * Équiper, dans la classe active, un objet de l'inventaire ou porté par une autre classe
-   * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs classes.
-   * Les objets que la classe active portait aux emplacements visés retournent dans l'inventaire s'ils ne sont
-   * plus portés par aucune classe (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
+   * Équiper, dans le build actif, un objet de l'inventaire ou porté par un autre build
+   * (`SelfState.wornElsewhere`) ; un même objet peut être porté par plusieurs builds.
+   * Les objets que le build actif portait aux emplacements visés retournent dans l'inventaire s'ils ne sont
+   * plus portés par aucun build (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
    * emplacement d'accessoire libre, sinon remplace `accessory_1`. Une arme à deux mains (`TWO_HANDED`) retire le
    * bouclier ; un bouclier ne s'équipe pas avec elle (`invalid_item`).
    * Refus : `invalid_item`, `wrong_job` (classe ou type d'arme), `not_unlocked` (niveau requis).
    */
   | { t: "equip"; item: ItemUid }
   /**
-   * Retirer l'objet d'un emplacement de la classe active. Il retourne dans l'inventaire s'il n'est plus
-   * porté par aucune classe. Refus : `invalid_item` (emplacement vide), `inventory_full`.
+   * Retirer l'objet d'un emplacement du build actif. Il retourne dans l'inventaire s'il n'est plus
+   * porté par aucun build. Refus : `invalid_item` (emplacement vide), `inventory_full`.
    */
   | { t: "unequip"; slot: EquipSlot }
   /**
-   * Monter un attribut de la classe active de `amount` (entier de 1 à 98), au coût `attributeCost` par cran.
+   * Monter un attribut du build actif de `amount` (entier de 1 à 98), au coût `attributeCost` par cran.
    * Refus : `not_enough_points`, `attribute_max` (dépasserait `ATTRIBUTE_MAX`).
    */
   | { t: "raise_attribute"; attribute: Attribute; amount: number }
@@ -1592,24 +1617,32 @@ export type ClientMessage =
    */
   | { t: "sit"; sitting: boolean }
   /**
-   * Changer de classe : une classe de départ (une nouvelle repart au métier 1) ou une évolution débloquée.
-   * Gratuit, partout, refusé en combat (`in_combat`) ; évolution non débloquée : `not_unlocked`.
-   * Vide les renforts, soins sur la durée et compagnons ; les PV sont ramenés au nouveau maximum s'ils le dépassent.
+   * Passer à un autre build enregistré (2.20), `build` entier de 0 à `BUILD_SLOTS - 1` (`bad_message` sinon).
+   * Gratuit, partout, refusé en combat (`in_combat`). Vide les renforts, soins sur la durée et compagnons ; les
+   * PV sont ramenés au nouveau maximum s'ils le dépassent.
    */
-  | { t: "set_job"; job: Job }
+  | { t: "set_build"; build: number }
   /**
-   * Évoluer : passe à une évolution de la classe active (classe de départ au métier `MAX_JOB_LEVEL`, niveau `EVOLUTION_MIN_LEVEL`),
-   * au métier 1, avec sa copie de l'arbre de départ. Ensuite comme `set_job`. Refus : `not_unlocked`, `in_combat`.
+   * Remettre à zéro les attributs du build actif (2.20) : tous à `ATTRIBUTE_MIN`, points rendus. Gratuit,
+   * partout. Refus : `in_combat`.
+   */
+  | { t: "reset_attributes" }
+  /**
+   * Évoluer, une fois pour toutes (2.20) : passe à une évolution de sa classe de départ (au métier
+   * `MAX_JOB_LEVEL`, niveau `EVOLUTION_MIN_LEVEL`), au métier 1. Chaque build garde ses attributs, son arbre de
+   * départ et l'équipement que l'évolution peut porter (le reste va à l'inventaire, sinon au coffre) ; l'arbre
+   * de l'évolution part vide. Ensuite comme `set_build`. Refus : `not_unlocked` (pas sa classe de départ, déjà
+   * évolué, métier ou niveau insuffisant), `in_combat`.
    */
   | { t: "evolve"; job: Evolution }
   /**
-   * Monter d'un niveau une compétence d'un arbre de la classe active (arbre déduit de la compétence).
+   * Monter d'un niveau une compétence d'un arbre du build actif (arbre déduit de la compétence).
    * Refus : `invalid_skill` (hors des arbres de la classe, ou attaque normale), `not_enough_points`,
    * `skill_max` (niveau maximal atteint), `requirements` (prérequis manquant).
    */
   | { t: "learn_skill"; skill: SkillId }
   /**
-   * Remettre à zéro un arbre de la classe active (gratuit) ; ses compétences sortent de `skillOrder`.
+   * Remettre à zéro un arbre du build actif (gratuit) ; ses compétences sortent de `skillOrder`.
    * Refus : `in_combat`, `invalid_skill` (`evolution` sur une classe de départ).
    */
   | { t: "reset_skills"; tree: SkillTree }

@@ -144,14 +144,16 @@ interface Monster extends Entity {
 
 export interface Character extends Entity {
   kind: "player";
-  /** Classe active. Le factice garde points, compétences et ordre par classe, mais un seul équipement commun. */
+  /** Classe du personnage (2.20 : une seule). */
   job: Job;
-  /** Classes jouées : niveau et XP de métier. */
+  /** Niveau et XP de métier : classe de départ, puis évolution. */
   jobs: Partial<Record<Job, { level: number; xp: number }>>;
-  /** Compétences apprises de la classe active, par arbre. */
+  /** Build actif (2.20). Le factice garde points, compétences et ordre par build, mais un seul équipement commun. */
+  build: number;
+  /** Compétences apprises du build actif, par arbre. */
   skills: { base: Record<string, number>; evolution: Record<string, number> };
-  /** Points, compétences et ordre des classes inactives. */
-  presets: Partial<Record<Job, { attributes: Record<Attribute, number>; skills: Character["skills"]; skillOrder: string[]; supportOrder: string[] }>>;
+  /** Points, compétences et ordre des builds inactifs. */
+  presets: Record<number, { attributes: Record<Attribute, number>; skills: Character["skills"]; skillOrder: string[]; supportOrder: string[] }>;
   /** Renforts actifs (temps serveur) et file du bouton de soutien. */
   buffs: ActiveBuff[];
   supportQueue: string[];
@@ -268,6 +270,7 @@ export class MockWorld {
       jobs: { [job]: { level: bot ? 10 : 1, xp: 0 } },
       // Marchand du factice : Chariot appris d'office pour essayer le chariot tout de suite (2.16).
       skills: { base: job === "merchant" ? { pushcart: 1 } : {}, evolution: {} },
+      build: 0,
       presets: {},
       spawn: { ...SPAWN },
       deadUntil: null,
@@ -421,6 +424,7 @@ export class MockWorld {
       jobLevel: this.jobLevel(c),
       jobXp: c.jobs[c.job]?.xp ?? 0,
       jobXpToNext: jobXpToNext(c.job, this.jobLevel(c)),
+      build: c.build,
       jobs: Object.fromEntries(Object.entries(c.jobs).map(([j, p]) => [j, p!.level])),
       skills: {
         base: { levels: { ...c.skills.base }, points: this.treeTotal(c, "base") - this.spent(c.skills.base) },
@@ -572,16 +576,29 @@ export class MockWorld {
           c.cast = null;
         }
         break;
-      case "set_job": {
+      case "set_build": {
         if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
-        if (isEvolution(msg.job) && !c.jobs[msg.job]) return this.reject(c, msg.t, "not_unlocked");
-        this.switchJob(c, msg.job);
+        this.switchBuild(c, msg.build);
+        break;
+      }
+      case "reset_attributes": {
+        if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
+        c.attributes = baseAttributes();
+        this.refreshMaxHp(c);
         break;
       }
       case "evolve": {
         if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
-        if (((c.jobs[EVOLUTION_BASE[msg.job]]?.level ?? 0) < MAX_JOB_LEVEL || c.level < EVOLUTION_MIN_LEVEL) && !c.jobs[msg.job]) return this.reject(c, msg.t, "not_unlocked");
-        this.switchJob(c, msg.job);
+        if (c.job === msg.job) break;
+        if (isEvolution(c.job) || EVOLUTION_BASE[msg.job] !== c.job || (c.jobs[c.job]?.level ?? 0) < MAX_JOB_LEVEL || c.level < EVOLUTION_MIN_LEVEL) {
+          return this.reject(c, msg.t, "not_unlocked");
+        }
+        // Définitive (2.20) : chaque build garde son arbre de départ, l'arbre de l'évolution part vide.
+        c.job = msg.job;
+        c.jobs[msg.job] = { level: 1, xp: 0 };
+        c.skills.evolution = {};
+        for (const p of Object.values(c.presets)) p.skills.evolution = {};
+        this.refreshMaxHp(c);
         break;
       }
       case "learn_skill": {
@@ -1409,18 +1426,17 @@ export class MockWorld {
     if (p.level >= MAX_JOB_LEVEL) p.xp = 0;
   }
 
-  /** Change de classe : range le préréglage de la classe quittée, reprend celui de la nouvelle (vierge sinon). */
-  private switchJob(c: Character, job: Job): void {
-    if (job === c.job) return;
-    c.presets[c.job] = {
+  /** Change de build : range le préréglage du build quitté, reprend celui du nouveau (vierge sinon). */
+  private switchBuild(c: Character, build: number): void {
+    if (build === c.build) return;
+    c.presets[c.build] = {
       attributes: { ...c.attributes },
       skills: structuredClone(c.skills),
       skillOrder: [...c.auto.config.skillOrder],
       supportOrder: [...c.auto.config.supportOrder],
     };
-    const next = c.presets[job] ?? { attributes: baseAttributes(), skills: { base: {}, evolution: {} }, skillOrder: [], supportOrder: [] };
-    c.job = job;
-    c.jobs[job] ??= { level: 1, xp: 0 };
+    const next = c.presets[build] ?? { attributes: baseAttributes(), skills: { base: {}, evolution: {} }, skillOrder: [], supportOrder: [] };
+    c.build = build;
     c.attributes = { ...next.attributes };
     c.skills = structuredClone(next.skills);
     c.auto.config.skillOrder = [...next.skillOrder];

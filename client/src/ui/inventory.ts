@@ -220,17 +220,17 @@ export class InventoryWindow {
       ),
     );
 
-    // Objets portés par d'autres classes : hors du sac, équipables directement.
-    const worn = (me.wornElsewhere ?? []).map(({ item, jobs }) =>
-      row(item, jobs.map((j) => JOB_LABELS[j]).join(", "), () => this.actions.equip(item.uid), false),
+    // Objets portés par d'autres builds : hors du sac, équipables directement.
+    const worn = (me.wornElsewhere ?? []).map(({ item, builds }) =>
+      row(item, builds.map((b) => `Build ${b + 1}`).join(", "), () => this.actions.equip(item.uid), false),
     );
 
     this.win.body.replaceChildren(
-      el("h3", {}, `Équipement · ${JOB_LABELS[me.job]} · ${me.currency} ◉`),
+      el("h3", {}, `Équipement · ${JOB_LABELS[me.job]} · build ${me.build + 1} · ${me.currency} ◉`),
       el("div", { className: "equip-grid" }, ...slots),
       el("h3", { className: size > 0 && items.length >= size ? "full" : "" }, size > 0 ? `Sac (${items.length} / ${size})` : `Sac (${items.length})`),
       el("div", { className: "inv-list" }, ...(list.length > 0 ? list : [el("p", { className: "hint" }, "Vide.")])),
-      worn.length > 0 ? el("h3", {}, "Portés par d'autres classes") : "",
+      worn.length > 0 ? el("h3", {}, "Portés par d'autres builds") : "",
       worn.length > 0 ? el("div", { className: "inv-list" }, ...worn) : "",
     );
   }

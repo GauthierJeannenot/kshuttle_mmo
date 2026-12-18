@@ -8,8 +8,8 @@
  * clips recadrés et complétés sous Blender, déplacement racine retiré (scripts dans les fichiers
  * du projet : modeles/chevalier/rig2.py, modeles/archer/rig_archer.py,
  * modeles/pretre/rig_pretre.py, modeles/mage/rig_mage.py).
- * Le marchand est modélisé, rigué et animé entièrement sous Blender d'après un concept art
- * (modeles/marchand/build_marchand.py).
+ * Marchand V2 de Gauthier (déjà rigué, clips Walk, Attack et Sit) : clips renommés, Idle, Hit et
+ * Death ajoutés par modeles/marchand/rig_marchand_v2.py.
  */
 import { baseClassOf, type BaseClass, type Job } from "../../../shared/protocol";
 
@@ -33,8 +33,9 @@ export const CHARACTER_MANIFEST: Partial<Record<BaseClass, CharacterModelFile>> 
   support: { file: "characters/priest.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.76 },
   // Mage blond à grande cape de Gauthier, bâton ajouté : mage, Runiste et Vitki. Le fichier regarde vers +z.
   mage: { file: "characters/mage.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.66 },
-  // Marchand chibi à hache, modélisé sous Blender : marchand, Forgeron et Alchimiste. Le fichier regarde vers +z.
-  merchant: { file: "characters/merchant.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.5 },
+  // Marchand V2 de Gauthier, hache sortie seulement pour frapper : marchand, Forgeron et Alchimiste.
+  // Le fichier regarde vers +z.
+  merchant: { file: "characters/merchant.glb", height: 1.0, turn: Math.PI / 2, walkSpeed: 0.34 },
 };
 
 /** Modèle d'un joueur selon sa classe active, ou null (forme simple). */

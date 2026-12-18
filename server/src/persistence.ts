@@ -17,6 +17,7 @@ import {
   ATTRIBUTE_MIN,
   ATTRIBUTES,
   AUTO_SKILL_SLOTS,
+  BUILD_SLOTS,
   SUPPORT_SKILL_SLOTS,
   baseClassOf,
   isEvolution,
@@ -39,6 +40,7 @@ import {
   equipState,
   freshPreset,
   inventorySlotsOf,
+  isBuildSlot,
   normalizeBars,
   syncActivePreset,
   wornByInactive,
@@ -324,15 +326,18 @@ export function parseSkills(raw: unknown, job: Job, jobs: Partial<Record<Job, Jo
 }
 
 /**
- * Préréglages relus de la base, pour les classes jouées seulement (une classe absente reçoit un préréglage
- * vierge au premier passage). `legacy` : préréglages d'avant le contrat 2.11 (builds), sans compétences.
+ * Préréglages des `BUILD_SLOTS` builds relus de la base (2.20, tableau) ; un build absent ou mal formé
+ * repart vierge.
  */
-export function parsePresets(raw: unknown, level: number, jobs: Partial<Record<Job, JobProgress>>): Partial<Record<Job, JobPreset>> {
-  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, Partial<JobPreset> | null>;
-  const out: Partial<Record<Job, JobPreset>> = {};
-  for (const job of JOBS) {
-    const p = src[job];
-    if (!p || typeof p !== "object" || !jobs[job]) continue;
+export function parsePresets(raw: unknown, level: number, job: Job, jobs: Partial<Record<Job, JobProgress>>): JobPreset[] {
+  const src = (Array.isArray(raw) ? raw : []) as Array<Partial<JobPreset> | null>;
+  const out: JobPreset[] = [];
+  for (let i = 0; i < BUILD_SLOTS; i++) {
+    const p = src[i];
+    if (!p || typeof p !== "object") {
+      out.push(freshPreset());
+      continue;
+    }
     const equipment: Partial<Record<EquipSlot, string>> = {};
     for (const [key, uid] of Object.entries(p.equipment ?? {})) {
       const slot = normalizeSlot(key);
@@ -345,7 +350,7 @@ export function parsePresets(raw: unknown, level: number, jobs: Partial<Record<J
       preset,
       normalizeBars(parseSkillOrder(p.skillOrder), parseSkillOrder(p.supportOrder), (id) => usable(id, preset.skills)),
     );
-    out[job] = preset;
+    out.push(preset);
   }
   return out;
 }
@@ -380,9 +385,12 @@ interface CharacterRow {
   level: number;
   xp: number;
   role: string;
-  /** Classe active (avant le contrat 2.11 : le build, devenu l'évolution du même nom). */
+  /** Classe du personnage. */
   build: string;
+  /** Préréglages des builds (2.20 : tableau de `BUILD_SLOTS`). */
   presets: unknown;
+  /** Build actif (2.20). */
+  active_build: number;
   /** Niveaux de métier (`{ "<job>": { level, xp } }`) ; `{}` avant le contrat 2.11. */
   jobs: unknown;
   /** Compétences apprises de la classe active (`{ base, evolution }`). */
@@ -405,7 +413,7 @@ interface CharacterRow {
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, build, presets, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending, homun";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, active_build, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending, homun";
 
 /** Relit une échoppe sauvegardée ; ne garde que les lignes dont l'objet est encore dans l'inventaire. */
 export function parseVending(raw: unknown, inventory: readonly ItemInstance[]): StoredVending | undefined {
@@ -429,23 +437,16 @@ export function parseVending(raw: unknown, inventory: readonly ItemInstance[]): 
 
 function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   const items = rowsToItems(itemRows);
-  let jobs = parseJobs(row.jobs);
-  let job: Job = isJob(row.build) ? row.build : DEFAULT_JOB;
-  let presetsRaw = row.presets;
-  if (Object.keys(jobs).length === 0) {
-    // Personnage d'avant le contrat 2.11 : son build devient l'évolution du même nom, débloquée au métier 1,
-    // et sa classe de départ est au métier maximal. Attributs et équipement gardés, compétences à apprendre.
-    jobs = { [baseClassOf(job)]: { level: MAX_JOB_LEVEL, xp: 0 }, [job]: { level: 1, xp: 0 } };
-    presetsRaw = Object.fromEntries(
-      Object.entries((row.presets && typeof row.presets === "object" ? row.presets : {}) as Record<string, unknown>).map(([k, v]) => [
-        k,
-        v && typeof v === "object" ? { ...(v as object), skills: undefined, skillOrder: [], supportOrder: [] } : v,
-      ]),
-    );
-    if (row.auto_config) row.auto_config = { ...row.auto_config, skillOrder: [], supportOrder: [] };
+  const job: Job = isJob(row.build) ? row.build : DEFAULT_JOB;
+  // 2.20 : une seule classe ; seuls sa classe de départ et elle-même gardent un niveau de métier.
+  const jobs: Partial<Record<Job, JobProgress>> = {};
+  for (const [j, progress] of Object.entries(parseJobs(row.jobs)) as Array<[Job, JobProgress]>) {
+    if (j === job || j === baseClassOf(job)) jobs[j] = progress;
   }
   jobs[job] ??= { level: 1, xp: 0 };
-  const presets = parsePresets(presetsRaw, row.level, jobs);
+  if (isEvolution(job)) jobs[baseClassOf(job)] = { level: MAX_JOB_LEVEL, xp: 0 };
+  const presets = parsePresets(row.presets, row.level, job, jobs);
+  const build = isBuildSlot(row.active_build) ? row.active_build : 0;
   const skills = parseSkills(row.skills, job, jobs);
   const autoConfig = parseAutoConfig(row.auto_config);
   Object.assign(autoConfig, normalizeBars(autoConfig.skillOrder, autoConfig.supportOrder, (id) => usable(id, skills)));
@@ -457,6 +458,7 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     xp: row.xp,
     job,
     jobs,
+    build,
     presets,
     attributes: parseAttributes(row.allocated, row.level),
     skills,
@@ -475,7 +477,7 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   // Contrat 2.9 : ce que le build actif ne peut plus porter (build, type d'arme, niveau) va à l'inventaire,
   // sinon au coffre ; rien n'est perdu.
   dropUnwearable(data);
-  // Garde-robe : un objet que plus aucune classe ne porte (anciens builds non repris) revient à l'inventaire,
+  // Garde-robe : un objet que plus aucun build ne porte revient à l'inventaire,
   // sinon au coffre.
   const kept: typeof data.wardrobe = [];
   for (const item of data.wardrobe) {
@@ -772,7 +774,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
       `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
          allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
          auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
-         jobs = $19, skills = $20, forge_points = $21, vending = $22, homun = $23, updated_at = now()
+         jobs = $19, skills = $20, forge_points = $21, vending = $22, active_build = $23, homun = $24, updated_at = now()
        WHERE id = $1`,
       [
         id,
@@ -797,6 +799,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
         JSON.stringify(data.skills),
         data.forgePoints,
         data.vending ? JSON.stringify(data.vending) : null,
+        data.build,
         data.homun ? JSON.stringify(data.homun) : null,
       ],
     );

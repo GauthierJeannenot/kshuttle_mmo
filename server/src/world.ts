@@ -79,12 +79,12 @@ import {
   createItem,
   depositItem,
   equip,
-  switchJob,
+  switchBuild,
+  resetAttributes,
   evolve,
   learnSkill,
   resetSkills,
   jobLevel,
-  jobUnlocked,
   addJobXp,
   treeStates,
   skillLevel,
@@ -862,6 +862,7 @@ export class World {
       jobLevel: jobLevel(d, d.job),
       jobXp: d.jobs[d.job]?.xp ?? 0,
       jobXpToNext: jobXpToNext(d.job, jobLevel(d, d.job)),
+      build: d.build,
       jobs: Object.fromEntries(JOBS.filter((j) => jobLevel(d, j) > 0).map((j) => [j, jobLevel(d, j)])),
       skills: treeStates(d),
       attributes: { ...d.attributes },
@@ -875,7 +876,7 @@ export class World {
       autoCombat: { ...structuredClone(d.autoCombat), target: p.autoTarget },
       equipment: structuredClone(d.equipment),
       ...(p.broken.size > 0 ? { broken: [...p.broken].map(([slot, until]) => ({ slot, until: toServerTime(until) })) } : {}),
-      wornElsewhere: d.wardrobe.map((item) => ({ item: structuredClone(item), jobs: wornByInactive(d, item.uid) })),
+      wornElsewhere: d.wardrobe.map((item) => ({ item: structuredClone(item), builds: wornByInactive(d, item.uid) })),
       cooldownsUntil,
       globalCooldownUntil: p.globalCooldownUntil > this.time ? toServerTime(p.globalCooldownUntil) : 0,
       itemCooldownUntil: p.itemCooldownUntil > this.time ? toServerTime(p.itemCooldownUntil) : 0,
@@ -1085,25 +1086,33 @@ export class World {
     p.inventoryDirty = true;
   }
 
-  /** Change de classe (classe de départ, ou évolution débloquée) : préréglage complet. Refusé en combat. */
-  setJob(playerId: EntityId, job: Job): SkillResult {
+  /** Passe à un autre build enregistré (2.20) : préréglage complet. Refusé en combat. */
+  setBuild(playerId: EntityId, build: number): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_target";
     if (this.isInCombat(p)) return "in_combat";
-    if (!jobUnlocked(p.data, job)) return "not_unlocked";
-    if (p.data.job === job) return "ok";
-    switchJob(p.data, job);
+    if (p.data.build === build) return "ok";
+    switchBuild(p.data, build);
     this.jobChanged(p);
     return "ok";
   }
 
-  /** Évolue (classe de départ au métier maximal requis), puis comme `setJob`. */
+  /** Remet à zéro les attributs du build actif (2.20), gratuit, hors combat. */
+  resetAttributePoints(playerId: EntityId): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (this.isInCombat(p)) return "in_combat";
+    resetAttributes(p.data);
+    this.refreshStats(p);
+    return "ok";
+  }
+
+  /** Évolue, une fois pour toutes (classe de départ au métier maximal requis), puis comme `setBuild`. */
   evolveJob(playerId: EntityId, job: Evolution): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_target";
     if (this.isInCombat(p)) return "in_combat";
     if (p.data.job === job) return "ok";
-    if (jobLevel(p.data, EVOLUTION_BASE[job]) === 0) return "not_unlocked";
     const result = evolve(p.data, job);
     if (result !== "ok") return result;
     this.jobChanged(p);

@@ -15,7 +15,6 @@ import {
   type EquipSlot,
   type Evolution,
   type ItemUid,
-  type Job,
   type SkillTree,
   type ServerMessage,
   type SkillId,
@@ -445,15 +444,23 @@ export class GameSession {
     return result;
   }
 
-  /** Change de classe (préréglage complet de la classe). Refusé localement en combat. */
-  setJob(job: Job, now = this.now): boolean {
+  /** Passe à un autre build enregistré (2.20, préréglage complet). Refusé localement en combat. */
+  setBuild(build: number, now = this.now): boolean {
     const me = this.state.me;
-    if (!me || me.job === job) return false;
+    if (!me || me.build === build) return false;
     if (me.inCombat) return this.localReject("in_combat", now, false);
-    return this.send({ t: "set_job", job });
+    return this.send({ t: "set_build", build });
   }
 
-  /** Évolue vers `job` (classe de départ au métier maximal). Refusé localement en combat. */
+  /** Remet les attributs du build actif à zéro (2.20, gratuit, hors combat). */
+  resetAttributes(now = this.now): boolean {
+    const me = this.state.me;
+    if (!me) return false;
+    if (me.inCombat) return this.localReject("in_combat", now, false);
+    return this.send({ t: "reset_attributes" });
+  }
+
+  /** Évolue vers `job`, définitivement (classe de départ au métier maximal). Refusé localement en combat. */
   evolve(job: Evolution, now = this.now): boolean {
     const me = this.state.me;
     if (!me) return false;

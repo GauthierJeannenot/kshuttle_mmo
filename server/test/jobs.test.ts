@@ -1,6 +1,6 @@
 /**
  * Métiers (contrat 2.11) : 6 classes de départ et 12 évolutions, niveau de métier, arbres de compétences
- * séparés, apprentissage, préréglages par classe, et effets des compétences dans la simulation.
+ * séparés, apprentissage, une classe par personnage et trois builds (2.20), et effets des compétences dans la simulation.
  */
 
 import assert from "node:assert/strict";
@@ -32,7 +32,8 @@ import {
   raiseAttribute,
   resetSkills,
   STARTER_WEAPON,
-  switchJob,
+  resetAttributes,
+  switchBuild,
   syncActivePreset,
   treeStates,
   unequip,
@@ -147,68 +148,94 @@ describe("évolution", () => {
     c.level = EVOLUTION_MIN_LEVEL - 1;
     assert.equal(evolve(c, "bulwark"), "not_unlocked", "niveau de base trop bas");
     c.level = EVOLUTION_MIN_LEVEL;
+    assert.equal(evolve(c, "hunter"), "not_unlocked", "évolution d'une autre classe");
+    learnSkill(c, "shield_bash");
+    switchBuild(c, 2);
+    learnSkill(c, "shield_bash");
     learnSkill(c, "shield_bash");
     assert.equal(evolve(c, "bulwark"), "ok");
     assert.equal(c.job, "bulwark");
+    assert.equal(c.build, 2, "le build actif reste le même");
     assert.deepEqual(c.jobs.bulwark, { level: 1, xp: 0 });
     const t = treeStates(c);
-    assert.deepEqual(t.base.levels, {}, "copie vierge de l'arbre de départ");
-    assert.equal(t.base.points, MAX_JOB_LEVEL - 1);
+    assert.deepEqual(t.base.levels, { shield_bash: 2 }, "chaque build garde son arbre de départ");
+    assert.equal(t.base.points, MAX_JOB_LEVEL - 1 - 2);
     assert.equal(t.evolution?.points, 0);
-    assert.equal(learnSkill(c, "shield_bash"), "ok");
     assert.equal(learnSkill(c, "oak_wall"), "not_enough_points");
     jobUp(c, 3);
     assert.equal(learnSkill(c, "oak_wall"), "ok");
     assert.equal(learnSkill(c, "sowilo_strike"), "requirements");
-    switchJob(c, "guardian");
-    assert.deepEqual(treeStates(c).base.levels, { shield_bash: 1 }, "le gardien garde son arbre");
-    assert.equal(evolve(c, "thunder"), "ok", "l'autre évolution aussi");
+    switchBuild(c, 0);
+    assert.deepEqual(treeStates(c).base.levels, { shield_bash: 1 }, "build 1 : son arbre de départ, évolution vierge");
+    assert.deepEqual(treeStates(c).evolution?.levels, {});
+    assert.equal(evolve(c, "thunder"), "not_unlocked", "évolution définitive : pas l'autre");
+  });
+
+  it("l'équipement que l'évolution ne peut pas porter quitte tous les builds", () => {
+    const c = fresh("guardian");
+    jobUp(c, MAX_JOB_LEVEL);
+    c.level = EVOLUTION_MIN_LEVEL;
+    const blade = createItem("ash_blade");
+    c.inventory.push(blade);
+    assert.equal(equip(c, blade.uid), "ok");
+    switchBuild(c, 1);
+    assert.equal(equip(c, blade.uid), "ok", "deux builds portent l'épée");
+    assert.equal(evolve(c, "thunder"), "ok");
+    assert.equal(c.equipment.weapon, undefined, "le Fils du tonnerre ne porte pas d'épée");
+    assert.deepEqual(c.wardrobe, []);
+    assert.ok(c.inventory.some((i) => i.uid === blade.uid), "l'épée revient à l'inventaire");
+    switchBuild(c, 0);
+    assert.equal(c.equipment.weapon, undefined);
   });
 });
 
-describe("préréglages par classe", () => {
-  it("chaque classe a ses propres attributs, avec tous les points de son niveau", () => {
+describe("builds (2.20)", () => {
+  it("chaque build a ses propres attributs, avec tous les points de son niveau ; remise à zéro gratuite", () => {
     const c = fresh("archer");
     levelUp(c, 3);
     assert.equal(raiseAttribute(c, "dex", 4), "ok"); // 1 → 5 : 4 × 2 points
     assert.equal(unspent(c), attributePointsAt(3) - 8);
-    switchJob(c, "mage");
-    assert.equal(unspent(c), attributePointsAt(3), "le mage a tous ses points");
+    switchBuild(c, 1);
+    assert.equal(c.job, "archer");
+    assert.equal(unspent(c), attributePointsAt(3), "le build 2 a tous ses points");
     assert.equal(c.attributes.dex, 1);
     levelUp(c, 4);
-    switchJob(c, "archer");
-    assert.equal(c.attributes.dex, 5, "l'archer retrouve sa répartition");
+    switchBuild(c, 0);
+    assert.equal(c.attributes.dex, 5, "le build 1 retrouve sa répartition");
     assert.equal(unspent(c), attributePointsAt(4) - 8);
+    resetAttributes(c);
+    assert.equal(c.attributes.dex, 1);
+    assert.equal(unspent(c), attributePointsAt(4), "points rendus");
   });
 
-  it("l'ordre des compétences suit la classe, les cibles restent communes", () => {
+  it("l'ordre des compétences suit le build, les cibles restent communes", () => {
     const c = fresh("archer");
     c.autoCombat.config.skillOrder = ["ash_arrow"];
     c.autoCombat.config.targets = ["moss_wight"];
-    switchJob(c, "support");
+    switchBuild(c, 1);
     assert.deepEqual(c.autoCombat.config.skillOrder, []);
     assert.deepEqual(c.autoCombat.config.targets, ["moss_wight"]);
-    switchJob(c, "archer");
+    switchBuild(c, 0);
     assert.deepEqual(c.autoCombat.config.skillOrder, ["ash_arrow"]);
   });
 
-  it("un objet peut être porté par plusieurs classes ; il ne revient à l'inventaire que s'il n'est plus porté", () => {
+  it("un objet peut être porté par plusieurs builds ; il ne revient à l'inventaire que s'il n'est plus porté", () => {
     const c = fresh("guardian");
     c.equipment.weapon = undefined;
     const blade = createItem("ash_blade");
-    const axe = createItem("birch_knife");
-    c.inventory.push(blade, axe);
+    const other = createItem("ash_blade");
+    c.inventory.push(blade, other);
     assert.equal(equip(c, blade.uid), "ok");
-    switchJob(c, "thief");
+    switchBuild(c, 1);
     assert.equal(c.equipment.weapon, undefined);
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
-    assert.deepEqual(wornByInactive(c, blade.uid), ["guardian"]);
-    assert.equal(equip(c, blade.uid), "ok", "le voleur porte aussi l'épée");
-    assert.equal(equip(c, axe.uid), "ok");
+    assert.deepEqual(wornByInactive(c, blade.uid), [0]);
+    assert.equal(equip(c, blade.uid), "ok", "le build 2 porte aussi l'épée");
+    assert.equal(equip(c, other.uid), "ok");
     assert.deepEqual(c.wardrobe.map((i) => i.uid), [blade.uid]);
     assert.equal(unequip(c, "weapon"), "ok");
-    assert.ok(c.inventory.some((i) => i.uid === axe.uid));
-    switchJob(c, "guardian");
+    assert.ok(c.inventory.some((i) => i.uid === other.uid));
+    switchBuild(c, 0);
     assert.equal(c.equipment.weapon?.uid, blade.uid);
   });
 
@@ -229,15 +256,17 @@ describe("persistance des métiers", () => {
     equip(c, blade.uid);
     jobUp(c, 5);
     learnSkill(c, "shield_bash");
-    switchJob(c, "merchant");
+    switchBuild(c, 1);
     syncActivePreset(c);
     const back = rowsToItems(itemsToRows(c));
     assert.deepEqual(back.wardrobe.map((i) => i.uid), [blade.uid]);
     const jobs = parseJobs(JSON.parse(JSON.stringify(c.jobs)));
     assert.deepEqual(jobs.guardian, { level: 5, xp: 0 });
-    const presets = parsePresets(JSON.parse(JSON.stringify(c.presets)), c.level, jobs);
-    assert.equal(presets.guardian?.equipment.weapon, blade.uid);
-    assert.deepEqual(presets.guardian?.skills.base, { shield_bash: 1 });
+    const presets = parsePresets(JSON.parse(JSON.stringify(c.presets)), c.level, c.job, jobs);
+    assert.equal(presets.length, 3);
+    assert.equal(presets[0]?.equipment.weapon, blade.uid);
+    assert.deepEqual(presets[0]?.skills.base, { shield_bash: 1 });
+    assert.deepEqual(presets[1]?.skills.base, {});
   });
 
   it("valeurs invalides écartées : arbre trop cher ou étranger vidé, barre et liste rangées", () => {
@@ -345,7 +374,7 @@ describe("effets des compétences", () => {
     assert.ok(world.drainEvents().filter((e) => e.kind === "heal" && e.target === ally.id).length >= 3);
   });
 
-  it("chant : renforce le groupe proche, pas les autres ; changer de classe vide les renforts", () => {
+  it("chant : renforce le groupe proche, pas les autres ; changer de build vide les renforts", () => {
     const { world, p } = setup("skald", { lyre_lesson: 1, dissonance: 3, wind_tune: 1 });
     const ally = addPlayer(world, 2, "archer");
     const stranger = addPlayer(world, 3, "archer");
@@ -354,9 +383,9 @@ describe("effets des compétences", () => {
     assert.equal(stranger.buffs.length, 0, "hors groupe");
     assert.ok(p.buffs.length > 0);
     p.lastAttackAt = p.lastDamagedAt = -Infinity;
-    assert.equal(world.setJob(p.id, "archer"), "ok");
+    assert.equal(world.setBuild(p.id, 1), "ok");
     assert.equal(p.buffs.length, 0);
-    assert.equal(world.selfState(p, 0).job, "archer");
+    assert.equal(world.selfState(p, 0).job, "skald");
   });
 
   it("compagnon : l'homoncule (2.21) apparaît sur la carte, rattaché à son maître", () => {
