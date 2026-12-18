@@ -10,6 +10,7 @@ import pg from "pg";
 import { jobXpToNext, MAX_JOB_LEVEL } from "../../shared/protocol.ts";
 import { addItems, addJobXp, addXp, createItem, raiseAttribute, equip, learnSkill, newCharacterData, switchBuild } from "../src/character.ts";
 import { evolveForTest } from "./evolve-helper.ts";
+import { newHomun } from "../src/homunculus.ts";
 import { MIGRATIONS } from "../src/migrations.ts";
 import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
 
@@ -113,6 +114,11 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
       await store.save(record.id, c);
       const found = await store.findByToken(token);
       assert.deepEqual(found, { id: record.id, name: "Testeur", data: c });
+
+      // Homoncule (2.21) : relu tel quel.
+      c.homun = { ...newHomun("glod"), level: 12, xp: 30, hunger: 40, intimacy: 600, skills: { glod_caprice: 2 }, summoned: false };
+      await store.save(record.id, c);
+      assert.deepEqual((await store.findByToken(token))!.data.homun, c.homun);
 
       // Seconde sauvegarde : objets remplacés, pas dupliqués.
       c.inventory.pop();

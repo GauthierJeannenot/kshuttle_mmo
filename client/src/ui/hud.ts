@@ -27,7 +27,7 @@ export class Hud {
       el(
         "div",
         { className: "help" },
-        "ZQSD : se déplacer · 1-6 : compétences · clic : cibler (PNJ : lui parler) · X : auto-combat (clic droit : réglages) · V : s'asseoir · M : carte · C : personnage · I : inventaire · B : boutique · N : échoppe (clic sur une enseigne : l'ouvrir) · J : chasse · K : quêtes · Entrée : chat · clic droit sur un joueur : inviter dans le groupe",
+        "ZQSD : se déplacer · 1-6 : compétences · clic : cibler (PNJ : lui parler) · X : auto-combat (clic droit : réglages) · V : s'asseoir · M : carte · C : personnage · I : inventaire · B : boutique · O : homoncule · N : échoppe (clic sur une enseigne : l'ouvrir) · J : chasse · K : quêtes · Entrée : chat · clic droit sur un joueur : inviter dans le groupe",
       ),
     );
     this.setStatus("idle");

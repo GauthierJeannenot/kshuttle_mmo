@@ -18,7 +18,7 @@ export interface RecipeDef {
   /** Version à emplacements d'âme (composant de boss). */
   slotted: boolean;
   /** Potion de l'Alchimiste (2.19) : compétence exigée de la classe active et difficulté (points de chance en moins). */
-  potion?: { skill: string; level: number; difficulty: number };
+  potion?: { skill: string; level: number; difficulty: number; fixedChance?: number };
 }
 
 type Family = "weapon" | "armor" | "accessory";
@@ -106,6 +106,21 @@ export const POTION_RECIPES: RecipeDef[] = [
   potion("berserkr_draught", 8, 20, 75, [["wyrm_scale", 3], ["ember_heart", 1]]),
 ];
 
-export const RECIPES: RecipeDef[] = [...ITEMS.flatMap((d) => (d.kind === "equipment" ? recipesFor(d) : [])), ...POTION_RECIPES];
+/** Pierre d'éveil (2.21) : un composant de chaque boss, réussite assurée, avec Appel de l'homoncule. */
+export const AWAKENING_RECIPE: RecipeDef = {
+  id: "awakening_stone",
+  item: "awakening_stone",
+  materials: [
+    { item: "boss_core_z1", quantity: 1 },
+    { item: "boss_core_z2", quantity: 1 },
+    { item: "boss_core_z3", quantity: 1 },
+  ],
+  currency: 2000,
+  minLevel: 1,
+  slotted: false,
+  potion: { skill: "mokkurkalfi_call", level: 1, difficulty: 0, fixedChance: 100 },
+};
+
+export const RECIPES: RecipeDef[] = [...ITEMS.flatMap((d) => (d.kind === "equipment" ? recipesFor(d) : [])), ...POTION_RECIPES, AWAKENING_RECIPE];
 
 export const RECIPES_BY_ID: ReadonlyMap<string, RecipeDef> = new Map(RECIPES.map((r) => [r.id, r]));

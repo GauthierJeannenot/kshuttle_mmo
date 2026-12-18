@@ -27,6 +27,9 @@ import {
   PARTY,
   VENDING,
   POTION_THROW_RANGE,
+  HOMUNCULUS,
+  type HomunSpecies,
+  type HomunState,
   type VendingEntry,
   type VendingState,
   type NpcRole,
@@ -121,6 +124,19 @@ import {
   type WornSoulEffects,
 } from "./equipment.ts";
 import { RECIPES, RECIPES_BY_ID, type RecipeDef } from "./content/recipes.ts";
+import {
+  addHomunXp,
+  canLearnHomunSkill,
+  HOMUN_NUMBERS,
+  HOMUN_SKILLS,
+  homunName,
+  homunSkillLevel,
+  homunState,
+  homunStats,
+  newHomun,
+  type HomunData,
+  type HomunStats,
+} from "./homunculus.ts";
 import { craftPoints, ForgeRanking } from "./forge-ranking.ts";
 import { config } from "./config.ts";
 import { equipmentDef, ITEMS_BY_ID, POTION_COOLDOWN_MS, POTION_HEAL_MS, POTION_TOSS_FACTOR, slottedEquipmentOfZone, type ConsumableDef } from "./content/items.ts";
@@ -267,6 +283,21 @@ export interface Companion {
   nextAttackAt: number;
   /** Niveau de la compétence d'invocation. */
   level: number;
+}
+
+/** Homoncule présent dans le monde (2.21) ; ses données durables sont dans `CharacterData.homun`. */
+interface HomunRuntime {
+  id: EntityId;
+  owner: EntityId;
+  pos: Vec2;
+  facing: number;
+  nextAttackAt: number;
+  /** Recharges de ses compétences, temps de simulation (s). */
+  cooldowns: Map<string, number>;
+  /** Ses propres renforts (Vol furtif, Vol accéléré, Soif de sang). */
+  buffs: Array<{ key: "aspdPct" | "flee" | "atkPct" | "steal"; amount: number; until: number }>;
+  /** Prochaine minute de faim. */
+  nextHungerAt: number;
 }
 
 /** Effets passifs de la classe active, regroupés (recalculés par `refreshStats`). */
@@ -515,6 +546,8 @@ export class World {
   private readonly players = new Map<EntityId, Player>();
   private readonly monsters = new Map<EntityId, Monster>();
   private readonly companions = new Map<EntityId, Companion>();
+  /** Homoncules présents (2.21), par maître. */
+  private readonly homuns = new Map<EntityId, HomunRuntime>();
   private nextCompanionId = 1;
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
@@ -862,6 +895,7 @@ export class World {
       questsTaken: d.quests.taken,
       questAuto: d.quests.auto,
       ...(d.vending ? { vending: this.vendingState(p) } : {}),
+      ...(d.homun ? { homun: this.homunSelfState(p)! } : {}),
     };
   }
 
@@ -1153,6 +1187,8 @@ export class World {
     if (targetId !== undefined && targetId !== p.id) return this.throwBuffPotion(p, uid, def, targetId);
     if (def.minLevel > p.data.level) return "not_unlocked";
     if (this.incapacitated(p)) return "incapacitated";
+    // Aliment d'homoncule (2.21) : donné à la main.
+    if (def.homunFood) return this.feedHomun(p, uid) ? "ok" : "invalid_item";
     // Potions de renfort et huiles (2.19) : sans recharge de potion.
     if (def.buff || def.oil) {
       consumeOne(p.data, uid);
@@ -1219,6 +1255,7 @@ export class World {
   private potionBaseChance(p: Player | undefined, r: RecipeDef): number {
     if (!p) return 0;
     const a = p.stats.attributes;
+    if (r.potion?.fixedChance !== undefined) return r.potion.fixedChance;
     return 20 + p.passives.craftPct.potion + 0.1 * (a.dex + a.luk) + 0.2 * p.data.level - (r.potion?.difficulty ?? 0);
   }
 
@@ -1232,7 +1269,7 @@ export class World {
     if (!canHold(p.data, [createItem(recipe.item)])) return "inventory_full";
     this.payCost(p, recipe.materials, recipe.currency);
     const die = 1 + Math.floor(this.rng() * 10);
-    const chance = Math.min(100, Math.max(1, Math.round(this.potionBaseChance(p, recipe) + die)));
+    const chance = recipe.potion?.fixedChance ?? Math.min(100, Math.max(1, Math.round(this.potionBaseChance(p, recipe) + die)));
     if (this.rng() * 100 >= chance) {
       this.outbox.push({ to: p.id, msg: { t: "craft_result", recipe: recipe.id, success: false, chance } });
       return "ok";
@@ -1743,6 +1780,7 @@ export class World {
       this.updateMonster(m, dt);
     }
     for (const c of [...this.companions.values()]) this.updateCompanion(c);
+    for (const p of this.players.values()) this.updateHomun(p);
     // `self` porte `inCombat` et la cible de l'auto-combat : le renvoyer quand ils changent.
     for (const p of this.players.values()) {
       if (p.autoTarget !== p.sentAutoTarget || this.isInCombat(p) !== p.sentInCombat) p.selfDirty = true;
@@ -1778,7 +1816,7 @@ export class World {
       out.push({
         id: c.id,
         kind: "companion",
-        name: c.type === "clay_golem" ? "Golem d'argile" : "Plante carnivore",
+        name: "Plante carnivore",
         pos: { x: round3(c.pos.x), y: round3(c.pos.y) },
         facing: round3(c.facing),
         hp: 1,
@@ -1786,6 +1824,24 @@ export class World {
         level: 0,
         owner: c.owner,
         companionType: c.type,
+      });
+    }
+    for (const h of this.homuns.values()) {
+      const owner = this.players.get(h.owner);
+      const data = owner?.data.homun;
+      if (!owner || !data) continue;
+      out.push({
+        id: h.id,
+        kind: "companion",
+        name: homunName(data),
+        pos: { x: round3(h.pos.x), y: round3(h.pos.y) },
+        facing: round3(h.facing),
+        hp: Math.max(0, Math.floor(data.hp)),
+        maxHp: this.homunStatsOf(owner, data).maxHp,
+        level: data.level,
+        owner: h.owner,
+        companionType: "homunculus",
+        homun: { species: data.species, evolved: data.evolved },
       });
     }
     for (const g of this.zone.gates) {
@@ -2364,6 +2420,9 @@ export class World {
     if (n.buff && !p.buffs.some((b) => b.skill === n.buff && b.until > this.time)) return "conditions";
     if (n.raven && !p.passives.raven) return "conditions";
     if (n.potion && !this.weakestPotion(p)) return "conditions";
+    // Homoncule (2.21) : Appel exige un homoncule vivant, Résurrection un homoncule mort.
+    if (def.effects.some((e) => e.kind === "homun_call") && (!p.data.homun || p.data.homun.dead)) return "conditions";
+    if (def.effects.some((e) => e.kind === "homun_revive") && !p.data.homun?.dead) return "conditions";
     if (n.currency && p.data.currency < n.currency) return "not_enough_currency";
     // Immobile (Égide de Hildr) : ni attaque ni compétence offensive ; caché sans bouger : seulement ce qui s'y prête.
     if (skill.target === "enemy" && this.hasFlag(p, "immobile")) return "conditions";
@@ -2721,6 +2780,24 @@ export class World {
       case "summon":
         this.summon(p, effect.companion, effect.durationMs, level);
         return;
+      case "homun_call": {
+        const h = p.data.homun;
+        if (!h || h.dead) return;
+        h.summoned = !this.homuns.has(p.id);
+        this.syncHomun(p);
+        p.selfDirty = true;
+        return;
+      }
+      case "homun_revive": {
+        const h = p.data.homun;
+        if (!h?.dead) return;
+        h.dead = false;
+        h.summoned = true;
+        h.hp = Math.max(1, Math.floor((this.homunStatsOf(p, h).maxHp * effect.hpPct) / 100));
+        this.syncHomun(p);
+        p.selfDirty = true;
+        return;
+      }
       case "steal":
         for (const m of monsters) if (alive(m)) this.steal(p, m, effect.chancePct);
         return;
@@ -3333,9 +3410,8 @@ export class World {
   }
 
   /**
-   * Golem : suit son maître et frappe sa cible (ou ce qui l'attaque), toutes les 1,5 s : 10 + 3 × niveau.
-   * Plante : immobile, frappe le monstre libre le plus proche à 3 tuiles toutes les 2 s : (50 + 10 × niveau) % de
-   * l'ATK du maître. Les monstres ne visent pas les compagnons.
+   * Plante carnivore : immobile, frappe le monstre libre le plus proche à 3 tuiles toutes les 2 s : (50 + 10 × niveau) %
+   * de l'ATK du maître. Les monstres ne la visent pas. (Le golem d'argile a laissé place à l'homoncule, 2.21.)
    */
   private updateCompanion(c: Companion): void {
     const owner = this.players.get(c.owner);
@@ -3343,44 +3419,431 @@ export class World {
       this.companions.delete(c.id);
       return;
     }
-    const golem = c.type === "clay_golem";
-    const reach = golem ? MELEE_RANGE : 3;
+    const reach = 3;
     let target: Monster | undefined;
-    if (golem) {
-      const wanted = owner.focus ?? owner.autoTarget;
-      target = wanted ? this.monsters.get(wanted) : undefined;
-      if (!this.isAlive(target)) target = [...this.monsters.values()].find((m) => this.isAlive(m) && m.aggroTarget === owner.id);
-    } else {
-      let best = Infinity;
-      for (const m of this.monsters.values()) {
-        if (!this.isAlive(m) || !this.freeFor(m, owner) || (this.isBossKind(m) && owner.data.autoCombat.config.bosses === "avoid")) continue;
-        const d = distance(c.pos, m.pos);
-        if (d <= reach && d < best && (m.taggedBy !== null || m.aggroTarget !== null)) {
-          best = d;
-          target = m;
-        }
+    let best = Infinity;
+    for (const m of this.monsters.values()) {
+      if (!this.isAlive(m) || !this.freeFor(m, owner) || (this.isBossKind(m) && owner.data.autoCombat.config.bosses === "avoid")) continue;
+      const d = distance(c.pos, m.pos);
+      if (d <= reach && d < best && (m.taggedBy !== null || m.aggroTarget !== null)) {
+        best = d;
+        target = m;
       }
     }
-    if (golem) {
-      const goal = target && this.isAlive(target) ? target.pos : owner.pos;
-      const stopAt = target ? reach - 0.2 : 1.2;
-      const d = distance(c.pos, goal);
-      if (d > stopAt) {
-        const dir = { x: (goal.x - c.pos.x) / d, y: (goal.y - c.pos.y) / d };
-        c.pos = stepMovement(this.zone.info, c.pos, dir, TICK_SECONDS, PLAYER_SPEED, config.monster.radius);
-        c.facing = Math.atan2(dir.y, dir.x);
-      }
-      // Trop loin (porte, chemin bloqué) : il rejoint son maître.
-      if (distance(c.pos, owner.pos) > 12) c.pos = { ...owner.pos };
-    }
-    if (!target || !this.isAlive(target) || distance(c.pos, target.pos) > reach || this.time < c.nextAttackAt) return;
-    c.nextAttackAt = this.time + (golem ? 1.5 : 2);
+    if (!target || this.time < c.nextAttackAt) return;
+    c.nextAttackAt = this.time + 2;
     c.facing = Math.atan2(target.pos.y - c.pos.y, target.pos.x - c.pos.x);
-    const base = golem
-      ? 10 + 3 * owner.data.level
-      : ((owner.stats.derived.atk + owner.stats.derived.weaponAtk) * (50 + 10 * c.level)) / 100;
+    const base = ((owner.stats.derived.atk + owner.stats.derived.weaponAtk) * (50 + 10 * c.level)) / 100;
     const amount = Math.max(1, Math.floor((base * (100 + owner.passives.companionPct)) / 100));
-    this.damageMonster(target, owner, amount, golem ? "mokkurkalfi_call" : "carnivorous_sprout");
+    this.damageMonster(target, owner, amount, "carnivorous_sprout");
+  }
+
+  // -------------------------------------------------------------------------
+  // Homoncule de l'Alchimiste (contrat 2.21)
+  // -------------------------------------------------------------------------
+
+  /** Identifiant d'entité de l'homoncule d'un joueur. */
+  static homunEntityId(owner: EntityId): EntityId {
+    return `h-${owner}`;
+  }
+
+  private homunStatsOf(owner: Player, h: HomunData): HomunStats {
+    return homunStats(h, owner.passives.companionPct);
+  }
+
+  /** Doit-il être dans le monde ? Alchimiste vivant, homoncule vivant et appelé, maître sans échoppe. */
+  private homunPresent(p: Player): boolean {
+    const h = p.data.homun;
+    return !!h && !h.dead && h.summoned && p.data.job === "alchemist" && p.respawnAt === null && !p.data.vending;
+  }
+
+  /** Fait apparaître ou disparaître l'homoncule selon `homunPresent`. */
+  private syncHomun(p: Player): HomunRuntime | undefined {
+    const present = this.homunPresent(p);
+    let h = this.homuns.get(p.id);
+    if (!present) {
+      if (h) this.despawnHomun(h);
+      return undefined;
+    }
+    if (!h) {
+      h = {
+        id: World.homunEntityId(p.id),
+        owner: p.id,
+        pos: { x: p.pos.x + 0.7, y: p.pos.y + 0.7 },
+        facing: p.facing,
+        nextAttackAt: this.time + 1,
+        cooldowns: new Map(),
+        buffs: [],
+        nextHungerAt: this.time + 60,
+      };
+      if (!this.isValidPosition(h.pos)) h.pos = { ...p.pos };
+      this.homuns.set(p.id, h);
+      p.selfDirty = true;
+    }
+    return h;
+  }
+
+  private despawnHomun(h: HomunRuntime): void {
+    this.homuns.delete(h.owner);
+    for (const m of this.monsters.values()) if (m.aggroTarget === h.id) this.loseTarget(m);
+    const owner = this.players.get(h.owner);
+    if (owner) owner.selfDirty = true;
+  }
+
+  /** État de son homoncule pour `self`. */
+  private homunSelfState(p: Player): HomunState | undefined {
+    const h = p.data.homun;
+    if (!h) return undefined;
+    return homunState(h, this.homuns.has(p.id), h.hp, p.passives.companionPct);
+  }
+
+  /** Création (ou changement d'espèce : repart du niveau 1), hors combat, avec Appel de l'homoncule. */
+  homunCreate(playerId: EntityId, species: HomunSpecies): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    if (p.data.job !== "alchemist" || this.levelOf(p, SKILLS_BY_ID.get("mokkurkalfi_call")!) <= 0) return "not_unlocked";
+    if (this.isInCombat(p)) return "in_combat";
+    const old = this.homuns.get(p.id);
+    if (old) this.despawnHomun(old);
+    p.data.homun = newHomun(species);
+    p.data.homun.hp = this.homunStatsOf(p, p.data.homun).maxHp;
+    this.syncHomun(p);
+    p.selfDirty = true;
+    return "ok";
+  }
+
+  /** Un point de compétence d'homoncule. */
+  homunLearn(playerId: EntityId, skill: string): SkillResult {
+    const p = this.players.get(playerId);
+    const h = p?.data.homun;
+    if (!p || !h) return "not_unlocked";
+    const r = canLearnHomunSkill(h, skill);
+    if (r !== "ok") return r;
+    h.skills[skill] = homunSkillLevel(h, skill) + 1;
+    p.selfDirty = true;
+    return "ok";
+  }
+
+  /** Évolution : intimité suffisante et Pierre d'éveil consommée ; PV pleins. */
+  homunEvolve(playerId: EntityId): SkillResult {
+    const p = this.players.get(playerId);
+    const h = p?.data.homun;
+    if (!p || !h || p.data.job !== "alchemist") return "not_unlocked";
+    if (h.evolved || h.dead || h.intimacy < HOMUNCULUS.evolveIntimacy) return "conditions";
+    if (countItem(p.data, HOMUNCULUS.evolveItem) < 1) return "not_enough_materials";
+    removeItems(p.data, HOMUNCULUS.evolveItem, 1);
+    h.evolved = true;
+    h.hp = this.homunStatsOf(p, h).maxHp;
+    p.inventoryDirty = true;
+    p.selfDirty = true;
+    return "ok";
+  }
+
+  /** Repas : faim et intimité ; aliment de son espèce seulement. */
+  private feedHomun(p: Player, uid: string): boolean {
+    const h = p.data.homun;
+    const item = p.data.inventory.find((i) => i.uid === uid);
+    const def = item ? ITEMS_BY_ID.get(item.def) : undefined;
+    if (!h || def?.kind !== "consumable" || def.homunFood !== h.species) return false;
+    consumeOne(p.data, uid);
+    h.hunger = Math.min(HOMUNCULUS.hungerMax, h.hunger + HOMUNCULUS.feedAmount);
+    h.intimacy = Math.min(HOMUNCULUS.intimacyMax, h.intimacy + HOMUNCULUS.intimacyPerFeed);
+    p.inventoryDirty = true;
+    p.selfDirty = true;
+    return true;
+  }
+
+  /** XP de son maître : `HOMUNCULUS.xpSharePct` % en plus pour l'homoncule présent. */
+  private shareHomunXp(p: Player, amount: number): void {
+    const h = p.data.homun;
+    if (!h || !this.homuns.has(p.id)) return;
+    const levels = addHomunXp(h, (amount * HOMUNCULUS.xpSharePct) / 100);
+    if (levels.length > 0) h.hp = this.homunStatsOf(p, h).maxHp;
+    p.selfDirty = true;
+  }
+
+  /** Dégâts reçus par l'homoncule ; à 0 PV il meurt (intimité perdue, Résurrection exigée). */
+  private damageHomun(owner: Player, h: HomunRuntime, amount: number, source: EntityId): void {
+    const data = owner.data.homun!;
+    const dealt = Math.min(amount, Math.ceil(data.hp));
+    data.hp -= dealt;
+    this.events.push({ t: "event", kind: "damage", target: h.id, source, amount: dealt });
+    owner.selfDirty = true;
+    if (data.hp > 0) return;
+    data.hp = 0;
+    data.dead = true;
+    data.intimacy = Math.max(0, data.intimacy - HOMUNCULUS.intimacyPerDeath);
+    this.events.push({ t: "event", kind: "death", target: h.id, source });
+    this.despawnHomun(h);
+  }
+
+  private homunBuff(h: HomunRuntime, key: HomunRuntime["buffs"][number]["key"]): number {
+    let total = 0;
+    for (const b of h.buffs) if (b.key === key && b.until > this.time) total += b.amount;
+    return total;
+  }
+
+  /** Défense de l'homoncule face à un monstre. */
+  private homunDefender(st: HomunStats, h: HomunRuntime): Defender {
+    return {
+      kind: "player",
+      def: st.def,
+      defSoft: Math.floor(st.attributes.vit / 2),
+      mdef: st.mdef,
+      mdefSoft: st.mdefSoft,
+      flee: st.flee + this.homunBuff(h, "flee"),
+      perfectDodge: 0,
+      attributes: st.attributes,
+    };
+  }
+
+  /** Un monstre qui vise l'homoncule : poursuite et attaque normale (ses compétences visent les joueurs). */
+  private monsterVsHomun(m: Monster, h: HomunRuntime, dt: number): void {
+    const owner = this.players.get(h.owner);
+    if (!owner?.data.homun || distance(m.pos, h.pos) > m.type.chaseRange) {
+      this.loseTarget(m);
+      return;
+    }
+    const d = distance(m.pos, h.pos);
+    if (d > m.type.attackRange) {
+      if (m.type.ai.immobile || this.hasAilment(m, "root")) return;
+      if (!m.path || m.path.length === 0 || this.time >= m.nextRepathAt) {
+        m.path = findPath(this.zone.info, m.pos, h.pos, config.monster.radius);
+        m.nextRepathAt = this.time + config.auto.repathInterval;
+      }
+      if (m.path) this.followPath(m, m.path, this.monsterSpeed(m), dt, () => distance(m.pos, h.pos) <= m.type.attackRange, config.monster.radius);
+      return;
+    }
+    m.path = null;
+    m.facing = Math.atan2(h.pos.y - m.pos.y, h.pos.x - m.pos.x);
+    if (this.time < m.nextAttackAt) return;
+    m.nextAttackAt = this.time + m.type.attackCooldown / (1 - this.monsterDebuffPct(m, "speed") / 100);
+    const st = monsterStats(m.type);
+    const keep = (1 - this.monsterDebuffPct(m, "attack") / 100) * (this.hasAilment(m, "curse") ? 0.75 : 1);
+    const hst = this.homunStatsOf(owner, owner.data.homun);
+    const out = physicalAttack(
+      { kind: "monster", atkMin: Math.floor(st.atkMin * keep), atkMax: Math.floor(st.atkMax * keep), hit: st.hit },
+      this.homunDefender(hst, h),
+      { ratioPct: 100, basic: true },
+      this.rng,
+    );
+    if (out.result === "miss") {
+      this.events.push({ t: "event", kind: "miss", target: h.id, source: m.id });
+      return;
+    }
+    this.damageHomun(owner, h, out.amount, m.id);
+  }
+
+  /** Coup de l'homoncule sur un monstre : le monstre libre (ou qui le visait) se retourne contre lui. */
+  private homunHit(owner: Player, h: HomunRuntime, m: Monster, amount: number, skill: string): void {
+    const before = m.aggroTarget;
+    this.damageMonster(m, owner, amount, skill as SkillId, false, h.id);
+    if (this.isAlive(m) && (before === null || before === h.id || m.type.ai.changeTarget)) m.aggroTarget = h.id;
+    // Soif de sang : vol de vie.
+    const steal = this.homunBuff(h, "steal");
+    const data = owner.data.homun!;
+    if (steal > 0 && amount > 0) data.hp = Math.min(this.homunStatsOf(owner, data).maxHp, data.hp + Math.floor((amount * steal) / 100));
+  }
+
+  private homunReady(h: HomunRuntime, id: string): boolean {
+    return this.time >= (h.cooldowns.get(id) ?? 0);
+  }
+
+  /** Renfort de l'homoncule sur son maître (et son groupe proche pour l'Élan d'Eir), venu d'une compétence d'homoncule. */
+  private homunOwnerBuff(owner: Player, h: HomunRuntime, skill: string, stat: StatKey, amount: number, durationMs: number): void {
+    owner.buffs = owner.buffs.filter((b) => b.skill !== `homun:${skill}`);
+    owner.buffs.push({ skill: `homun:${skill}`, stat, amount, until: this.time + durationMs / 1000, source: h.id });
+    this.refreshStats(owner);
+  }
+
+  /**
+   * Compétences lancées seules par l'homoncule (choix de Gauthier : points à la main, sorts seuls) : soins sous
+   * un seuil de PV, renforts en combat, attaques sur la cible. Renvoie vrai si une compétence part.
+   */
+  private homunSkills(owner: Player, h: HomunRuntime, data: HomunData, st: HomunStats, target: Monster | undefined): boolean {
+    const lv = (id: string) => homunSkillLevel(data, id);
+    const ready = (id: string) => lv(id) > 0 && this.homunReady(h, id);
+    const use = (id: string) => {
+      const def = HOMUN_SKILLS.find((s) => s.id === id)!;
+      h.cooldowns.set(id, this.time + def.cooldownMs / 1000);
+      this.events.push({ t: "event", kind: "skill", source: h.id, target: target?.id ?? owner.id, skill: id as SkillId });
+    };
+    const inCombat = this.isInCombat(owner) || !!target;
+    const ownerPct = (owner.hp / this.maxHpOf(owner)) * 100;
+    const healBoost = 100 + (data.species === "eir" ? HOMUN_NUMBERS.eirMindHeal(lv("eir_mind")) * (lv("eir_mind") > 0 ? 1 : 0) : 0);
+    switch (data.species) {
+      case "eir": {
+        if (ready("eir_surge") && ownerPct < 40) {
+          use("eir_surge");
+          const party = this.partyAround(owner, owner.pos, 5);
+          for (const a of party) this.healPlayer(a, Math.floor((this.maxHpOf(a) * HOMUN_NUMBERS.eirSurgePct(lv("eir_surge"))) / 100), h.id, null);
+          return true;
+        }
+        if (ready("eir_hands") && ownerPct < 80) {
+          use("eir_hands");
+          this.healPlayer(owner, Math.floor((healAmount(data.level, st.attributes.int, HOMUN_NUMBERS.eirHandsFactor(lv("eir_hands"))) * healBoost) / 100), h.id, null);
+          return true;
+        }
+        if (ready("eir_flight") && inCombat) {
+          use("eir_flight");
+          this.homunOwnerBuff(owner, h, "eir_flight", "moveSpeedPct", HOMUN_NUMBERS.eirFlightSpeed(lv("eir_flight")), 40_000);
+          return true;
+        }
+        return false;
+      }
+      case "mokkur": {
+        const attackers = [...this.monsters.values()].filter((m) => this.isAlive(m) && m.aggroTarget === owner.id);
+        if (ready("mokkur_swap") && ownerPct < 60 && attackers.length > 0) {
+          use("mokkur_swap");
+          const here = { ...h.pos };
+          h.pos = { ...owner.pos };
+          owner.pos = here;
+          for (const m of attackers) if (this.rng() * 100 < HOMUN_NUMBERS.mokkurSwapChance(lv("mokkur_swap"))) m.aggroTarget = h.id;
+          return true;
+        }
+        if (ready("mokkur_bloodlust") && inCombat) {
+          use("mokkur_bloodlust");
+          const until = this.time + 60;
+          h.buffs.push({ key: "atkPct", amount: HOMUN_NUMBERS.mokkurBloodAtk(lv("mokkur_bloodlust")), until }, { key: "steal", amount: HOMUN_NUMBERS.mokkurBloodSteal(lv("mokkur_bloodlust")), until });
+          return true;
+        }
+        if (ready("mokkur_bulwark") && inCombat) {
+          use("mokkur_bulwark");
+          this.homunOwnerBuff(owner, h, "mokkur_bulwark", "vit", HOMUN_NUMBERS.mokkurBulwarkVit(lv("mokkur_bulwark")), 60_000);
+          return true;
+        }
+        return false;
+      }
+      case "hrafn": {
+        if (ready("hrafn_flit") && inCombat) {
+          use("hrafn_flit");
+          h.buffs.push({ key: "aspdPct", amount: HOMUN_NUMBERS.hrafnFlitAspd(lv("hrafn_flit")), until: this.time + 40 });
+          return true;
+        }
+        if (ready("hrafn_fleet") && inCombat) {
+          use("hrafn_fleet");
+          h.buffs.push({ key: "flee", amount: HOMUN_NUMBERS.hrafnFleetFlee(lv("hrafn_fleet")), until: this.time + 60 });
+          return true;
+        }
+        if (!target || distance(h.pos, target.pos) > st.range + 0.3) return false;
+        const pct = ready("hrafn_dive") ? HOMUN_NUMBERS.hrafnDivePct(lv("hrafn_dive")) : ready("hrafn_moon") ? HOMUN_NUMBERS.hrafnMoonPct(lv("hrafn_moon")) : 0;
+        if (pct === 0) return false;
+        const id = ready("hrafn_dive") ? "hrafn_dive" : "hrafn_moon";
+        use(id);
+        this.homunStrike(owner, h, data, st, target, pct, id, id === "hrafn_dive");
+        return true;
+      }
+      case "glod": {
+        if (ready("glod_chaos") && (ownerPct < 80 || data.hp < st.maxHp * 0.8)) {
+          use("glod_chaos");
+          const amount = healAmount(data.level, st.attributes.int, HOMUN_NUMBERS.glodChaosFactor(lv("glod_chaos")));
+          if (ownerPct < 80 && this.rng() < 0.5) this.healPlayer(owner, amount, h.id, null);
+          else data.hp = Math.min(st.maxHp, data.hp + amount);
+          return true;
+        }
+        if (!target || distance(h.pos, target.pos) > 6) return false;
+        if (ready("glod_blaze") && data.hp > st.maxHp * 0.5) {
+          use("glod_blaze");
+          for (const m of [...this.monsters.values()]) {
+            if (!this.isAlive(m) || distance(m.pos, h.pos) > 3 || !this.freeFor(m, owner)) continue;
+            this.homunMagic(owner, h, st, m, HOMUN_NUMBERS.glodBlazePct(lv("glod_blaze")), "fire", "glod_blaze");
+          }
+          data.hp = 1;
+          return true;
+        }
+        if (ready("glod_caprice")) {
+          use("glod_caprice");
+          const elements: Element[] = ["fire", "water", "wind", "earth"];
+          const element = elements[Math.floor(this.rng() * 4)]!;
+          const bolts = 1 + Math.floor(this.rng() * HOMUN_NUMBERS.glodCaprice(lv("glod_caprice")));
+          this.homunMagic(owner, h, st, target, 100 * bolts, element, "glod_caprice");
+          return true;
+        }
+        return false;
+      }
+    }
+  }
+
+  /** Coup physique de l'homoncule (attaque normale ou compétence), modificateur d'élément neutre du monstre. */
+  private homunStrike(owner: Player, h: HomunRuntime, data: HomunData, st: HomunStats, m: Monster, ratioPct: number, skill: string, sure = false): void {
+    const atkPct = 100 + this.homunBuff(h, "atkPct");
+    const out = physicalAttack(
+      { kind: "monster", atkMin: Math.floor((st.atk * 0.9 * atkPct) / 100), atkMax: Math.floor((st.atk * 1.1 * atkPct) / 100), hit: st.hit },
+      this.monsterDefender(m),
+      { ratioPct, basic: skill === "homun_attack" && !sure, canMiss: !sure, multiplierPct: this.elementPctOn(m, undefined, "neutral") },
+      this.rng,
+    );
+    h.facing = Math.atan2(m.pos.y - h.pos.y, m.pos.x - h.pos.x);
+    if (out.result === "miss") {
+      this.events.push({ t: "event", kind: "miss", target: m.id, source: h.id });
+      return;
+    }
+    void data;
+    this.homunHit(owner, h, m, out.amount, skill);
+  }
+
+  private homunMagic(owner: Player, h: HomunRuntime, st: HomunStats, m: Monster, ratioPct: number, element: Element, skill: string): void {
+    const amount = magicAttack({ matkMin: Math.floor(st.matk * 0.8), matkMax: st.matk }, this.monsterDefender(m), { ratioPct, multiplierPct: this.elementPctOn(m, undefined, element) }, this.rng);
+    this.homunHit(owner, h, m, amount, skill);
+  }
+
+  /**
+   * Un tick d'homoncule : faim (repas seul depuis le sac), résurrection automatique en auto-combat, suivi du
+   * maître, compétences, attaque normale de la cible du maître (ou de ce qui les attaque).
+   */
+  private updateHomun(p: Player): void {
+    const data = p.data.homun;
+    // Résurrection automatique (choix de Gauthier : l'auto-combat la lance seul).
+    if (data?.dead && p.data.autoCombat.enabled && p.data.job === "alchemist" && p.respawnAt === null && !p.casting) {
+      const revive = SKILLS_BY_ID.get("mokkurkalfi_mend")!;
+      const level = this.levelOf(p, revive);
+      if (level > 0 && this.skillReady(p, revive) && !this.incapacitated(p)) this.castSkill(p, revive, p);
+    }
+    const h = this.syncHomun(p);
+    if (!h || !data) return;
+    // Faim : une minute de jeu = `hungerPerMinute` ; il mange seul sous le seuil ; affamé, il perd de l'intimité.
+    if (this.time >= h.nextHungerAt) {
+      h.nextHungerAt = this.time + 60;
+      data.hunger = Math.max(0, data.hunger - HOMUNCULUS.hungerPerMinute);
+      if (data.hunger <= HOMUNCULUS.feedBelow) {
+        const food = p.data.inventory.find((i) => ITEMS_BY_ID.get(i.def)?.kind === "consumable" && (ITEMS_BY_ID.get(i.def) as ConsumableDef).homunFood === data.species);
+        if (food) this.feedHomun(p, food.uid);
+      }
+      if (data.hunger <= 0) data.intimacy = Math.max(0, data.intimacy - HOMUNCULUS.intimacyStarvingPerMinute);
+      p.selfDirty = true;
+    }
+    h.buffs = h.buffs.filter((b) => b.until > this.time);
+    const st = this.homunStatsOf(p, data);
+    if (data.hp > st.maxHp) data.hp = st.maxHp;
+    // Régénération lente hors combat (comme le joueur, toutes les 6 s).
+    if (this.tick % 120 === 0 && !this.isInCombat(p)) data.hp = Math.min(st.maxHp, data.hp + Math.max(1, Math.floor(st.maxHp / 50)));
+
+    // Cible : celle du maître, sinon un monstre qui attaque le maître ou l'homoncule.
+    const wanted = p.focus ?? p.autoTarget;
+    let target = wanted ? this.monsters.get(wanted) : undefined;
+    if (!this.isAlive(target)) target = [...this.monsters.values()].find((m) => this.isAlive(m) && (m.aggroTarget === p.id || m.aggroTarget === h.id));
+    if (target && (this.isBossKind(target) && p.data.autoCombat.config.bosses === "avoid" && target.aggroTarget !== h.id)) target = undefined;
+
+    // Déplacement : vers la cible, sinon près du maître.
+    const goal = target ? target.pos : p.pos;
+    const stopAt = target ? st.range - 0.2 : 1.2;
+    const d = distance(h.pos, goal);
+    if (d > stopAt) {
+      const dir = { x: (goal.x - h.pos.x) / d, y: (goal.y - h.pos.y) / d };
+      h.pos = stepMovement(this.zone.info, h.pos, dir, TICK_SECONDS, PLAYER_SPEED, config.monster.radius);
+      h.facing = Math.atan2(dir.y, dir.x);
+    }
+    if (distance(h.pos, p.pos) > HOMUNCULUS.leash) h.pos = { ...p.pos };
+
+    if (this.time < h.nextAttackAt) return;
+    if (this.homunSkills(p, h, data, st, target)) {
+      h.nextAttackAt = this.time + 1;
+      return;
+    }
+    if (!target || distance(h.pos, target.pos) > st.range) return;
+    h.nextAttackAt = this.time + st.attackDelayMs / 1000 / (1 + this.homunBuff(h, "aspdPct") / 100);
+    this.homunStrike(p, h, data, st, target, 100, "homun_attack");
   }
 
   /** Le joueur engage le monstre (attribution s'il est libre, riposte). */
@@ -3499,7 +3962,7 @@ export class World {
   }
 
   /** Inflige des dégâts ; renvoie les dégâts réellement infligés. */
-  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false): number {
+  private damageMonster(m: Monster, attacker: Player, amount: number, skill: SkillId, crit = false, via?: EntityId): number {
     // Attribution au premier qui frappe ; les autres peuvent frapper sans rien gagner.
     this.engage(m, attacker);
     // Marque des Nornes : ce coup fait double dégâts.
@@ -3512,7 +3975,7 @@ export class World {
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
     if (m.type.mvp && dealt > 0) m.damageBy.set(attacker.id, (m.damageBy.get(attacker.id) ?? 0) + dealt);
-    this.events.push({ t: "event", kind: "damage", target: m.id, source: attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
+    this.events.push({ t: "event", kind: "damage", target: m.id, source: via ?? attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
     if (m.hp <= 0) this.killMonster(m, attacker.id);
     return dealt;
   }
@@ -3745,6 +4208,7 @@ export class World {
 
   /** XP au joueur ; chaque niveau gagné rend tous les PV et est annoncé à la zone. */
   grantXp(p: Player, amount: number): void {
+    this.shareHomunXp(p, amount);
     const levels = addXp(p.data, amount);
     p.selfDirty = true;
     if (levels.length === 0) return;
@@ -4255,6 +4719,15 @@ export class World {
     if (m.aggroTarget === null && m.type.ai.aggressive) {
       const prey = this.nearestPlayer(m.pos, m.type.viewRange, m);
       if (prey) m.aggroTarget = prey.id;
+    }
+
+    // Homoncule visé (2.21) : poursuite et attaque normale.
+    if (m.aggroTarget !== null && !this.players.has(m.aggroTarget)) {
+      const h = [...this.homuns.values()].find((x) => x.id === m.aggroTarget);
+      if (h) {
+        this.monsterVsHomun(m, h, dt);
+        return;
+      }
     }
 
     // Combat : poursuivre et frapper la cible tant qu'elle reste à portée de poursuite (Ragnarok : pas de laisse).

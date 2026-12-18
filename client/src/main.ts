@@ -29,6 +29,7 @@ import { QuestTrackerPanel } from "./ui/quest-tracker";
 import { ShopWindow } from "./ui/shop";
 import { ForgeWindow } from "./ui/forge";
 import { CartWindow } from "./ui/cart";
+import { HomunWindow } from "./ui/homunculus";
 import { VendingWindow, VendShopWindow } from "./ui/vending";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
@@ -201,6 +202,11 @@ async function start(): Promise<void> {
     craft: (recipe, stars, element) => session.craft(recipe, stars, element),
     ranking: () => session.requestForgeRanking(),
   });
+  const homunWin = new HomunWindow(ui, {
+    create: (species) => session.homunCreate(species),
+    learn: (skill) => session.homunLearn(skill),
+    evolve: () => session.homunEvolve(),
+  });
   const cartWin = new CartWindow(ui, {
     put: (uid, quantity) => session.cartPut(uid, quantity),
     take: (uid, quantity) => session.cartTake(uid, quantity),
@@ -251,6 +257,7 @@ async function start(): Promise<void> {
     { label: "Compétences", key: "P", win: skillWin.win, open: () => skillWin.open() },
     { label: "Inventaire", key: "I", win: invWin.win, open: () => invWin.open() },
     { label: "Chariot", key: "U", win: cartWin.win, open: () => cartWin.open() },
+    { label: "Homoncule", key: "O", win: homunWin.win, open: () => homunWin.open() },
     { label: "Échoppe", key: "N", win: vendWin.win, open: () => vendWin.open() },
     { label: "Boutique", key: "B", win: shopWin.win, open: () => shopWin.open() },
     { label: "Forge", key: "F", win: forgeWin.win, open: () => forgeWin.open() },
@@ -339,6 +346,10 @@ async function start(): Promise<void> {
         if (cartWin.win.visible) cartWin.win.hide();
         else cartWin.open();
         break;
+      case "o":
+        if (homunWin.win.visible) homunWin.win.hide();
+        else homunWin.open();
+        break;
       case "n":
         if (vendWin.win.visible) vendWin.win.hide();
         else vendWin.open();
@@ -364,6 +375,7 @@ async function start(): Promise<void> {
         else if (autoWin.win.visible) autoWin.win.hide();
         else if (storageWin.win.visible) storageWin.win.hide();
         else if (cartWin.win.visible) cartWin.win.hide();
+        else if (homunWin.win.visible) homunWin.win.hide();
         else if (vendShopWin.win.visible) vendShopWin.win.hide();
         else if (vendWin.win.visible) vendWin.win.hide();
         else if (questWin.win.visible) questWin.win.hide();
@@ -474,7 +486,7 @@ async function start(): Promise<void> {
     koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
     const me = state.me;
     const serverNow = state.wallClock.serverNow(now);
-    frame.update(me, state.selfEntity, playerName(), state.skills, serverNow, (def) => state.shop.find((o) => o.item === def)?.name ?? state.inventory.find((i) => i.def === def)?.name ?? "Potion");
+    frame.update(me, state.selfEntity, playerName(), state.buffSkills(), serverNow, (def) => state.shop.find((o) => o.item === def)?.name ?? state.inventory.find((i) => i.def === def)?.name ?? "Potion");
     partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
       const slots = skillBar(state.skills, me, serverNow);
@@ -507,6 +519,7 @@ async function start(): Promise<void> {
     shopWin.update(state.shop, me, state.inventory);
     forgeWin.update(state.recipes, me, state.inventory, state.forgeRanking, state.skills);
     cartWin.update(state.inventory, state.cart, state.inventorySize, me?.cartSize ?? 0, me?.inCombat ?? false);
+    homunWin.update(me, state.homunSkills, state.inventory);
     vendWin.update(me, state.inventory, playerName());
     vendShopWin.update(state.vendShop, (state.vendShop && state.latest.get(state.vendShop.vendor)?.name) ?? "", me?.currency ?? 0);
     // Échoppe visée : elle s'ouvre à portée ; but abandonné si le déplacement s'arrête avant.

@@ -25,6 +25,7 @@ import { DEFAULT_JOB } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
 import { skillInfos } from "./content/skills.ts";
 import { ForgeRanking } from "./forge-ranking.ts";
+import { homunSkillInfos } from "./homunculus.ts";
 import { PartyManager, type PartyChanges, type PartyResult } from "./party.ts";
 import type { CharacterRecord, CharacterStore } from "./persistence.ts";
 import { TokenBucket } from "./rateLimit.ts";
@@ -557,6 +558,7 @@ export class GameServer {
       shop: shopOffers(),
       storage: player.data.storage,
       storageSize: config.player.storageSlots,
+      homunSkills: homunSkillInfos(),
     });
     this.logger.info(`${record.name} (${player.id}) entre dans la zone ${world.zone.info.id}`);
   }
@@ -656,6 +658,15 @@ export class GameServer {
         return;
       case "cart_take":
         reply("cart_take", w.cartTransfer(player.id, "take", msg.item, msg.quantity));
+        return;
+      case "homun_create":
+        reply("homun_create", w.homunCreate(player.id, msg.species));
+        return;
+      case "homun_learn":
+        reply("homun_learn", w.homunLearn(player.id, msg.skill));
+        return;
+      case "homun_evolve":
+        reply("homun_evolve", w.homunEvolve(player.id));
         return;
       case "forge_ranking": {
         const ranking = w.forgeRankingFor(player.id);

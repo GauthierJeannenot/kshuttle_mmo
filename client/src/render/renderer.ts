@@ -16,7 +16,7 @@ import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
 import { ailmentText, debuffText } from "../game/labels";
 import type { AnimCue } from "../game/anim-cues";
 import { CharacterAnimator } from "./animator";
-import { characterModelFor } from "./character-manifest";
+import { entityModelFor } from "./character-manifest";
 import { planDecor, themeFor, tileKind, type DecorPlacement } from "./decor";
 import { DECOR_MANIFEST, MODELS_BASE_URL, type DecorModelFiles } from "./decor-manifest";
 import { cloneCharacter, instantiate, ModelLibrary } from "./models";
@@ -473,7 +473,7 @@ export class Renderer {
 
   /** Modèle animé selon la classe active : chargement, changement de classe, animation. */
   private updateCharacter(e: EntityState, v: EntityVisual, view: RenderView, dead: boolean, hidden: boolean): void {
-    const spec = e.kind === "player" ? characterModelFor(e.job) : null;
+    const spec = entityModelFor(e);
     const file = spec?.file ?? null;
     if (file !== v.modelFile) {
       this.detachCharacter(v);

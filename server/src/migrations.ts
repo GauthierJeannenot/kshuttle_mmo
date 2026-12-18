@@ -219,6 +219,15 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE characters ADD COLUMN active_build INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 13,
+    name: "homoncule de l'alchimiste",
+    // Contrat 2.21 (choix de Gauthier, 18/12/2026) : homoncule (espèce, niveau, XP, PV, faim, intimité,
+    // compétences), NULL = aucun.
+    sql: `
+      ALTER TABLE characters ADD COLUMN homun JSONB;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

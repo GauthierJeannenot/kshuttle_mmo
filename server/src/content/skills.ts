@@ -143,6 +143,10 @@ export type SkillEffect =
   /** Repousse le monstre de `tiles` tuiles (arrêté par les obstacles). */
   | { kind: "knockback"; tiles: number }
   | { kind: "summon"; companion: CompanionType; durationMs: number }
+  /** Homoncule (2.21) : l'appelle, ou le renvoie s'il est déjà là (Call Homunculus / Vaporize). */
+  | { kind: "homun_call" }
+  /** Homoncule mort (2.21) : ramené à la vie avec `hpPct` % de ses PV, et appelé. */
+  | { kind: "homun_revive"; hpPct: number }
   /** Larcin : chance de voler un objet du butin du monstre, une fois par monstre. */
   | { kind: "steal"; chancePct: number }
   /** Bourse d'autrui : vole des pièces, une fois par monstre. */
@@ -395,7 +399,7 @@ export const AILMENT_NAME: Record<Ailment, string> = {
 };
 
 const COMPANION_LABEL: Record<CompanionType, string> = {
-  clay_golem: "un golem d'argile",
+  homunculus: "son homoncule",
   carnivorous_sprout: "une plante carnivore",
 };
 
@@ -549,6 +553,10 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
       return `Repousse de ${e.tiles} tuiles.`;
     case "summon":
       return `Invoque ${COMPANION_LABEL[e.companion]} qui combat à vos côtés (${seconds(e.durationMs)}).`;
+    case "homun_call":
+      return "Appelle votre homoncule (fenêtre Homoncule pour en créer un), ou le renvoie s'il est déjà là.";
+    case "homun_revive":
+      return `Ramène votre homoncule à la vie avec ${e.hpPct} % de ses PV. L'auto-combat la lance seul.`;
     case "steal":
       return `${e.chancePct} % de chance (+ DEX) de voler un objet du butin du monstre, une fois par monstre.`;
     case "mug":

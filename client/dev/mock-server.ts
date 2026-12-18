@@ -17,15 +17,18 @@
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   BASE_CLASSES,
+  EVOLUTION_BASE,
+  EVOLUTIONS,
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
   SERVER_TICK_HZ,
   type ClientMessage,
   type BaseClass,
+  type Evolution,
   type ServerMessage,
 } from "../../shared/protocol";
-import { makeRecipes, SHOP } from "./mock/content";
+import { HOMUN_SKILLS, makeRecipes, SHOP } from "./mock/content";
 import { MockParties } from "./mock/party";
 import { validateClientMessage } from "./mock/validate";
 import { INVENTORY_SIZE, MockWorld, STORAGE_SIZE, type Character } from "./mock/world";
@@ -33,7 +36,9 @@ import { INVENTORY_SIZE, MockWorld, STORAGE_SIZE, type Character } from "./mock/
 const PORT = Number(process.env.PORT ?? 8090);
 const LATENCY_MS = Number(process.env.MOCK_LATENCY_MS ?? 0);
 /** Classe par défaut d'un nouveau personnage sans `hello.job` (`MOCK_JOB`). */
-const JOB = ((BASE_CLASSES as readonly string[]).includes(process.env.MOCK_JOB ?? "") ? process.env.MOCK_JOB : "guardian") as BaseClass;
+/** `MOCK_JOB` peut aussi nommer une évolution (ex. `alchemist`) : le personnage naît déjà évolué. */
+const MOCK_EVOLUTION = (EVOLUTIONS as readonly string[]).includes(process.env.MOCK_JOB ?? "") ? (process.env.MOCK_JOB as Evolution) : null;
+const JOB = (MOCK_EVOLUTION ? EVOLUTION_BASE[MOCK_EVOLUTION] : (BASE_CLASSES as readonly string[]).includes(process.env.MOCK_JOB ?? "") ? process.env.MOCK_JOB : "guardian") as BaseClass;
 const MAX_PLAYERS = Number(process.env.MOCK_MAX_PLAYERS ?? 30);
 const WITH_BOT = process.env.MOCK_BOT !== "0";
 /** Violations de débit tolérées (sur 10 s) avant fermeture 4004. */
@@ -139,6 +144,7 @@ function handle(c: Client, msg: ClientMessage): void {
       token = `jeton-${Math.random().toString(36).slice(2)}`;
       const name = msg.name.trim().slice(0, LIMITS.nameMax) || "Anonyme";
       character = world.createCharacter(name, msg.job ?? JOB);
+      if (MOCK_EVOLUTION) world.forceEvolution(character, MOCK_EVOLUTION);
       characters.set(token, character);
     }
     world.enter(character);
@@ -155,6 +161,7 @@ function handle(c: Client, msg: ClientMessage): void {
       inventory: structuredClone(character.inventory),
       inventorySize: INVENTORY_SIZE,
       cart: structuredClone(character.cartItems),
+      homunSkills: structuredClone(HOMUN_SKILLS),
       shop: structuredClone(SHOP),
       storage: structuredClone(character.storage),
       storageSize: STORAGE_SIZE,

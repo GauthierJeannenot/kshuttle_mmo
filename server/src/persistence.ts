@@ -6,6 +6,7 @@
  * jamais le jeton lui-même.
  */
 
+import { parseHomun } from "./homunculus.ts";
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import type { AccountStore, CharacterSummary, LoginRecord } from "./accounts.ts";
@@ -407,10 +408,12 @@ interface CharacterRow {
   forge_points: number;
   /** Échoppe ouverte (2.17), NULL = fermée. */
   vending: unknown;
+  /** Homoncule (2.21), NULL = aucun. */
+  homun?: unknown;
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, build, presets, active_build, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, active_build, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending, homun";
 
 /** Relit une échoppe sauvegardée ; ne garde que les lignes dont l'objet est encore dans l'inventaire. */
 export function parseVending(raw: unknown, inventory: readonly ItemInstance[]): StoredVending | undefined {
@@ -469,6 +472,8 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   };
   const vending = parseVending(row.vending, data.inventory);
   if (vending) data.vending = vending;
+  const homun = parseHomun(row.homun);
+  if (homun) data.homun = homun;
   // Contrat 2.9 : ce que le build actif ne peut plus porter (build, type d'arme, niveau) va à l'inventaire,
   // sinon au coffre ; rien n'est perdu.
   dropUnwearable(data);
@@ -769,7 +774,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
       `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
          allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
          auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
-         jobs = $19, skills = $20, forge_points = $21, vending = $22, active_build = $23, updated_at = now()
+         jobs = $19, skills = $20, forge_points = $21, vending = $22, active_build = $23, homun = $24, updated_at = now()
        WHERE id = $1`,
       [
         id,
@@ -795,6 +800,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
         data.forgePoints,
         data.vending ? JSON.stringify(data.vending) : null,
         data.build,
+        data.homun ? JSON.stringify(data.homun) : null,
       ],
     );
     const rows = itemsToRows(data);
