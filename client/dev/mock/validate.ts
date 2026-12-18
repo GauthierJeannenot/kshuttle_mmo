@@ -2,7 +2,7 @@
  * Validation stricte des messages client par le serveur FACTICE, à l'image de ce que promet le contrat :
  * un champ absent, en trop ou de mauvais type donne `bad_message`. Sert à repérer tôt les écarts du client.
  */
-import { AUTO_SKILL_SLOTS, BASE_CLASSES, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, EVOLUTIONS, JOBS, LIMITS } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, BASE_CLASSES, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, EVOLUTIONS, BUILD_SLOTS, LIMITS } from "../../../shared/protocol";
 
 type Check = (v: unknown) => boolean;
 
@@ -73,7 +73,8 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   unequip: { shape: { t: isStr, slot: SLOT } },
   raise_attribute: { shape: { t: isStr, attribute: ATTRIBUTE, amount: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 98 } },
   sit: { shape: { t: isStr, sitting: isBool } },
-  set_job: { shape: { t: isStr, job: oneOf(...JOBS) } },
+  set_build: { shape: { t: isStr, build: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 0 && (v as number) < BUILD_SLOTS } },
+  reset_attributes: { shape: { t: isStr } },
   evolve: { shape: { t: isStr, job: oneOf(...EVOLUTIONS) } },
   learn_skill: { shape: { t: isStr, skill: isStr } },
   reset_skills: { shape: { t: isStr, tree: oneOf("base", "evolution") } },

@@ -165,7 +165,8 @@ async function start(): Promise<void> {
   const playerName = () => state.selfEntity?.name ?? login.name;
   const charWin = new CharacterWindow(ui, {
     raise: (attribute, amount) => session.raiseAttribute(attribute, amount),
-    setJob: (job) => session.setJob(job),
+    setBuild: (build) => session.setBuild(build),
+    resetAttributes: () => session.resetAttributes(),
     evolve: (job) => session.evolve(job),
   });
   const skillWin = new SkillTreeWindow(ui, {

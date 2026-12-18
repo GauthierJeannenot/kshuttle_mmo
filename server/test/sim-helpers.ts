@@ -231,6 +231,10 @@ export function jobCharacter(zone: string, pos: Vec2, job: Job): CharacterData {
     botLearn(data);
     Object.assign(data.autoCombat.config, botBars(data));
     evolveForTest(data, job as keyof typeof EVOLUTION_BASE);
+    // 2.20 : l'évolution garde l'arbre de départ ; le bot le refait pour l'évolution (comme avant la 2.20).
+    data.skills.base = {};
+    data.autoCombat.config.skillOrder = [];
+    data.autoCombat.config.supportOrder = [];
   }
   return data;
 }

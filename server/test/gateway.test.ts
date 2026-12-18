@@ -152,10 +152,14 @@ describe("passerelle WebSocket", () => {
     assert.equal(welcome.self.skills.evolution, null);
   });
 
-  it("set_job, evolve, learn_skill, reset_skills : refus et self ; classe inconnue = bad_message", async () => {
+  it("set_build, reset_attributes, evolve, learn_skill, reset_skills : refus et self ; build hors bornes = bad_message", async () => {
     const { c } = await join("Sigrun", undefined, "support");
-    c.send({ t: "set_job", job: "thief" });
-    await c.waitFor((m): m is Self => m.t === "self" && m.self.job === "thief");
+    c.send({ t: "set_build", build: 2 });
+    await c.waitFor((m): m is Self => m.t === "self" && m.self.build === 2 && m.self.job === "support");
+    c.send({ t: "raise_attribute", attribute: "int", amount: 3 });
+    await c.waitFor((m): m is Self => m.t === "self" && m.self.attributes.int === 4);
+    c.send({ t: "reset_attributes" });
+    await c.waitFor((m): m is Self => m.t === "self" && m.self.attributes.int === 1);
     c.send({ t: "evolve", job: "vargr" });
     const r1 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "evolve");
     assert.equal(r1.reason, "not_unlocked");
@@ -165,9 +169,12 @@ describe("passerelle WebSocket", () => {
     c.send({ t: "reset_skills", tree: "evolution" });
     const r3 = await c.waitFor((m): m is Extract<ServerMessage, { t: "rejected" }> => m.t === "rejected" && m.action === "reset_skills");
     assert.equal(r3.reason, "invalid_skill");
-    const before = c.received.length;
-    c.sendRaw(JSON.stringify({ t: "set_job", job: "pirate" }));
+    let before = c.received.length;
+    c.sendRaw(JSON.stringify({ t: "set_build", build: 3 }));
     assert.equal((await c.waitFor(is("error"), { fromIndex: before })).code, "bad_message");
+    before = c.received.length;
+    c.sendRaw(JSON.stringify({ t: "set_job", job: "thief" }));
+    assert.equal((await c.waitFor(is("error"), { fromIndex: before })).code, "bad_message", "set_job n'existe plus");
   });
 
   it("auto_toggle et auto_config renvoient l'état propre ; conservés à la reconnexion", async () => {

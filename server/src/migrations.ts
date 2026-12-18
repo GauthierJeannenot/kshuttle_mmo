@@ -207,6 +207,18 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX characters_vending_idx ON characters ((vending IS NOT NULL)) WHERE vending IS NOT NULL;
     `,
   },
+  {
+    version: 12,
+    name: "une classe par personnage, trois builds",
+    // Contrat 2.20 (choix de Gauthier, 18/12/2026) : un personnage n'a plus qu'une classe et trois builds
+    // enregistrés (presets devient un tableau de 3, active_build le build actif). Les personnages d'avant, qui
+    // pouvaient jouer plusieurs classes, sont effacés (objets, jetons de jeu par cascade) ; les comptes restent.
+    sql: `
+      TRUNCATE items, characters RESTART IDENTITY CASCADE;
+      ALTER TABLE characters ALTER COLUMN presets SET DEFAULT '[]'::jsonb;
+      ALTER TABLE characters ADD COLUMN active_build INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

@@ -129,12 +129,15 @@ describe("compétences", () => {
     expect(sender.count("use_skill")).toBe(0);
   });
 
-  it("set_job, evolve, learn_skill, reset_skills : envoyés hors combat, refusés localement en combat", () => {
+  it("set_build, reset_attributes, evolve, learn_skill, reset_skills : envoyés hors combat, refusés localement en combat", () => {
     const { sender, session } = readySession();
-    expect(session.setJob("guardian")).toBe(false);
-    expect(session.setJob("archer")).toBe(true);
-    expect(sender.last("set_job")).toEqual({ t: "set_job", job: "archer" });
-    expect(validateClientMessage(sender.last("set_job")!)).toBeNull();
+    expect(session.setBuild(0)).toBe(false);
+    expect(session.setBuild(2)).toBe(true);
+    expect(sender.last("set_build")).toEqual({ t: "set_build", build: 2 });
+    expect(validateClientMessage(sender.last("set_build")!)).toBeNull();
+    expect(validateClientMessage({ t: "set_build", build: 3 } as never)).not.toBeNull();
+    expect(session.resetAttributes()).toBe(true);
+    expect(validateClientMessage(sender.last("reset_attributes")!)).toBeNull();
     expect(session.evolve("bulwark")).toBe(true);
     expect(validateClientMessage(sender.last("evolve")!)).toBeNull();
     expect(session.learnSkill("bash")).toBe(true);
@@ -142,7 +145,8 @@ describe("compétences", () => {
     expect(session.resetSkills("base")).toBe(true);
     expect(validateClientMessage(sender.last("reset_skills")!)).toBeNull();
     session.onMessage({ t: "self", self: selfState({ inCombat: true }) }, 0);
-    expect(session.setJob("mage")).toBe(false);
+    expect(session.setBuild(1)).toBe(false);
+    expect(session.resetAttributes()).toBe(false);
     expect(session.resetSkills("base")).toBe(false);
     expect(session.state.notices.at(-1)?.text).toBe("Impossible en combat");
   });
