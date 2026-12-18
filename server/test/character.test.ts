@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { addItems, addXp, computeStats, createItem, equip, newCharacterData, raiseAttribute, STARTER_POTION, STARTER_POTION_COUNT, STARTER_WEAPON, starterCharacterData, unequip, unspent } from "../src/character.ts";
 import { ITEMS_BY_ID } from "../src/content/items.ts";
 import { config } from "../src/config.ts";
-import { MAX_LEVEL, xpFactor, xpToNext } from "../src/content/progression.ts";
+import { BASE_XP_RATE, MAX_LEVEL, xpFactor, xpToNext } from "../src/content/progression.ts";
 import { attributePointsAt, type Build } from "../../shared/protocol.ts";
 
 const fresh = (build: Build = "hunter") => newCharacterData("z", { x: 1.5, y: 1.5 }, build);
@@ -27,10 +27,11 @@ describe("progression", () => {
     assert.ok(hp("hunter") > hp("volva") && hp("volva") > hp("runecaster"));
   });
 
-  it("courbe d'XP de Ragnarok : 9 XP au niveau 1, croissante, nulle au niveau maximum", () => {
+  it("courbe d'XP de Ragnarok au taux du serveur (×0,2 : table ×5) : 45 XP au niveau 1, croissante, nulle au niveau maximum", () => {
     assert.equal(MAX_LEVEL, 99);
-    assert.equal(xpToNext(1), 9);
-    assert.equal(xpToNext(98), 99_999_998);
+    assert.equal(BASE_XP_RATE, 0.2);
+    assert.equal(xpToNext(1), 45);
+    assert.equal(xpToNext(98), 499_999_990);
     for (let l = 1; l < MAX_LEVEL - 1; l++) assert.ok(xpToNext(l + 1) > xpToNext(l));
     assert.equal(xpToNext(MAX_LEVEL), 0);
   });
@@ -47,7 +48,7 @@ describe("progression", () => {
 
   it("XP plafonnée au niveau maximum", () => {
     const c = fresh();
-    addXp(c, 2e9);
+    addXp(c, 3e9);
     assert.equal(c.level, MAX_LEVEL);
     assert.equal(c.xp, 0);
     assert.deepEqual(addXp(c, 100), []);

@@ -25,7 +25,7 @@ import type {
   StatKey,
   Vec2,
 } from "../../shared/protocol.ts";
-import { AUTO_SKILL_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
+import { AUTO_SKILL_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, jobXpToNext, JOBS, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
@@ -679,7 +679,7 @@ export type EvolveResult = "ok" | "not_unlocked";
  * métier 1 (si elle ne l'était pas), puis devient la classe active.
  */
 export function evolve(c: CharacterData, job: Evolution): EvolveResult {
-  if (jobLevel(c, EVOLUTION_BASE[job]) < MAX_JOB_LEVEL) return "not_unlocked";
+  if (jobLevel(c, EVOLUTION_BASE[job]) < MAX_JOB_LEVEL || c.level < EVOLUTION_MIN_LEVEL) return "not_unlocked";
   c.jobs[job] ??= { level: 1, xp: 0 };
   switchJob(c, job);
   return "ok";

@@ -16,6 +16,7 @@ import {
   jobXpToNext,
   JOBS,
   MAX_JOB_LEVEL,
+  EVOLUTION_MIN_LEVEL,
   type Evolution,
   type Job,
 } from "../../shared/protocol.ts";
@@ -39,6 +40,7 @@ import {
   wornByInactive,
   type CharacterData,
 } from "../src/character.ts";
+import { evolveForTest } from "./evolve-helper.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { SKILLS, SKILLS_BY_ID, treeOf, treeSkills } from "../src/content/skills.ts";
 import { itemsToRows, parseAutoConfig, parseJobs, parsePresets, parseSkillOrder, parseSkills, rowsToItems } from "../src/persistence.ts";
@@ -49,7 +51,7 @@ const fresh = (job: Job = "archer"): CharacterData => {
   const c = newCharacterData("z", { x: 1.5, y: 1.5 }, baseClassOf(job));
   if (isEvolution(job)) {
     c.jobs[baseClassOf(job)] = { level: MAX_JOB_LEVEL, xp: 0 };
-    evolve(c, job as Evolution);
+    evolveForTest(c, job as Evolution);
   }
   return c;
 };
@@ -136,11 +138,15 @@ describe("niveau de métier et points", () => {
 });
 
 describe("évolution", () => {
-  it("seulement au métier maximal de la classe de départ ; arbre de départ séparé à 40 points", () => {
+  it("seulement au métier maximal de la classe de départ et au niveau minimal ; arbre de départ séparé à 40 points", () => {
     const c = fresh("guardian");
     jobUp(c, MAX_JOB_LEVEL - 1);
-    assert.equal(evolve(c, "bulwark"), "not_unlocked");
+    c.level = EVOLUTION_MIN_LEVEL;
+    assert.equal(evolve(c, "bulwark"), "not_unlocked", "métier trop bas");
     jobUp(c, MAX_JOB_LEVEL);
+    c.level = EVOLUTION_MIN_LEVEL - 1;
+    assert.equal(evolve(c, "bulwark"), "not_unlocked", "niveau de base trop bas");
+    c.level = EVOLUTION_MIN_LEVEL;
     learnSkill(c, "shield_bash");
     assert.equal(evolve(c, "bulwark"), "ok");
     assert.equal(c.job, "bulwark");
@@ -257,7 +263,7 @@ function addPlayer(world: World, id: number, job: Job, skills: Record<string, nu
   levelUp(data, level);
   if (isEvolution(job)) {
     data.jobs[baseClassOf(job)] = { level: MAX_JOB_LEVEL, xp: 0 };
-    evolve(data, job as Evolution);
+    evolveForTest(data, job as Evolution);
   }
   for (const [skill, lv] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, job)!][skill] = lv;
   // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).

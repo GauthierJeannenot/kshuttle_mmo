@@ -14,12 +14,13 @@ describe("métiers (contrat 2.11)", () => {
     expect(jobTitle("guardian")).toBe("Gardien");
   });
 
-  it("choix de classe : active, jouable, évolution au métier 41, verrouillée", () => {
-    const me = selfState({ job: "guardian", jobs: { guardian: 40, archer: 3 } });
+  it("choix de classe : active, jouable, évolution au métier 41 et au niveau 20, verrouillée", () => {
+    const me = selfState({ job: "guardian", level: 20, jobs: { guardian: 40, archer: 3 } });
     expect(jobChoice(me, "guardian", "guardian")).toBe("active");
     expect(jobChoice(me, "mage", "mage")).toBe("playable");
     expect(jobChoice(me, "bulwark", "guardian")).toBe("locked");
     expect(jobChoice({ ...me, jobs: { guardian: 41 } }, "bulwark", "guardian")).toBe("evolve");
+    expect(jobChoice({ ...me, level: 19, jobs: { guardian: 41 } }, "bulwark", "guardian")).toBe("locked");
     expect(jobChoice({ ...me, jobs: { guardian: 41, bulwark: 2 } }, "bulwark", "guardian")).toBe("playable");
   });
 

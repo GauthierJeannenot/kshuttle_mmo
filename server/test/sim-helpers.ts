@@ -23,12 +23,21 @@ import {
   type WeaponType,
   type ZoneId,
 } from "../../shared/protocol.ts";
-import { addXp, createItem, equip, evolve, learnSkill, newCharacterData, skillLevel, unspent, type CharacterData } from "../src/character.ts";
+import { addJobXp, addXp, cartSlotsOf, createItem, equip, learnSkill, newCharacterData, skillLevel, unspent, type CharacterData } from "../src/character.ts";
+import { evolveForTest } from "./evolve-helper.ts";
 import { SKILLS_BY_ID, treeOf, treeSkills, type SkillDef } from "../src/content/skills.ts";
 import { TIER1_GEAR } from "../scripts/balance-gear.ts";
 import { equipmentDef } from "../src/content/items.ts";
 import { equipState, rebuild, refineTable } from "../src/equipment.ts";
-import { xpToNext } from "../src/content/progression.ts";
+import { BASE_XP_RATE, JOB_XP_RATE, xpToNext } from "../src/content/progression.ts";
+
+/** XP de métier des fiches de monstres rapportée à leur XP de base (moyenne des zones 1 à 3, environ 0,7). */
+export const JOB_XP_RATIO = 0.7;
+
+/** XP de métier d'un vrai joueur qui a gagné `baseXp` d'XP de base (taux du serveur compris). */
+export function realisticJobXp(baseXp: number): number {
+  return Math.round((baseXp * JOB_XP_RATIO * JOB_XP_RATE) / BASE_XP_RATE);
+}
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { World } from "../src/world.ts";
@@ -44,6 +53,16 @@ export function targetsForLevel(level: number, zone: ZoneId = "jarnvidr"): Monst
   const within = types.filter((t) => t.level <= level).map((t) => t.id);
   if (within.length > 0) return within;
   return [types.reduce((a, b) => (b.level < a.level ? b : a)).id];
+}
+
+/** Morts sur un même type de monstre, à un même niveau, après lesquelles le bot cesse de le chasser. */
+export const BOT_AVOID_AFTER_DEATHS = 2;
+
+/** Cibles du bot sans les types qui l'ont trop tué (au moins une cible gardée : la plus faible). */
+export function avoidTypes(targets: MonsterTypeId[], deathsBy: ReadonlyMap<MonsterTypeId, number>): MonsterTypeId[] {
+  const kept = targets.filter((t) => (deathsBy.get(t) ?? 0) < BOT_AVOID_AFTER_DEATHS);
+  if (kept.length > 0) return kept;
+  return [targets.reduce((a, b) => (MONSTER_TYPES_BY_ID.get(b)!.level < MONSTER_TYPES_BY_ID.get(a)!.level ? b : a))];
 }
 
 /** Potions emportées par le bot (stock large, achetées en ville par un vrai joueur) et seuil de la potion automatique. */
@@ -117,9 +136,26 @@ function botScore(skill: SkillDef, job: Job): number {
     const fits = damage.some((e) => ("type" in e ? e.type : "physical") === "fixed" || (("type" in e ? e.type : "physical") === "magic") === caster);
     return fits ? 3 : 0;
   }
+  // Sphères (Valkyrie, Call Spirits de Ragnarok) : sans elles, ses coups ne partent pas.
+  if (lv.effects.some((e) => e.kind === "spheres")) return 2.5;
   if (lv.effects.some((e) => e.kind === "heal" || e.kind === "hot" || e.kind === "buff")) return 2;
+  // Chariot (2.16) : il nourrit la Roue de braise et la Charge du chariot.
+  if (lv.passives.some((e) => e.kind === "cart")) return 1.5;
   if (lv.passives.some((e) => e.kind === "stat")) return 1;
   return 0;
+}
+
+/**
+ * Chariot (2.16) : comme un vrai marchand, le bot le garde plein (des babioles suffisent, la Roue de braise compte
+ * les emplacements occupés).
+ */
+function fillCart(data: CharacterData): void {
+  while (data.cart.length < cartSlotsOf(data)) data.cart.push(createItem("ash_blade"));
+}
+
+/** Niveau appris d'un sort élémentaire (0 pour une compétence neutre ou sans élément : ordre du catalogue gardé). */
+function elementalLevel(data: CharacterData, skill: SkillDef): number {
+  return skill.element && skill.element !== "neutral" ? skillLevel(data, skill.id) : 0;
 }
 
 /** Prochaine compétence à monter : la plus utile non maximale, ou son premier prérequis manquant. */
@@ -135,7 +171,9 @@ function botNextSkill(data: CharacterData): SkillId | null {
   const candidates = trees
     .flatMap((t) => treeSkills(t))
     .filter((s) => treeOf(s, data.job) && !s.chained && skillLevel(data, s.id) < s.maxLevel)
-    .sort((a, b) => botScore(b, data.job) - botScore(a, data.job));
+    // Sorts élémentaires : montés de front (le mage apprend plusieurs éléments, comme un vrai joueur, au lieu d'un seul
+    // sort que la moitié des monstres résistent).
+    .sort((a, b) => botScore(b, data.job) - botScore(a, data.job) || elementalLevel(data, a) - elementalLevel(data, b));
   const tried = new Set<SkillId>();
   for (const skill of candidates) {
     const id = want(skill);
@@ -192,7 +230,7 @@ export function jobCharacter(zone: string, pos: Vec2, job: Job): CharacterData {
     data.jobs[base] = { level: MAX_JOB_LEVEL, xp: 0 };
     botLearn(data);
     Object.assign(data.autoCombat.config, botBars(data));
-    evolve(data, job as keyof typeof EVOLUTION_BASE);
+    evolveForTest(data, job as keyof typeof EVOLUTION_BASE);
   }
   return data;
 }
@@ -255,8 +293,15 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   const world = new World(zone, { rng });
   const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
   const startLevel = opts.startLevel ?? 1;
-  while (data.level < startLevel) addXp(data, xpToNext(data.level) - data.xp);
+  // Niveau de métier d'un vrai joueur parti du niveau 1 : l'XP de métier des monstres vaut environ JOB_XP_RATIO fois
+  // leur XP de base, aux taux du serveur (une classe de départ arrive ainsi avec ses sorts, pas au métier 1).
+  let baseXp = 0;
+  while (data.level < startLevel) {
+    baseXp += xpToNext(data.level) - data.xp;
+    addXp(data, xpToNext(data.level) - data.xp);
+  }
   data.xp = 0;
+  if (!isEvolution(role)) addJobXp(data, realisticJobXp(baseXp));
   data.hp = Number.MAX_SAFE_INTEGER; // ramené aux PV max par addPlayer
   // Équipement forgé du palier 1 quand aucun équipement n'est donné.
   equipGear(data, opts.gear ?? TIER1_GEAR[role]);
@@ -264,6 +309,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   botLearn(data);
   Object.assign(data.autoCombat.config, botBars(data));
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
+  fillCart(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
   world.setAutoEnabled(p.id, true);
   let currentTargets = "";
@@ -271,8 +317,11 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   const stopAt = opts.stopAtLevel ?? 10;
   const run: BotRun = { levelTimes: new Map(), deaths: 0, kills: 0, loot: 0, finalLevel: startLevel };
   const ticks = minutes * 60 * 20;
+  // Comme un vrai joueur, le bot évite un type de monstre qui l'a tué `BOT_AVOID_AFTER_DEATHS` fois à ce niveau
+  // (il le retire de ses cibles jusqu'au niveau suivant ; un monstre agressif peut encore l'attaquer).
+  const deathsBy = new Map<MonsterTypeId, number>();
   for (let i = 0; i < ticks; i++) {
-    const t = targetsForLevel(p.data.level, zone.info.id);
+    const t = avoidTypes(targetsForLevel(p.data.level, zone.info.id), deathsBy);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
       world.setAutoConfig(p.id, { ...botBars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
@@ -290,9 +339,15 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
       if (ev.kind === "job_level_up" && ev.target === p.id) {
         const copy = structuredClone(p.data);
         for (const id of botLearn(copy)) world.learn(p.id, id);
+        fillCart(p.data);
         world.setAutoConfig(p.id, { ...p.data.autoCombat.config, ...botBars(p.data) });
       }
-      if (ev.kind === "death" && ev.target === p.id) run.deaths++;
+      if (ev.kind === "death" && ev.target === p.id) {
+        run.deaths++;
+        const killer = ev.source ? world.allMonsters().find((m) => m.id === ev.source)?.type.id : undefined;
+        if (killer) deathsBy.set(killer, (deathsBy.get(killer) ?? 0) + 1);
+      }
+      if (ev.kind === "level_up") deathsBy.clear();
       if (ev.kind === "death" && ev.target !== p.id) run.kills++;
     }
     for (const o of world.drainOutbox()) if ("items" in o.msg) run.loot += o.msg.items.length;

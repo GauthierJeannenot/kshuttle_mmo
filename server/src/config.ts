@@ -32,8 +32,8 @@ export const config = {
   },
 
   player: {
-    /** Délai avant réapparition après la mort, en secondes. */
-    respawnDelay: 5,
+    /** Délai avant réapparition après la mort, en secondes : seul coût d'une mort, pas de perte d'XP (choix de Gauthier, 18/12/2026). */
+    respawnDelay: 30,
     /** Le joueur reste « en combat » (bloque `set_role`) ce temps après avoir frappé ou été frappé, en secondes. */
     combatWindow: 5,
     /**
@@ -74,6 +74,14 @@ export const config = {
     healBelow: 0.75,
     /** Marge retirée à la portée pour s'arrêter franchement à portée, en tuiles. */
     rangeMargin: 0.2,
+    /**
+     * Combat vain : après `futileWindow` secondes contre un monstre qui l'attaque, l'auto-combat le lâche s'il lui a
+     * retiré moins de `futileMinPct` % de ses PV max par minute (plus de 5 min pour le tuer : mage dont le seul sort
+     * est résisté, par exemple). Il l'ignore ensuite `futileCooldown` secondes et s'en éloigne pour chasser ailleurs.
+     */
+    futileWindow: 60,
+    futileMinPct: 20,
+    futileCooldown: 120,
   },
 
   pathfinding: {

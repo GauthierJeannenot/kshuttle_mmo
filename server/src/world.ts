@@ -135,7 +135,7 @@ import {
   INCAPACITATING,
   type AilmentTarget,
 } from "./combat/ailments.ts";
-import { xpFactor, xpToNext } from "./content/progression.ts";
+import { jobXpGain, xpFactor, xpToNext } from "./content/progression.ts";
 import {
   BOW_RANGE,
   MELEE_RANGE,
@@ -148,6 +148,7 @@ import {
   type SkillDef,
   type SkillEffect,
   type SkillLevelDef,
+  jobTempo,
 } from "./content/skills.ts";
 import {
   fleeUnderPressure,
@@ -354,8 +355,10 @@ export interface Player {
   nextRepathAt: number;
   /** L'auto-combat se repose (PV sous `restBelowPct`) : assis, pas de nouvelle cible avant tous les PV. */
   resting: boolean;
-  /** Monstres jugés inaccessibles, ignorés jusqu'à l'instant donné. */
+  /** Monstres jugés inaccessibles (ou combat vain, voir `config.auto.futileWindow`), ignorés jusqu'à l'instant donné. */
   unreachable: Map<EntityId, number>;
+  /** Cible de l'auto-combat qui attaque le joueur : depuis quand, et ses PV à ce moment (mesure du combat vain). */
+  autoEngage: { target: EntityId; since: number; hp: number } | null;
 
   /** Fin de recharge par compétence (temps de simulation, s). */
   cooldowns: Map<SkillId, number>;
@@ -584,6 +587,7 @@ export class World {
       nextRepathAt: 0,
       resting: false,
       unreachable: new Map(),
+      autoEngage: null,
       broken: new Map(),
       cooldowns: new Map(),
       globalCooldownUntil: 0,
@@ -2092,7 +2096,7 @@ export class World {
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     // Monstres sensibles aux sorts : alertés dès qu'une compétence (hors attaque normale) est lancée.
     if (!skill.basic) this.alertCastSensors(p);
-    let castMs = Math.round((def.castMs * p.stats.derived.castPct) / 100);
+    let castMs = Math.round((def.castMs * p.stats.derived.castPct * jobTempo(p.data.job, skill)) / 100);
     // Inspiration de Saga : la prochaine incantation seulement.
     if (castMs > 0 && this.hasFlag(p, "next_cast")) {
       p.buffs = p.buffs.filter((b) => b.flag !== "next_cast");
@@ -2252,7 +2256,7 @@ export class World {
       if (skill.basic) {
         p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
       } else {
-        p.cooldowns.set(skill.id, this.time + def.cooldownMs / 1000);
+        p.cooldowns.set(skill.id, this.time + (def.cooldownMs * jobTempo(p.data.job, skill)) / 1000);
         const delay = (def.afterCastMs * (100 - p.stats.derived.delayPct)) / 100;
         p.globalCooldownUntil = this.time + delay / 1000;
       }
@@ -3249,7 +3253,7 @@ export class World {
     const jobShare = (m.type.jobXp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
     for (const p of sharers) {
       this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
-      this.grantJobXp(p, Math.round(jobShare * xpFactor(p.data.level, m.type.level)));
+      this.grantJobXp(p, jobXpGain(jobShare * xpFactor(p.data.level, m.type.level)));
       this.advanceHunt(p, m.type.id);
       // Quêtes journalières : celles du jour (données au besoin si minuit est passé).
       if (ensureQuests(p.data, this.now())) p.selfDirty = true;
@@ -3318,7 +3322,7 @@ export class World {
       const jobShare = (m.type.jobXp * part * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
       for (const p of g.members) {
         this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
-        this.grantJobXp(p, Math.round(jobShare * xpFactor(p.data.level, m.type.level)));
+        this.grantJobXp(p, jobXpGain(jobShare * xpFactor(p.data.level, m.type.level)));
         this.advanceHunt(p, m.type.id);
         if (ensureQuests(p.data, this.now())) p.selfDirty = true;
         if (advanceQuests(p.data, m.type.id)) p.selfDirty = true;
@@ -3531,7 +3535,7 @@ export class World {
     let best: Monster | null = null;
     let bestDist = Infinity;
     for (const m of this.monsters.values()) {
-      if (!this.isAlive(m) || m.aggroTarget !== p.id || this.isBossKind(m)) continue;
+      if (!this.isAlive(m) || m.aggroTarget !== p.id || this.isBossKind(m) || !reachable(m)) continue;
       const d = distance(p.pos, m.pos);
       if (d < bestDist) {
         best = m;
@@ -3550,6 +3554,32 @@ export class World {
       p.unreachable.set(m.id, this.time + config.auto.unreachableCooldown);
     }
     return null;
+  }
+
+  /**
+   * Combat vain : la cible de l'auto-combat l'attaque depuis `futileWindow` s et a perdu moins de `futileMinPct` % de
+   * ses PV max par minute. Elle est alors écartée `futileCooldown` s (comme un monstre inaccessible) et l'auto cherche
+   * une autre cible. Le focus du joueur n'est jamais lâché.
+   */
+  private futileFight(p: Player, target: Monster): boolean {
+    if (p.focus !== null || target.aggroTarget !== p.id) {
+      p.autoEngage = null;
+      return false;
+    }
+    if (p.autoEngage?.target !== target.id) {
+      p.autoEngage = { target: target.id, since: this.time, hp: target.hp };
+      return false;
+    }
+    const elapsed = this.time - p.autoEngage.since;
+    if (elapsed < config.auto.futileWindow) return false;
+    const lostPctPerMin = ((p.autoEngage.hp - target.hp) / target.maxHp) * 100 * (60 / elapsed);
+    if (lostPctPerMin >= config.auto.futileMinPct) {
+      p.autoEngage = { target: target.id, since: this.time, hp: target.hp };
+      return false;
+    }
+    p.autoEngage = null;
+    p.unreachable.set(target.id, this.time + config.auto.futileCooldown);
+    return true;
   }
 
   /** Allié (soi compris : soi et son groupe) le plus blessé à portée, sous le seuil de soin automatique. */
@@ -3677,7 +3707,8 @@ export class World {
       this.standUp(p);
     }
 
-    const target = p.resting && !engaged ? null : this.chooseTarget(p);
+    let target = p.resting && !engaged ? null : this.chooseTarget(p);
+    if (target && this.futileFight(p, target)) target = this.chooseTarget(p);
     if (target?.id !== p.autoTarget) {
       p.autoTarget = target?.id ?? null;
       p.autoPath = null;
