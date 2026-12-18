@@ -28,10 +28,25 @@ const BASE_EXP: readonly number[] = [
   58_135_000, 99_999_998,
 ];
 
-/** XP nécessaire pour passer du niveau `level` au suivant (0 au niveau maximum). */
+/**
+ * Taux du serveur (choix de Gauthier, 18/12/2026) : l'XP de base est ralentie (×0,2, niveau 30 en ~7 h d'auto-combat
+ * au lieu de ~1 h 30 en x1) et l'XP de métier accélérée (×25, métier 41 vers le niveau 20, seuil d'évolution).
+ * Les fiches de monstres gardent l'XP brute de Ragnarok. Le taux de base s'applique à la table (XP requise ÷ taux,
+ * ce qui revient au même sans arrondir à 0 les 2 XP du premier monstre) ; le taux de métier à toute XP de métier
+ * gagnée (monstres, boss, quêtes).
+ */
+export const BASE_XP_RATE = 0.2;
+export const JOB_XP_RATE = 25;
+
+/** XP de métier réellement gagnée pour `raw` points de fiche. */
+export function jobXpGain(raw: number): number {
+  return Math.round(raw * JOB_XP_RATE);
+}
+
+/** XP nécessaire pour passer du niveau `level` au suivant, taux de base compris (0 au niveau maximum). */
 export function xpToNext(level: number): number {
   if (level >= MAX_LEVEL || level < 1) return 0;
-  return BASE_EXP[level - 1]!;
+  return Math.round(BASE_EXP[level - 1]! / BASE_XP_RATE);
 }
 
 /**

@@ -49,9 +49,16 @@ export function itemFamily(def: EquipmentDef): Family {
   return "armor";
 }
 
+/**
+ * Multiplicateur des composants (choix de Gauthier du 18/12/2026) : mesuré au bot, un archer réunissait les
+ * composants de son équipement en 10 à 15 min alors qu'une zone dure 1 à 2 h ; ×3 le ramène à environ la moitié
+ * du temps passé dans la zone. Les taux de butin ne changent pas ; les composants de boss non plus.
+ */
+export const RECIPE_MATERIAL_FACTOR = 3;
+
 /** Composants d'une recette ordinaire pour cet objet. */
 export function baseMaterials(def: EquipmentDef): Array<{ item: ItemDefId; quantity: number }> {
-  return MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity }));
+  return MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity: quantity * RECIPE_MATERIAL_FACTOR }));
 }
 
 function recipesFor(def: EquipmentDef): RecipeDef[] {

@@ -3,7 +3,7 @@
  * départ, deux évolutions chacune, `set_job` et `evolve`), six attributs de la classe active avec leur coût
  * croissant (`raise_attribute`) et stats dérivées.
  */
-import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, MAX_JOB_LEVEL, type Attribute, type Evolution, type Job, type SelfState } from "../../../shared/protocol";
+import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, EVOLUTION_MIN_LEVEL, MAX_JOB_LEVEL, type Attribute, type Evolution, type Job, type SelfState } from "../../../shared/protocol";
 import { affordableSteps } from "../game/attributes";
 import { ATTRIBUTE_HINTS, ATTRIBUTE_LABELS, BASE_CLASS_ORDER, CLASS_EVOLUTIONS, JOB_HINTS, JOB_LABELS, jobTitle } from "../game/labels";
 import { el } from "./dom";
@@ -16,10 +16,10 @@ export interface CharacterActions {
 }
 
 /** État d'une classe pour le joueur : active, jouable, à débloquer par évolution, ou verrouillée. */
-export function jobChoice(me: Pick<SelfState, "job" | "jobs">, job: Job, base: Job): "active" | "playable" | "evolve" | "locked" {
+export function jobChoice(me: Pick<SelfState, "job" | "jobs" | "level">, job: Job, base: Job): "active" | "playable" | "evolve" | "locked" {
   if (me.job === job) return "active";
   if (job === base || me.jobs[job] !== undefined) return "playable";
-  return (me.jobs[base] ?? 0) >= MAX_JOB_LEVEL ? "evolve" : "locked";
+  return (me.jobs[base] ?? 0) >= MAX_JOB_LEVEL && me.level >= EVOLUTION_MIN_LEVEL ? "evolve" : "locked";
 }
 
 /** Valeur affichée « base + bonus » (bonus négatif possible : affaiblissement). */
@@ -80,7 +80,7 @@ export class CharacterWindow {
                 ? "Clic : jouer cette classe (points, compétences et équipement propres)"
                 : choice === "evolve"
                   ? "Clic : évoluer (métier 1, nouvelle copie de l'arbre de départ à 40 points)"
-                  : `Évolution au métier ${MAX_JOB_LEVEL} de ${JOB_LABELS[base]}`;
+                  : `Évolution au métier ${MAX_JOB_LEVEL} de ${JOB_LABELS[base]}, niveau ${EVOLUTION_MIN_LEVEL}`;
         const b = el(
           "button",
           {
@@ -129,7 +129,7 @@ export class CharacterWindow {
     this.win.body.replaceChildren(
       el("p", { className: "char-head" }, `${name} · ${jobTitle(me.job)} · niveau ${me.level} · métier ${me.jobLevel}`),
       el("p", { className: "hint" }, JOB_HINTS[me.job]),
-      el("p", { className: "chips-label" }, `Classes (niveau de métier ; évolution au métier ${MAX_JOB_LEVEL}) :`),
+      el("p", { className: "chips-label" }, `Classes (niveau de métier ; évolution au métier ${MAX_JOB_LEVEL} et au niveau ${EVOLUTION_MIN_LEVEL}) :`),
       ...classes,
       me.inCombat ? el("p", { className: "hint" }, "Changement de classe impossible en combat.") : "",
       el(

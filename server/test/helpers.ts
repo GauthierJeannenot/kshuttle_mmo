@@ -4,7 +4,8 @@
 
 import { WebSocket } from "ws";
 import { baseClassOf, isEvolution, MAX_JOB_LEVEL, type ClientMessage, type Evolution, type Job, type ServerMessage, type Vec2 } from "../../shared/protocol.ts";
-import { computeStats, createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
+import { computeStats, createItem, newCharacterData, normalizeBars, STARTER_WEAPON, type CharacterData } from "../src/character.ts";
+import { evolveForTest } from "./evolve-helper.ts";
 import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import type { AccountStore, CharacterSummary, LoginRecord } from "../src/accounts.ts";
 import { generateToken, hashToken, type CharacterRecord, type CharacterStore } from "../src/persistence.ts";
@@ -235,7 +236,7 @@ export function jobData(zone: string, pos: Vec2, job: Job, skills: Record<string
   const data = newCharacterData(zone, pos, baseClassOf(job));
   if (isEvolution(job)) {
     data.jobs[baseClassOf(job)] = { level: MAX_JOB_LEVEL, xp: 0 };
-    evolve(data, job as Evolution);
+    evolveForTest(data, job as Evolution);
   }
   for (const [skill, lv] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, job)!][skill] = lv;
   // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).

@@ -508,9 +508,13 @@ export function isEvolution(job: Job): job is Evolution {
 
 /**
  * Niveau de métier maximal de chaque classe. Chaque niveau gagné donne 1 point de compétence (40 au total
- * par arbre). Une classe de départ au métier `MAX_JOB_LEVEL` débloque ses deux évolutions (`evolve`).
+ * par arbre). Une classe de départ au métier `MAX_JOB_LEVEL` débloque ses deux évolutions (`evolve`), à partir du
+ * niveau de base `EVOLUTION_MIN_LEVEL`.
  */
 export const MAX_JOB_LEVEL = 41;
+
+/** Niveau de base minimal pour évoluer, en plus du métier `MAX_JOB_LEVEL` de la classe de départ (choix de Gauthier, 18/12/2026). */
+export const EVOLUTION_MIN_LEVEL = 20;
 
 /** XP de métier des classes de départ, du métier 1 au 40 (table de 1re classe de Ragnarok). */
 const JOB_EXP_BASE: readonly number[] = [
@@ -1370,7 +1374,7 @@ export type ClientMessage =
    */
   | { t: "set_job"; job: Job }
   /**
-   * Évoluer : passe à une évolution de la classe active (classe de départ au métier `MAX_JOB_LEVEL`),
+   * Évoluer : passe à une évolution de la classe active (classe de départ au métier `MAX_JOB_LEVEL`, niveau `EVOLUTION_MIN_LEVEL`),
    * au métier 1, avec sa copie de l'arbre de départ. Ensuite comme `set_job`. Refus : `not_unlocked`, `in_combat`.
    */
   | { t: "evolve"; job: Evolution }

@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { baseClassOf, isEvolution, LIMITS, MAX_JOB_LEVEL, type Evolution, type Job } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
-import { createItem, evolve, newCharacterData, normalizeBars, STARTER_WEAPON, unspent } from "../src/character.ts";
+import { createItem, newCharacterData, normalizeBars, STARTER_WEAPON, unspent } from "../src/character.ts";
+import { evolveForTest } from "./evolve-helper.ts";
 import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import { botAllocate } from "./sim-helpers.ts";
 import { huntInfo } from "../src/content/hunts.ts";
 import { MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { xpToNext } from "../src/content/progression.ts";
 import { World, type Monster } from "../src/world.ts";
+import { config } from "../src/config.ts";
 import { zoneFromMap } from "../src/zone.ts";
 import { healAmount } from "../src/combat/damage.ts";
 import { elementModifier } from "../src/combat/element.ts";
@@ -48,7 +50,7 @@ function addPlayer(world: World, id: number, role: Job = "archer", skills: Recor
   const data = newCharacterData("t", zone.playerSpawn, baseClassOf(role));
   if (isEvolution(role)) {
     data.jobs[baseClassOf(role)] = { level: MAX_JOB_LEVEL, xp: 0 };
-    evolve(data, role as Evolution);
+    evolveForTest(data, role as Evolution);
   }
   for (const [skill, level] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, role)!][skill] = level;
   // Barre unique : les compétences apprises sont posées sur la barre (ou la liste de soutien).
@@ -242,7 +244,8 @@ describe("combat automatique", () => {
     world.setAutoEnabled(p.id, true);
     world.setAutoConfig(p.id, { skillOrder: [], supportOrder: [], targets: ["rime_boar"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     let killed = false;
-    for (let i = 0; i < 20 * 60 && !killed; i++) {
+    // Deux minutes : le grisgivre peut tuer le joueur une fois (réapparition en 30 s).
+    for (let i = 0; i < 20 * 120 && !killed; i++) {
       world.step();
       killed = world.drainEvents().some((e) => e.kind === "death" && e.target === boar.id);
     }
@@ -319,6 +322,27 @@ describe("attribution, XP et butin", () => {
     assert.equal(other.data.inventory.length, 0);
   });
 
+  it("lâche un combat vain (cible qui l'attaque et perd moins de futileMinPct % de ses PV par minute), puis chasse ailleurs", () => {
+    const { world, p, wight, boar } = setup();
+    // Grisgivre increvable pour un niveau 1 : quelques dégâts par minute sur un million de PV.
+    boar.maxHp = 1_000_000;
+    boar.hp = boar.maxHp;
+    world.setAutoEnabled(p.id, true);
+    world.setAutoConfig(p.id, { skillOrder: ["ash_arrow"], supportOrder: [], targets: ["rime_boar", "moss_wight"], potionBelowPct: null, restBelowPct: null, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
+    p.autoTarget = boar.id;
+    let dropped = false;
+    for (let i = 0; i < 20 * (config.auto.futileWindow + 5) && !dropped; i++) {
+      p.hp = p.stats.derived.maxHp; // le joueur tient : on mesure l'auto, pas la survie
+      world.step();
+      dropped = (p.unreachable.get(boar.id) ?? 0) > world.time;
+    }
+    assert.ok(dropped, "le grisgivre est lâché");
+    assert.equal(boar.aggroTarget, p.id, "il attaque encore");
+    world.step();
+    assert.notEqual(p.autoTarget, boar.id, "l'auto choisit une autre cible");
+    assert.equal(world.chooseTarget(p)?.id, wight.id);
+  });
+
   it("le monstre riposte contre son agresseur puis abandonne à sa mort (attribution levée, PV gardés comme dans Ragnarok)", () => {
     const { world, p, wight } = setup();
     p.pos = { x: 3.5, y: 1.5 };
@@ -330,7 +354,7 @@ describe("attribution, XP et butin", () => {
     assert.equal(wight.taggedBy, null);
     assert.ok(wight.hp <= hpAfterHit && wight.hp < wight.maxHp, "pas de soin à l'abandon");
     assert.equal(wight.aggroTarget, null);
-    ticks(world, 20 * 6);
+    ticks(world, 20 * (config.player.respawnDelay + 1));
     assert.equal(p.respawnAt, null, "réapparition");
     assert.deepEqual(p.pos, zone.playerSpawn);
   });
@@ -363,7 +387,7 @@ describe("attribution, XP et butin", () => {
     const xp = p.data.xp;
     world.useSkill(p.id, "ash_arrow", wight.id);
     wight.hp = 1;
-    ticks(world, 40); // délai d'ASPD
+    ticks(world, 20 * 10); // recharge de la Flèche de frêne (9 s)
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     const gained = p.data.xp - xp;
     assert.ok(gained > 0 && gained < MONSTER_TYPES_BY_ID.get("moss_wight")!.xp);
