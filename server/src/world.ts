@@ -25,6 +25,9 @@ import {
   LIMITS,
   NPC,
   PARTY,
+  VENDING,
+  type VendingEntry,
+  type VendingState,
   type NpcRole,
   type ItemDefId,
   type AutoCombatConfig,
@@ -93,6 +96,7 @@ import {
   weaponRefineInfo,
   wornItems,
   normalizeBars,
+  newItemUid,
   type CharacterData,
 } from "./character.ts";
 import {
@@ -158,11 +162,26 @@ import type { WeaponType } from "../../shared/protocol.ts";
 import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
+import { normalizeText } from "./validate.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
 export type PrivateMessage = Extract<
   ServerMessage,
-  { t: "loot" | "hunt_reward" | "quest_reward" | "rejected" | "craft_result" | "refine_result" | "affix_result" | "salvage_result" | "mvp_reward" }
+  {
+    t:
+      | "loot"
+      | "hunt_reward"
+      | "quest_reward"
+      | "rejected"
+      | "craft_result"
+      | "refine_result"
+      | "affix_result"
+      | "salvage_result"
+      | "mvp_reward"
+      | "vend_shop"
+      | "vend_sold"
+      | "vend_closed";
+  }
 >;
 /** Messages à toute la zone hors événements (contrat 2.13 : état des boss, victoire MVP). */
 export type ZoneMessage = Extract<ServerMessage, { t: "boss_status" | "mvp" }>;
@@ -366,6 +385,8 @@ export interface Player {
   questHunt: MonsterTypeId | null;
   /** Surveillance de l'automatisation des quêtes : dernier progrès vu (diagnostic des blocages). */
   questWatch: QuestWatch | null;
+  /** Vendeur hors ligne (2.17) : reste dans le monde sans connexion, tant que son échoppe est ouverte. */
+  offline: boolean;
   /** Effets d'état en cours (contrat 2.12). */
   ailments: Map<StatusAilment, AilmentState>;
   confusion: ConfusionState;
@@ -478,6 +499,10 @@ export class World {
   private announcements: Announcement[] = [];
   private zoneMessages: ZoneMessage[] = [];
   private transfers: ZoneTransfer[] = [];
+  /** Vendeurs hors ligne à retirer (2.17). */
+  private departures: EntityId[] = [];
+  /** Acheteurs qui ont ouvert chaque échoppe, par vendeur (prévenus à sa fermeture). */
+  private readonly browsers = new Map<EntityId, Set<EntityId>>();
   private readonly rng: () => number;
   private readonly now: () => number;
   private nextMonsterId = 1;
@@ -573,7 +598,10 @@ export class World {
       storageDirty: false,
       questHunt: null,
       questWatch: null,
+      offline: false,
     };
+    // Échoppe ouverte (reconnexion, redémarrage) : le vendeur est toujours assis.
+    if (data.vending) player.sitting = true;
     ensureQuests(data, this.now());
     this.players.set(player.id, player);
     return player;
@@ -585,6 +613,8 @@ export class World {
     if (!p) return undefined;
     this.syncData(p);
     this.players.delete(id);
+    this.browsers.delete(id);
+    for (const set of this.browsers.values()) set.delete(id);
     this.dismissCompanions(id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
@@ -799,6 +829,7 @@ export class World {
       questsResetAt: nextQuestReset(nowMs),
       questsTaken: d.quests.taken,
       questAuto: d.quests.auto,
+      ...(d.vending ? { vending: this.vendingState(p) } : {}),
     };
   }
 
@@ -1406,6 +1437,174 @@ export class World {
   }
 
   // -------------------------------------------------------------------------
+  // Échoppe de joueur (contrat 2.17)
+  // -------------------------------------------------------------------------
+
+  /** Vrai si l'échoppe du joueur est ouverte. */
+  isVending(playerId: EntityId): boolean {
+    return !!this.players.get(playerId)?.data.vending;
+  }
+
+  /** Lignes d'une échoppe telles que vues par un acheteur (objet de l'inventaire, quantité en vente). */
+  private vendingEntries(p: Player): VendingEntry[] {
+    const out: VendingEntry[] = [];
+    for (const e of p.data.vending?.entries ?? []) {
+      const item = p.data.inventory.find((i) => i.uid === e.uid);
+      if (item) out.push({ item: { ...structuredClone(item), quantity: e.quantity }, price: e.price });
+    }
+    return out;
+  }
+
+  private vendingState(p: Player): VendingState {
+    const v = p.data.vending!;
+    return { title: v.title, entries: this.vendingEntries(p), sales: structuredClone(v.sales), earned: v.earned };
+  }
+
+  /** Ouvre l'échoppe : assis sur place, auto-combat et quêtes automatiques coupés. */
+  vendOpen(playerId: EntityId, rawTitle: string, entries: ReadonlyArray<{ item: string; quantity: number; price: number }>): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    if (p.data.vending) return "vending";
+    if (this.isInCombat(p)) return "in_combat";
+    const title = normalizeText(rawTitle, 1, VENDING.titleMax);
+    if (title === null || entries.length < 1 || entries.length > VENDING.slots) return "invalid_item";
+    const seen = new Set<string>();
+    for (const e of entries) {
+      const item = p.data.inventory.find((i) => i.uid === e.item);
+      if (!item || seen.has(e.item)) return "invalid_item";
+      if (!Number.isInteger(e.quantity) || e.quantity < 1 || e.quantity > item.quantity) return "invalid_item";
+      if (!Number.isInteger(e.price) || e.price < 1 || e.price > VENDING.priceMax) return "invalid_item";
+      seen.add(e.item);
+    }
+    const near = (pos: Vec2) => distance(pos, p.pos) < VENDING.clearance;
+    if (this.zone.npcs.some((n) => near(n.pos)) || this.zone.gates.some((g) => near(g.center))) return "too_close";
+    for (const o of this.players.values()) {
+      if (o !== p && o.data.vending && near(o.pos)) return "too_close";
+    }
+    this.stopQuestAuto(p, "échoppe");
+    if (p.data.autoCombat.enabled) this.setAutoEnabled(p.id, false);
+    p.moveToPath = null;
+    p.moveQueue = [];
+    this.cancelCast(p);
+    p.supportQueue = [];
+    p.data.vending = {
+      title,
+      entries: entries.map((e) => ({ uid: e.item, quantity: e.quantity, price: e.price })),
+      sales: [],
+      earned: 0,
+    };
+    this.sitDown(p);
+    p.selfDirty = true;
+    this.log(`échoppe : ${p.name} (${p.id}) ouvre « ${title} » (${entries.length} lignes) en ${this.zone.info.id} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)})`);
+    return "ok";
+  }
+
+  /** Ferme son échoppe (bouton). */
+  vendClose(playerId: EntityId): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p?.data.vending) return "not_vending";
+    this.closeVending(p, "closed");
+    return "ok";
+  }
+
+  /** Ferme l'échoppe et prévient vendeur et acheteurs qui l'avaient ouverte. */
+  private closeVending(p: Player, reason: "closed" | "sold_out" | "died"): void {
+    if (!p.data.vending) return;
+    p.data.vending = undefined;
+    this.standUp(p);
+    p.selfDirty = true;
+    const msg: PrivateMessage = { t: "vend_closed", vendor: p.id, reason };
+    this.outbox.push({ to: p.id, msg });
+    for (const buyer of this.browsers.get(p.id) ?? []) this.outbox.push({ to: buyer, msg });
+    this.browsers.delete(p.id);
+    this.log(`échoppe : ${p.name} (${p.id}) fermée (${reason})${p.offline ? " hors ligne" : ""}`);
+    // Vendeur hors ligne : il quitte le monde (la passerelle le retire et le sauvegarde).
+    if (p.offline) this.departures.push(p.id);
+  }
+
+  /** Vendeur visible par l'acheteur : échoppe ouverte, vivant, même zone, à portée. */
+  private vendorFor(b: Player, vendorId: EntityId): Player | "invalid_target" | "too_far" {
+    const v = this.players.get(vendorId);
+    if (!v || v === b || !v.data.vending || v.respawnAt !== null) return "invalid_target";
+    if (distance(v.pos, b.pos) > VENDING.range) return "too_far";
+    return v;
+  }
+
+  /** Voir une échoppe : réponse `vend_shop`. */
+  vendBrowse(playerId: EntityId, vendorId: EntityId): SkillResult {
+    const b = this.players.get(playerId);
+    if (!b) return "invalid_target";
+    const v = this.vendorFor(b, vendorId);
+    if (typeof v === "string") return v;
+    this.sendShop(b, v);
+    return "ok";
+  }
+
+  private sendShop(b: Player, v: Player): void {
+    let set = this.browsers.get(v.id);
+    if (!set) this.browsers.set(v.id, (set = new Set()));
+    set.add(b.id);
+    this.outbox.push({ to: b.id, msg: { t: "vend_shop", vendor: v.id, title: v.data.vending!.title, entries: this.vendingEntries(v) } });
+  }
+
+  /**
+   * Achat en échoppe : tout ou rien. L'objet acheté prend toujours un nouvel uid (aucune collision de clé
+   * entre les sauvegardes des deux personnages). La passerelle sauvegarde ensuite acheteur et vendeur ensemble.
+   */
+  vendBuy(playerId: EntityId, vendorId: EntityId, uid: string, quantity: number, price: number, nowMs: number = this.now()): SkillResult {
+    const b = this.players.get(playerId);
+    if (!b) return "invalid_target";
+    if (b.respawnAt !== null) return "dead";
+    if (b.data.vending) return "vending";
+    const v = this.vendorFor(b, vendorId);
+    if (typeof v === "string") return v;
+    const shop = v.data.vending!;
+    const entry = shop.entries.find((e) => e.uid === uid);
+    const idx = v.data.inventory.findIndex((i) => i.uid === uid);
+    const stack = v.data.inventory[idx];
+    if (!entry || !stack || !Number.isInteger(quantity) || quantity < 1 || quantity > entry.quantity || quantity > stack.quantity || price !== entry.price) {
+      return "invalid_item";
+    }
+    const cost = price * quantity;
+    if (cost > b.data.currency) return "not_enough_currency";
+    const bought: ItemInstance = { ...structuredClone(stack), uid: newItemUid(), quantity };
+    if (!canHold(b.data, [bought])) return "inventory_full";
+    // Échange.
+    if (quantity === stack.quantity) v.data.inventory.splice(idx, 1);
+    else stack.quantity -= quantity;
+    addItems(b.data, [bought]);
+    b.data.currency -= cost;
+    v.data.currency += cost;
+    entry.quantity -= quantity;
+    if (entry.quantity <= 0) shop.entries = shop.entries.filter((e) => e !== entry);
+    const sale = { buyer: b.name, name: stack.name, quantity, price, at: nowMs };
+    shop.sales.push(sale);
+    if (shop.sales.length > VENDING.salesMax) shop.sales.splice(0, shop.sales.length - VENDING.salesMax);
+    shop.earned += cost;
+    b.selfDirty = b.inventoryDirty = true;
+    v.selfDirty = v.inventoryDirty = true;
+    this.outbox.push({ to: v.id, msg: { t: "vend_sold", sale: { ...sale } } });
+    this.log(`échoppe : ${b.name} (${b.id}) achète ${quantity} × ${stack.name} à ${v.name} (${v.id}) pour ${cost}`);
+    if (shop.entries.length === 0) this.closeVending(v, "sold_out");
+    else this.sendShop(b, v);
+    return "ok";
+  }
+
+  /** Passe un vendeur en ligne ou hors ligne (la passerelle le garde dans le monde sans connexion). */
+  setOffline(playerId: EntityId, offline: boolean): void {
+    const p = this.players.get(playerId);
+    if (p) p.offline = offline;
+  }
+
+  /** Vendeurs hors ligne dont l'échoppe vient de fermer : à retirer du monde et sauvegarder. */
+  drainDepartures(): EntityId[] {
+    const out = this.departures;
+    this.departures = [];
+    return out;
+  }
+
+  // -------------------------------------------------------------------------
   // Simulation
   // -------------------------------------------------------------------------
 
@@ -1418,7 +1617,7 @@ export class World {
     for (const p of this.players.values()) {
       this.updatePlayer(p, dt);
       // Entrer dans une porte (et non y rester) fait changer de zone ; un joueur K.O. ne passe pas.
-      const gate = p.respawnAt === null ? gateAt(this.zone, p.pos) : undefined;
+      const gate = p.respawnAt === null && !p.data.vending ? gateAt(this.zone, p.pos) : undefined;
       if (gate && p.onGate !== gate.id) this.transfers.push({ playerId: p.id, gate });
       p.onGate = gate?.id ?? null;
     }
@@ -1455,6 +1654,8 @@ export class World {
         ...(this.isHidden(p) ? { hidden: true as const } : {}),
         ...(p.casting ? { casting: { skill: p.casting.skill.id, until: toServerTime(p.casting.until) } } : {}),
         ...(p.sitting ? { sitting: true as const } : {}),
+        ...(p.data.vending ? { vending: p.data.vending.title } : {}),
+        ...(p.offline ? { offline: true as const } : {}),
         ...this.ailmentsState(p, toServerTime),
       });
     }
@@ -1576,7 +1777,7 @@ export class World {
       p.ackSeq = move.seq;
       const moving = move.dir.x !== 0 || move.dir.y !== 0;
       const held = this.incapacitated(p) || this.hasAilment(p, "root");
-      if (moving && p.respawnAt === null && !held && !this.hasFlag(p, "immobile") && !(this.isHidden(p) && !p.hiddenMove)) {
+      if (moving && p.respawnAt === null && !held && !p.data.vending && !this.hasFlag(p, "immobile") && !(this.isHidden(p) && !p.hiddenMove)) {
         // Confusion : une seconde sur deux, le pas part au hasard.
         const dir = this.confusedDir(p) ?? move.dir;
         p.pos = stepMovement(this.zone.info, p.pos, dir);
@@ -1626,6 +1827,9 @@ export class World {
       p.nextRegenAt = this.time + (p.sitting ? REGEN.sittingIntervalMs : REGEN.intervalMs) / 1000;
     }
     if (p.hp > maxHp) p.hp = maxHp;
+
+    // Échoppe ouverte : assis, rien d'autre (ni potion automatique, ni auto-combat).
+    if (p.data.vending) return;
 
     this.autoPotion(p, maxHp);
     this.autoCure(p);
@@ -1845,6 +2049,7 @@ export class World {
   }
 
   private killPlayer(p: Player, source: EntityId): void {
+    if (p.data.vending) this.closeVending(p, "died");
     p.hp = 0;
     p.respawnAt = this.time + config.player.respawnDelay;
     p.buffs = [];

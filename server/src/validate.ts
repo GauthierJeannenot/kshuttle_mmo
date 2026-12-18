@@ -21,6 +21,7 @@ import {
   EVOLUTIONS,
   JOBS,
   LIMITS,
+  VENDING,
   type Attribute,
   type AutoCombatConfig,
   type BaseClass,
@@ -73,6 +74,10 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   party_answer: { required: ["t", "from", "accept"], optional: [] },
   party_leave: { required: ["t"], optional: [] },
   party_kick: { required: ["t", "name"], optional: [] },
+  vend_open: { required: ["t", "title", "entries"], optional: [] },
+  vend_close: { required: ["t"], optional: [] },
+  vend_browse: { required: ["t", "vendor"], optional: [] },
+  vend_buy: { required: ["t", "vendor", "item", "quantity", "price"], optional: [] },
   chat: { required: ["t", "channel", "text"], optional: [] },
   ping: { required: ["t", "clientTime"], optional: [] },
 };
@@ -129,7 +134,7 @@ function parseVec2(v: unknown, field: string): Vec2 | Fail {
 }
 
 /** Normalise un texte libre (nom, chat), ou renvoie null s'il est invalide. */
-function normalizeText(raw: string, min: number, max: number): string | null {
+export function normalizeText(raw: string, min: number, max: number): string | null {
   const text = raw.trim().normalize("NFC");
   const length = [...text].length;
   if (length < min || length > max) return null;
@@ -411,6 +416,42 @@ export function parseClientMessage(raw: string): ParseResult {
 
     case "party_leave":
       return { ok: true, msg: { t: "party_leave" } };
+
+    // Échoppe (2.17) : ici la forme seulement ; bornes, doublons et titre sont vérifiés par la simulation
+    // (refus `invalid_item`), comme le reste du sens.
+    case "vend_open": {
+      if (typeof data.title !== "string" || data.title.length > 4 * VENDING.titleMax) return fail("title doit être une chaîne courte");
+      const raw = data.entries;
+      if (!Array.isArray(raw) || raw.length > VENDING.slots) return fail(`entries : liste d'au plus ${VENDING.slots} lignes`);
+      const entries: Array<{ item: string; quantity: number; price: number }> = [];
+      for (const e of raw) {
+        if (!isPlainObject(e) || checkKeys(e, ["item", "quantity", "price"])) return fail("entries : lignes { item, quantity, price }");
+        if (!isId(e.item) || !Number.isSafeInteger(e.quantity) || !Number.isSafeInteger(e.price)) {
+          return fail("entries : item identifiant, quantity et price entiers");
+        }
+        entries.push({ item: e.item, quantity: e.quantity as number, price: e.price as number });
+      }
+      return { ok: true, msg: { t: "vend_open", title: data.title, entries } };
+    }
+
+    case "vend_close":
+      return { ok: true, msg: { t: "vend_close" } };
+
+    case "vend_browse": {
+      if (!isId(data.vendor)) return fail("vendor invalide");
+      return { ok: true, msg: { t: "vend_browse", vendor: data.vendor } };
+    }
+
+    case "vend_buy": {
+      if (!isId(data.vendor) || !isId(data.item)) return fail("vendor et item : identifiants attendus");
+      if (!Number.isInteger(data.quantity) || (data.quantity as number) < 1 || (data.quantity as number) > MAX_STACK_QUANTITY) {
+        return fail(`quantity : entier de 1 à ${MAX_STACK_QUANTITY}`);
+      }
+      if (!Number.isInteger(data.price) || (data.price as number) < 1 || (data.price as number) > VENDING.priceMax) {
+        return fail(`price : entier de 1 à ${VENDING.priceMax}`);
+      }
+      return { ok: true, msg: { t: "vend_buy", vendor: data.vendor, item: data.item, quantity: data.quantity as number, price: data.price as number } };
+    }
 
     case "chat": {
       if (data.channel !== "zone" && data.channel !== "global" && data.channel !== "party") {

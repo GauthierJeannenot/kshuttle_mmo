@@ -187,6 +187,17 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE accounts ALTER COLUMN last_login_at DROP DEFAULT;
     `,
   },
+  {
+    version: 11,
+    name: "échoppe de joueur",
+    // Contrat 2.17 (choix de Gauthier, 18/12/2026) : échoppe ouverte (titre, lignes uid/quantité/prix, ventes),
+    // NULL = fermée. Gardée pour recharger les échoppes hors ligne au démarrage du serveur.
+    // (La migration 10 est celle du marchand, contrat 2.16.)
+    sql: `
+      ALTER TABLE characters ADD COLUMN vending JSONB;
+      CREATE INDEX characters_vending_idx ON characters ((vending IS NOT NULL)) WHERE vending IS NOT NULL;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

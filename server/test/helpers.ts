@@ -133,6 +133,18 @@ export class MemoryCharacterStore implements CharacterStore, AccountStore {
     }
   }
 
+  /** Sauvegardes groupées (échanges en échoppe), dans l'ordre. */
+  readonly groupSaves: number[][] = [];
+
+  async saveMany(list: Array<{ id: number; data: CharacterData }>): Promise<void> {
+    this.groupSaves.push(list.map((c) => c.id));
+    for (const { id, data } of list) await this.save(id, data);
+  }
+
+  async loadVendors(): Promise<CharacterRecord[]> {
+    return [...this.rows.values()].filter((r) => r.data.vending).map((r) => structuredClone(r));
+  }
+
   byId(id: number): CharacterRecord | undefined {
     return [...this.rows.values()].find((r) => r.id === id);
   }

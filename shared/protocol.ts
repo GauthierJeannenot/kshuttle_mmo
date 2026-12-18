@@ -1,5 +1,12 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.15 (`PROTOCOL_VERSION` 17).
+ * Contrat de protocole client <-> serveur — version 2.17 (`PROTOCOL_VERSION` 19).
+ *
+ * Nouveautés de la 2.17 : échoppe de joueur façon Vending de Ragnarok, ouverte à tous (choix de Gauthier,
+ * 18/12/2026). On la monte partout hors combat (`vend_open`, `VENDING`, refus `too_close`), assis, sans rien
+ * faire d'autre (refus `vending`) ; les autres la voient (`EntityState.vending`), l'ouvrent à côté du vendeur
+ * (`vend_browse` → `vend_shop`) et achètent (`vend_buy`), sans taxe. Elle reste ouverte hors ligne
+ * (`EntityState.offline`), le vendeur reste attaquable et sa mort la ferme (`vend_closed`). Ventes vues par
+ * le vendeur (`vend_sold`, `SelfState.vending`). Pas de liste des échoppes ni d'achat à distance.
  *
  * Nouveautés de la 2.15 : les potions de PV soignent sur la durée (une minute, un `event` `heal` avec `item`
  * tous les `EFFECT_TICK_MS`) au lieu d'un coup, +2 % par point de VIT comme dans Ragnarok. Le soin en cours apparaît dans `SelfState.hots` :
@@ -108,7 +115,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 17;
+export const PROTOCOL_VERSION = 19;
 
 // ---------------------------------------------------------------------------
 // Attributs et stats (Ragnarok pre-renewal)
@@ -401,6 +408,22 @@ export const PARTY = {
   xpBonusPerMember: 0.25,
 } as const;
 
+/**
+ * Échoppe de joueur (2.17). Jusqu'à `slots` lignes (objets distincts de l'inventaire, quantité de 1 à la
+ * taille de la pile, prix unitaire de 1 à `priceMax` en monnaie courante), titre de 1 à `titleMax` caractères
+ * (mêmes règles que le chat). Achat à `range` tuiles au plus du vendeur, même zone. Ouverture refusée
+ * (`too_close`) à moins de `clearance` tuiles d'un PNJ, d'une porte ou d'une autre échoppe.
+ */
+export const VENDING = {
+  slots: 12,
+  titleMax: 30,
+  priceMax: 1_000_000_000,
+  range: 5,
+  clearance: 3,
+  /** Nombre de ventes gardées dans `VendingState.sales`. */
+  salesMax: 50,
+} as const;
+
 /** Codes de fermeture WebSocket (plage applicative). */
 export const CLOSE_CODES = {
   /** Version de protocole incompatible : ne pas se reconnecter, proposer de recharger. */
@@ -675,6 +698,10 @@ export interface EntityState {
   gateTo?: ZoneId;
   /** PNJ seulement : ce que fait le PNJ. */
   npcRole?: NpcRole;
+  /** Joueurs seulement (2.17) : échoppe ouverte, titre de l'enseigne. */
+  vending?: string;
+  /** Joueurs seulement (2.17) : vendeur hors ligne, échoppe tenue sans son joueur. */
+  offline?: true;
 }
 
 /** Type de monstre présent dans une zone, pour l'onglet de sélection de l'auto-combat. */
@@ -1040,6 +1067,35 @@ export interface ItemInstance {
   soul?: SoulInfo;
 }
 
+/** Ligne d'une échoppe (2.17). */
+export interface VendingEntry {
+  /** Objet tel qu'il sera reçu ; `quantity` = quantité encore en vente. */
+  item: ItemInstance;
+  /** Prix unitaire, en monnaie courante. */
+  price: number;
+}
+
+/** Vente faite par sa propre échoppe (2.17). `at` = temps serveur. */
+export interface VendingSale {
+  buyer: string;
+  name: string;
+  quantity: number;
+  /** Prix unitaire. */
+  price: number;
+  at: number;
+}
+
+/** Sa propre échoppe, ouverte (2.17). */
+export interface VendingState {
+  title: string;
+  /** Lignes encore en vente (une ligne vendue entièrement disparaît). */
+  entries: VendingEntry[];
+  /** Ventes depuis l'ouverture, plus récentes en dernier (`VENDING.salesMax` au plus), même hors ligne. */
+  sales: VendingSale[];
+  /** Total encaissé depuis l'ouverture. */
+  earned: number;
+}
+
 /** Recette de fabrication (bouton Fabrication du menu, partout). */
 export interface Recipe {
   id: string;
@@ -1246,6 +1302,12 @@ export interface SelfState {
    * `auto_config` (pas par `focus`), et à la remise à zéro de minuit.
    */
   questAuto: boolean;
+  /**
+   * Échoppe ouverte (2.17), absent = fermée. Tant qu'elle est ouverte : assis, auto-combat, quêtes
+   * automatiques et potions automatiques coupés ; seuls chat, groupe, `vend_close` et `ping` sont acceptés
+   * (le reste : refus `vending`, `move` ignoré). Les objets en vente restent dans l'inventaire.
+   */
+  vending?: VendingState;
 }
 
 export interface ActiveBuff {
@@ -1459,6 +1521,24 @@ export type ClientMessage =
    */
   | { t: "insert_soul"; soul: ItemUid; item: ItemUid }
   /**
+   * Ouvrir son échoppe (2.17), partout. `entries` : 1 à `VENDING.slots` lignes, objets distincts de
+   * l'inventaire (ni portés, ni dans la garde-robe). Prix et quantités ne changent plus : fermer et rouvrir.
+   * Refus : `in_combat`, `dead`, `invalid_item` (objet absent, doublon, quantité, prix ou titre hors bornes),
+   * `too_close` (PNJ, porte ou échoppe à moins de `VENDING.clearance`), `vending` (déjà ouverte).
+   */
+  | { t: "vend_open"; title: string; entries: Array<{ item: ItemUid; quantity: number; price: number }> }
+  /** Fermer son échoppe (2.17). Refus : `not_vending`. */
+  | { t: "vend_close" }
+  /** Voir une échoppe (2.17) : réponse `vend_shop`. Refus : `invalid_target` (pas d'échoppe), `too_far`. */
+  | { t: "vend_browse"; vendor: EntityId }
+  /**
+   * Acheter `quantity` unités d'une ligne (2.17). `price` = prix unitaire vu (garde-fou si l'échoppe a été
+   * rouverte). Le vendeur touche `price × quantity`, sans taxe ; acheteur et vendeur sont sauvegardés ensemble.
+   * Refus : `invalid_target` (pas d'échoppe, la sienne), `too_far`, `invalid_item` (ligne absente, quantité en
+   * trop, prix différent), `not_enough_currency`, `inventory_full`, `dead`, `vending` (on tient une échoppe).
+   */
+  | { t: "vend_buy"; vendor: EntityId; item: ItemUid; quantity: number; price: number }
+  /**
    * Recycler `quantity` unités (1 à la taille de la pile) d'un objet de l'inventaire contre la moitié de sa
    * valeur (`ItemInstance.value`), partout. Un objet porté se retire d'abord. Refus : `invalid_item`, `dead`.
    */
@@ -1507,7 +1587,13 @@ export type RejectReason =
   /** Étourdi, gelé, pétrifié ou endormi : ni compétence ni potion (contrat 2.12). */
   | "incapacitated"
   /** Réduit au silence : pas de compétence, hors attaque normale (contrat 2.12). */
-  | "silenced";
+  | "silenced"
+  /** Action impossible tant que sa propre échoppe est ouverte (2.17). */
+  | "vending"
+  /** `vend_close` sans échoppe ouverte (2.17). */
+  | "not_vending"
+  /** Échoppe trop près d'un PNJ, d'une porte ou d'une autre échoppe (2.17). */
+  | "too_close";
 
 export type ServerMessage =
   | {
@@ -1554,6 +1640,15 @@ export type ServerMessage =
   | { t: "affix_result"; item: ItemInstance }
   /** Recyclage : monnaie reçue. */
   | { t: "salvage_result"; currency: number }
+  /** Contenu d'une échoppe (2.17) : réponse à `vend_browse`, renvoyé à l'acheteur après chacun de ses achats. */
+  | { t: "vend_shop"; vendor: EntityId; title: string; entries: VendingEntry[] }
+  /** Au vendeur connecté (2.17) : vente faite, déjà appliquée (inventaire, `self`). */
+  | { t: "vend_sold"; sale: VendingSale }
+  /**
+   * Échoppe fermée (2.17) : au vendeur, et à l'acheteur qui l'avait ouverte. `closed` = fermée par son
+   * vendeur, `sold_out` = tout vendu, `died` = vendeur vaincu.
+   */
+  | { t: "vend_closed"; vendor: EntityId; reason: "closed" | "sold_out" | "died" }
   /** Annonce à tous les joueurs connectés : +10 réussi ou objet brisé au raffinage (à `REFINE.announceBreakFrom` ou plus). */
   | { t: "announce"; kind: "refine_success" | "refine_break"; player: string; item: string; refine: number }
   /** État d'un boss de la zone (2.13), à toute la zone à chaque changement (apparition, mort). */

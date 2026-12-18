@@ -43,6 +43,7 @@ import {
   wornByInactive,
   unspent,
   type CharacterData,
+  type StoredVending,
   type JobPreset,
   type JobProgress,
   type SkillAllocation,
@@ -67,6 +68,13 @@ export interface CharacterStore {
   /** Crée un personnage et renvoie son enregistrement et son jeton (à transmettre au client). */
   create(name: string, data: CharacterData): Promise<{ record: CharacterRecord; token: string }>;
   save(id: number, data: CharacterData): Promise<void>;
+  /**
+   * Sauvegarde plusieurs personnages d'un bloc (échange en échoppe, contrat 2.17) : tout ou rien,
+   * pour qu'aucun objet ni aucune monnaie ne soit dupliqué ou perdu.
+   */
+  saveMany(list: Array<{ id: number; data: CharacterData }>): Promise<void>;
+  /** Personnages dont l'échoppe était ouverte (à remettre en jeu, hors ligne, au démarrage). */
+  loadVendors(): Promise<CharacterRecord[]>;
   close(): Promise<void>;
 }
 
@@ -374,10 +382,32 @@ interface CharacterRow {
   auto_config: Partial<AutoCombatConfig> | null;
   hunts: Record<string, HuntProgress> | null;
   quests: unknown;
+  /** Échoppe ouverte (2.17), NULL = fermée. */
+  vending: unknown;
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, build, presets, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, vending";
+
+/** Relit une échoppe sauvegardée ; ne garde que les lignes dont l'objet est encore dans l'inventaire. */
+export function parseVending(raw: unknown, inventory: readonly ItemInstance[]): StoredVending | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const v = raw as Partial<StoredVending>;
+  if (typeof v.title !== "string" || !Array.isArray(v.entries)) return undefined;
+  const entries = v.entries.filter(
+    (e): e is StoredVending["entries"][number] =>
+      !!e &&
+      typeof e.uid === "string" &&
+      Number.isSafeInteger(e.quantity) &&
+      Number.isSafeInteger(e.price) &&
+      e.quantity > 0 &&
+      e.price > 0 &&
+      inventory.some((i) => i.uid === e.uid && i.quantity >= e.quantity),
+  );
+  if (entries.length === 0) return undefined;
+  const sales = Array.isArray(v.sales) ? v.sales.filter((s) => s && typeof s.buyer === "string" && typeof s.name === "string") : [];
+  return { title: v.title, entries, sales, earned: Number.isSafeInteger(v.earned) ? v.earned! : 0 };
+}
 
 function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
   const items = rowsToItems(itemRows);
@@ -419,6 +449,8 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     quests: parseQuests(row.quests),
     ...items,
   };
+  const vending = parseVending(row.vending, data.inventory);
+  if (vending) data.vending = vending;
   // Contrat 2.9 : ce que le build actif ne peut plus porter (build, type d'arme, niveau) va à l'inventaire,
   // sinon au coffre ; rien n'est perdu.
   dropUnwearable(data);
@@ -680,56 +712,80 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
 
   /** Sauvegarde complète en une transaction : ligne du personnage, puis tous ses objets. */
   async save(id: number, data: CharacterData): Promise<void> {
-    syncActivePreset(data);
+    await this.saveMany([{ id, data }]);
+  }
+
+  async saveMany(list: Array<{ id: number; data: CharacterData }>): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(
-        `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
-           allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
-           auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
-           jobs = $19, skills = $20, updated_at = now()
-         WHERE id = $1`,
-        [
-          id,
-          data.zone,
-          data.pos.x,
-          data.pos.y,
-          Math.round(data.hp),
-          data.level,
-          data.xp,
-          baseClassOf(data.job),
-          JSON.stringify(data.attributes),
-          unspent(data),
-          data.currency,
-          data.huntCurrency,
-          data.autoCombat.enabled,
-          JSON.stringify(data.autoCombat.config),
-          JSON.stringify(data.hunts),
-          JSON.stringify(data.quests),
-          data.job,
-          JSON.stringify(data.presets),
-          JSON.stringify(data.jobs),
-          JSON.stringify(data.skills),
-        ],
-      );
-      await client.query("DELETE FROM items WHERE character_id = $1", [id]);
-      const rows = itemsToRows(data);
-      if (rows.length > 0) {
-        await client.query(
-          `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn)
-           SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage, x.worn
-           FROM jsonb_to_recordset($2::jsonb)
-             AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean, worn boolean)`,
-          [id, JSON.stringify(rows)],
-        );
-      }
+      // Tous les objets d'abord retirés : un objet qui change de propriétaire (échoppe) ne heurte pas sa clé.
+      await client.query("DELETE FROM items WHERE character_id = ANY($1::bigint[])", [list.map((c) => c.id)]);
+      for (const { id, data } of list) await this.writeCharacter(client, id, data);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       throw err;
     } finally {
       client.release();
+    }
+  }
+
+  async loadVendors(): Promise<CharacterRecord[]> {
+    const res = await this.pool.query<CharacterRow>(`SELECT ${CHARACTER_COLUMNS} FROM characters WHERE vending IS NOT NULL`);
+    const out: CharacterRecord[] = [];
+    for (const row of res.rows) {
+      const items = await this.pool.query<ItemRow>(
+        "SELECT uid, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn FROM items WHERE character_id = $1",
+        [row.id],
+      );
+      out.push({ id: Number(row.id), name: row.name, data: rowToData(row, items.rows) });
+    }
+    return out;
+  }
+
+  /** Écrit un personnage (ses objets déjà retirés), dans la transaction de `client`. */
+  private async writeCharacter(client: pg.PoolClient, id: number, data: CharacterData): Promise<void> {
+    syncActivePreset(data);
+    await client.query(
+      `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
+         allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
+         auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
+         jobs = $19, skills = $20, vending = $21, updated_at = now()
+       WHERE id = $1`,
+      [
+        id,
+        data.zone,
+        data.pos.x,
+        data.pos.y,
+        Math.round(data.hp),
+        data.level,
+        data.xp,
+        baseClassOf(data.job),
+        JSON.stringify(data.attributes),
+        unspent(data),
+        data.currency,
+        data.huntCurrency,
+        data.autoCombat.enabled,
+        JSON.stringify(data.autoCombat.config),
+        JSON.stringify(data.hunts),
+        JSON.stringify(data.quests),
+        data.job,
+        JSON.stringify(data.presets),
+        JSON.stringify(data.jobs),
+        JSON.stringify(data.skills),
+        data.vending ? JSON.stringify(data.vending) : null,
+      ],
+    );
+    const rows = itemsToRows(data);
+    if (rows.length > 0) {
+      await client.query(
+        `INSERT INTO items (uid, character_id, def, rarity, quantity, stats, equipped_slot, position, in_storage, worn)
+         SELECT x.uid, $1, x.def, x.rarity, x.quantity, x.stats, x.equipped_slot, x.position, x.in_storage, x.worn
+         FROM jsonb_to_recordset($2::jsonb)
+           AS x(uid text, def text, rarity text, quantity int, stats jsonb, equipped_slot text, position int, in_storage boolean, worn boolean)`,
+        [id, JSON.stringify(rows)],
+      );
     }
   }
 
