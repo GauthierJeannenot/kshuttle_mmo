@@ -43,6 +43,7 @@ import {
   JOB_WEAPONS,
   jobXpToNext,
   MAX_JOB_LEVEL,
+  EVOLUTION_MIN_LEVEL,
   FORGE_ELEMENT_STONES,
   REFINE,
   TWO_HANDED,
@@ -541,7 +542,7 @@ export class MockWorld {
       }
       case "evolve": {
         if (this.time - Math.max(c.lastHitAt, c.lastAttackAt) < COMBAT_WINDOW_MS) return this.reject(c, msg.t, "in_combat");
-        if ((c.jobs[EVOLUTION_BASE[msg.job]]?.level ?? 0) < MAX_JOB_LEVEL && !c.jobs[msg.job]) return this.reject(c, msg.t, "not_unlocked");
+        if (((c.jobs[EVOLUTION_BASE[msg.job]]?.level ?? 0) < MAX_JOB_LEVEL || c.level < EVOLUTION_MIN_LEVEL) && !c.jobs[msg.job]) return this.reject(c, msg.t, "not_unlocked");
         this.switchJob(c, msg.job);
         break;
       }

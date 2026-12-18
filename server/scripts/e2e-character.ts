@@ -3,7 +3,7 @@
  * ses quêtes du jour, et écrit sur la sortie standard son jeton en JSON (`{ "name", "token", "quests" }`).
  *
  * Le personnage est celui que suppose le calibrage des quêtes (scripts/quest-calibrate.ts) : niveau atteint
- * en chassant (niveau de métier à JOB_XP_RATIO de l'XP de base), attributs et compétences du bot
+ * en chassant (niveau de métier selon realisticJobXp, taux du serveur compris), attributs et compétences du bot
  * d'équilibrage, équipement de palier raffiné au palier sûr (2 de 10 à 19, 3 dès 20), réserve de potions de
  * sa tranche bues automatiquement sous 40 % de PV, barre d'auto-combat du bot. Il apparaît en ville.
  *
@@ -16,11 +16,9 @@ import { QUEST_TABLE } from "../src/content/quest-kills.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { PgCharacterStore } from "../src/persistence.ts";
 import { zoneFromDef } from "../src/zone.ts";
-import { botAllocate, botBars, botLearn, equipGear, jobCharacter } from "../test/sim-helpers.ts";
+import { botAllocate, botBars, botLearn, equipGear, jobCharacter, realisticJobXp } from "../test/sim-helpers.ts";
 import { TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
 
-/** Même hypothèse que le calibrage des quêtes (scripts/quest-calibrate.ts). */
-const JOB_XP_RATIO = 0.7;
 const POTION_STOCK = 999;
 
 const [jobArg, levelArg, name] = process.argv.slice(2);
@@ -40,7 +38,7 @@ while (data.level < level) {
   addXp(data, xpToNext(data.level) - data.xp);
 }
 data.xp = 0;
-addJobXp(data, Math.round(baseXp * JOB_XP_RATIO));
+addJobXp(data, realisticJobXp(baseXp));
 const gear: ItemDefId[] = level >= 20 ? TIER3_GEAR[job] : level >= 10 ? TIER2_GEAR[job] : [];
 equipGear(data, gear);
 if (level >= 10) data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : "mead_horn", { quantity: POTION_STOCK }));

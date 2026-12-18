@@ -20,7 +20,7 @@ import { ZONES } from "../src/content/zones.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
 import { World } from "../src/world.ts";
 import { zoneFromDef } from "../src/zone.ts";
-import { botAllocate, botLearn, botBars, equipGear, jobCharacter } from "../test/sim-helpers.ts";
+import { botAllocate, botLearn, botBars, equipGear, jobCharacter, realisticJobXp } from "../test/sim-helpers.ts";
 import { TIER2_GEAR, TIER3_GEAR } from "./balance-gear.ts";
 
 const ROLES: Job[] = ["archer", "guardian", "support"];
@@ -49,14 +49,14 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   const world = new World(zone, { rng });
   const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
   data.equipment.weapon = createItem(STARTER_WEAPON[baseClassOf(role)]);
-  // Niveau de métier d'un vrai joueur : l'XP de métier gagnée en chassant vaut environ JOB_XP_RATIO × l'XP de base.
+  // Niveau de métier d'un vrai joueur : XP de métier gagnée en chassant (realisticJobXp, taux du serveur compris).
   let baseXp = 0;
   while (data.level < level) {
     baseXp += xpToNext(data.level) - data.xp;
     addXp(data, xpToNext(data.level) - data.xp);
   }
   data.xp = 0;
-  addJobXp(data, Math.round(baseXp * JOB_XP_RATIO));
+  addJobXp(data, realisticJobXp(baseXp));
   data.hp = Number.MAX_SAFE_INTEGER;
   equipGear(data, gearFor(level, role));
   if (level >= 10) data.inventory.push(createItem(level >= 20 ? "heidrun_mead" : "mead_horn", { quantity: 999 }));
@@ -90,8 +90,6 @@ function killsIn(level: number, type: MonsterTypeId, role: Job, minutes: number,
   return kills;
 }
 
-/** XP de métier gagnée par point d'XP de base en chassant (mesure du fil acolyte : métier 9 au niveau 12, 19 au niveau 25). */
-const JOB_XP_RATIO = 0.7;
 
 /** Un monstre est retenu si chaque rôle en tue au moins `MIN_KILLS` dans le temps visé (sinon : trop fort seul). */
 const MIN_KILLS = 10;

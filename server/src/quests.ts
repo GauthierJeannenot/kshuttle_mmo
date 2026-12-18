@@ -15,6 +15,7 @@ import { ITEMS_BY_ID } from "./content/items.ts";
 import { LOOT_TABLES } from "./content/loot.ts";
 import { QUEST_TABLE } from "./content/quest-kills.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "./content/monsters.ts";
+import { jobXpGain } from "./content/progression.ts";
 
 export const QUEST_TIME_ZONE = "Europe/Paris";
 /** Zone de la messagère, où l'on prend et rend les quêtes. */
@@ -133,7 +134,7 @@ export function questReward(q: StoredQuest): DailyQuest["reward"] {
   return {
     currency: QUEST_CURRENCY_PER_LEVEL * q.level,
     xp: QUEST_XP_KILLS * monster.xp,
-    jobXp: QUEST_XP_KILLS * monster.jobXp,
+    jobXp: jobXpGain(QUEST_XP_KILLS * monster.jobXp),
     item: { item: material.id, name: material.name, rarity: material.rarity, quantity: QUEST_MATERIAL_QUANTITY },
   };
 }

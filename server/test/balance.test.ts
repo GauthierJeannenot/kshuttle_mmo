@@ -8,8 +8,12 @@
  * Le temps imparti borne le rythme ; les morts sont bornées par zone, avec des exceptions pour les builds
  * dont les compétences sont encore provisoires.
  *
- * Métiers (contrat 2.11) : le bot apprend ses compétences à chaque niveau de métier (`botLearn`). Les classes
- * de départ jouent la première zone ; les évolutions (classe de départ au métier maximal) les suivantes.
+ * Métiers (contrat 2.11) : le bot apprend ses compétences à chaque niveau de métier (`botLearn`), et arrive dans une
+ * zone avec le métier d'un vrai joueur (`realisticJobXp`).
+ *
+ * Taux du 18/12/2026 (XP de base ×0,2, métier ×25, évolution au niveau 20, réapparition en 30 s) : les classes de
+ * départ jouent les zones 1 et 2, les évolutions la zone 3 (seule atteignable après évolution). Bornes = mesure
+ * graine 7 + 25 % environ ; elles figent le rythme actuel, l'écart entre classes est traité à part.
  */
 
 import assert from "node:assert/strict";
@@ -20,53 +24,45 @@ import { runBot } from "./sim-helpers.ts";
 
 describe("équilibrage du combat (stats de Ragnarok)", () => {
   const stages = [
-    { zone: "jarnvidr", jobs: BASE_CLASSES as readonly Job[], from: 1, to: 10, gear: null, minutes: 45, maxDeaths: 5 },
-    { zone: "hrimheidr", jobs: EVOLUTIONS as readonly Job[], from: 10, to: 20, gear: TIER2_GEAR, minutes: 200, maxDeaths: 10 },
-    { zone: "nidafjoll", jobs: EVOLUTIONS as readonly Job[], from: 20, to: 30, gear: TIER3_GEAR, minutes: 480, maxDeaths: 30 },
+    { zone: "jarnvidr", jobs: BASE_CLASSES as readonly Job[], from: 1, to: 10, gear: null, minutes: 110, maxDeaths: 5 },
+    { zone: "hrimheidr", jobs: BASE_CLASSES as readonly Job[], from: 10, to: 20, gear: TIER2_GEAR, minutes: 140, maxDeaths: 15 },
+    { zone: "nidafjoll", jobs: EVOLUTIONS as readonly Job[], from: 20, to: 30, gear: TIER3_GEAR, minutes: 150, maxDeaths: 30 },
   ] as const;
-  /** Exceptions mesurées (graine 7) : chasseur face aux Haugbúi agressifs, lanceurs fragiles face aux Dvergar. */
+  /** Exceptions mesurées (graine 7, morts) : lanceurs et chasseurs fragiles face aux Dvergar et aux Trolls. */
   const deathAllowance: Record<string, number> = {
-    "hrimheidr/hunter": 40,
-    "nidafjoll/runecaster": 260,
-    // Objets de Ragnarok (contrat 2.9) : moins de PV qu'avec nos anciens objets inventés (mesuré : 70 et 92).
-    "nidafjoll/hunter": 90,
-    // Métiers (contrat 2.11, mesuré graine 7) : forgeron sans soin, Vitki et Alchimiste fragiles face aux Dvergar.
-    "hrimheidr/smith": 15,
-    "nidafjoll/vitki": 110,
-    "nidafjoll/alchemist": 60,
-    // Barre de 5 et liste de soutien (mesuré : 11 et 36 morts).
-    "hrimheidr/alchemist": 15,
-    "nidafjoll/smith": 45,
+    "hrimheidr/merchant": 35,
+    "nidafjoll/hunter": 50,
+    "nidafjoll/skald": 170,
+    "nidafjoll/runecaster": 310,
+    "nidafjoll/vitki": 290,
+    "nidafjoll/shadowblade": 60,
   };
-  /** Temps imparti allongé (contrat 2.9) : la Völva a moins de MATK avec les bâtons de Ragnarok (mesuré : 55 min). */
+  /** Temps imparti (min) des classes lentes, mesuré graine 7 : à resserrer avec la règle des 60 % de la meilleure. */
   const minutesAllowance: Record<string, number> = {
-    // Contrat 2.11 : sans novice, les classes de départ commencent sans compétence (métier 1) ; le mage et
-    // l'acolyte de Ragnarok démarrent lentement (mesuré : 63 et 104 min, voleur 54 min).
-    "jarnvidr/mage": 75,
-    "jarnvidr/support": 120,
-    "jarnvidr/thief": 65,
+    "jarnvidr/mage": 190,
+    "jarnvidr/support": 150,
+    "hrimheidr/mage": 300,
+    "hrimheidr/support": 300,
+    "hrimheidr/merchant": 230,
+    "nidafjoll/skald": 220,
+    "nidafjoll/runecaster": 500,
+    "nidafjoll/vitki": 520,
+    "nidafjoll/valkyrie": 430,
   };
   /**
    * Classe de groupe (contrat 2.11) : comme le prêtre de Ragnarok, la Völva n'a qu'un sort d'attaque (Étincelle de
-   * seiðr) et ne chasse pas seule au-delà de la première zone (mesuré : niveau 19 en 400 min dans la Lande).
+   * seiðr) et ne chasse pas seule les Monts sombres.
    */
-  const groupOnly = new Set(["hrimheidr/volva", "nidafjoll/volva"]);
-  /**
-   * Niveau de départ propre à un build (contrat 2.9, provisoire jusqu'aux sorts défensifs du mage, contrat 2.11) :
-   * avec les objets de Ragnarok, le Runiste (292 PV au niveau 20) ne tient les Monts sombres qu'à partir du
-   * niveau 25 ; de 20 à 25 il chasse dans la Lande (mesuré : ~8 h, trop long pour ce test).
-   */
-  const fromAllowance: Record<string, number> = { "nidafjoll/runecaster": 25 };
+  const groupOnly = new Set(["nidafjoll/volva"]);
   for (const st of stages) {
     for (const role of st.jobs) {
       const key = `${st.zone}/${role}`;
-      const from = fromAllowance[key] ?? st.from;
       const minutes = minutesAllowance[key] ?? st.minutes;
       if (groupOnly.has(key)) continue;
-      it(`${st.zone}, ${role} : niveau ${from} → ${st.to} sans mourir en boucle`, () => {
+      it(`${st.zone}, ${role} : niveau ${st.from} → ${st.to} sans mourir en boucle`, () => {
         const run = runBot(role, minutes, {
           zone: st.zone,
-          startLevel: from,
+          startLevel: st.from,
           ...(st.gear ? { gear: gearFor(st.gear, role) } : {}),
           stopAtLevel: st.to,
           seed: 7,
