@@ -99,6 +99,23 @@ describe("inventaire", () => {
     expect(recipesForJob([recipe, { ...recipe, id: "s2", item: axe }], "bulwark").map((r) => r.id)).toEqual(["s1"]);
   });
 
+  it("potions de l'Alchimiste (2.19) : recette montrée à la classe qui a la compétence dans son arbre", () => {
+    const potion = {
+      id: "vigor_draught",
+      item: { ...bark, def: "vigor_draught", name: "Breuvage", kind: "consumable" as const },
+      materials: [],
+      currency: 10,
+      minLevel: 1,
+      slotted: false,
+      baseChance: 50,
+      requires: { skill: "prepare_potion", level: 1 },
+    };
+    const skills = [{ ...SKILLS[0]!, id: "prepare_potion", tree: "alchemist" as const }];
+    expect(recipesForJob([potion], "alchemist", skills).map((r) => r.id)).toEqual(["vigor_draught"]);
+    expect(recipesForJob([potion], "smith", skills)).toEqual([]);
+    expect(recipesForJob([potion], null, skills).map((r) => r.id)).toEqual(["vigor_draught"]);
+  });
+
   it("une seule forge d'affixes par objet", () => {
     expect(canForgeAffixes(sword)).toBe(true);
     expect(canForgeAffixes(gear("f", ["armor"], {}, { affixes: [{ stat: "vit", value: 1, rarity: "common" }] }))).toBe(false);

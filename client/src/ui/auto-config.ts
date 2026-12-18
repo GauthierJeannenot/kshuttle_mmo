@@ -115,6 +115,11 @@ export class AutoConfigWindow {
     potionOn.addEventListener("change", () => this.send((c) => (c.potionBelowPct = potionOn.checked ? pctValue() : null)));
     potionPct.addEventListener("change", () => this.send((c) => (c.potionBelowPct = pctValue())));
 
+    // Potions de renfort (2.19) : reboire la potion de vitesse d'attaque quand elle expire.
+    const buffBox = el("input", { type: "checkbox", checked: !!config.buffPotions });
+    buffBox.addEventListener("change", () => this.send((c) => (buffBox.checked ? (c.buffPotions = true) : delete c.buffPotions)));
+    const buffPotions = el("label", { className: "potion" }, buffBox, " Reboire seul la potion de vitesse d'attaque");
+
     // Soin automatique des états (contrat 2.12) : une case par état soignable.
     const cures = CURABLE_AILMENTS.map((a) => {
       const box = el("input", { type: "checkbox", checked: (config.cureAilments ?? []).includes(a) });
@@ -134,6 +139,9 @@ export class AutoConfigWindow {
       el("h4", {}, "Potion de soin"),
       el("label", { className: "potion" }, potionOn, " Boire seul sous ", potionPct, " % de PV"),
       el("p", { className: "hint" }, "Dès que les PV passent sous le seuil, en combat comme hors combat : boit l'hydromel le plus fort du sac que votre niveau permet. 0 % = jamais, 100 % = dès le moindre PV perdu."),
+      el("h4", {}, "Potion de renfort"),
+      buffPotions,
+      el("p", { className: "hint" }, "Quand votre potion de vitesse d'attaque expire, boit la plus forte du sac que votre niveau permet. Les huiles d'arme restent à la main : leur élément dépend du monstre."),
       el("h4", {}, "Soigner seul ces états"),
       el("p", { className: "hint" }, "En combat comme hors combat, boit la potion d'état la moins chère du sac qui soigne un état coché (boutique : herbes, infusions, eau d'Urd, élixir)."),
       el("div", { className: "cure-list" }, ...cures),

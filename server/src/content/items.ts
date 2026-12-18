@@ -10,7 +10,7 @@
  * Valeur de référence (`value`) : prix de Ragnarok ÷ 20 (1 ◉ ≈ 20 zénys) ; le recyclage en rend la moitié.
  */
 
-import { JOB_WEAPONS, JOBS, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type StatusAilment, type WeaponType } from "../../../shared/protocol.ts";
+import { JOB_WEAPONS, JOBS, type Element, type EquipLocation, type ItemDefId, type ItemInstance, type Job, type Rarity, type StatKey, type StatusAilment, type WeaponType } from "../../../shared/protocol.ts";
 
 interface BaseDef {
   id: ItemDefId;
@@ -89,6 +89,13 @@ export interface ConsumableDef extends BaseDef {
   minLevel: number;
   /** États soignés (potions d'état de Ragnarok). */
   cures?: StatusAilment[];
+  /**
+   * Potion de renfort de l'Alchimiste (2.19) : renfort de stat sur la durée, une seule potion du même `group` à la
+   * fois (la nouvelle remplace l'ancienne). Sans recharge de potion, perdu à la mort.
+   */
+  buff?: { group: "aspd"; stat: StatKey; amount: number; durationMs: number };
+  /** Huile d'arme de l'Alchimiste (2.19) : élément de l'arme pour la durée (une seule huile à la fois). */
+  oil?: { element: Element; durationMs: number };
 }
 
 export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
@@ -112,8 +119,16 @@ export function consumableDescription(def: ConsumableDef): string {
   const parts: string[] = [];
   if (def.heal > 0) parts.push(`Rend ${def.heal} PV en ${POTION_HEAL_MS / 1000} s.`);
   if (def.cures?.length) parts.push(`Soigne : ${def.cures.map((a) => CURE_NAMES[a]).join(", ")}.`);
+  if (def.buff) {
+    return `Vitesse d'attaque +${def.buff.amount} % pendant ${def.buff.durationMs / 60_000} min (une seule potion de vitesse à la fois, cumulable avec les compétences ; perdue à la mort).${level}`;
+  }
+  if (def.oil) {
+    return `Arme d'élément ${OIL_ELEMENT_NAMES[def.oil.element]} pendant ${def.oil.durationMs / 60_000} min (une seule huile à la fois ; perdue à la mort).${level}`;
+  }
   return `${parts.join(" ")}${level} Recharge des potions : ${POTION_COOLDOWN_MS / 1000} s.`;
 }
+
+const OIL_ELEMENT_NAMES: Partial<Record<Element, string>> = { fire: "feu", water: "eau", wind: "vent", earth: "terre" };
 
 const CURE_NAMES: Partial<Record<StatusAilment, string>> = {
   poison: "poison",
@@ -294,6 +309,14 @@ export const ITEMS: ItemDef[] = [
   { id: "sage_infusion", name: "Infusion de sauge", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 2, cures: ["poison", "silence", "blind", "confusion"] }, // Green Potion
   { id: "urd_water", name: "Eau de la source d'Urd", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["curse"] }, // Holy Water
   { id: "eir_elixir", name: "Élixir d'Eir", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 25, cures: ["poison", "silence", "blind", "confusion", "curse"] }, // Panacea
+  // Potions de renfort de l'Alchimiste (2.19), fabriquées seulement (recettes de Préparation), pas en boutique.
+  { id: "vigor_draught", name: "Breuvage de vivacité", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 30, buff: { group: "aspd", stat: "aspdPct", amount: 10, durationMs: 1_800_000 } }, // Concentration Potion
+  { id: "fury_draught", name: "Breuvage de fougue", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 20, value: 80, buff: { group: "aspd", stat: "aspdPct", amount: 15, durationMs: 1_800_000 } }, // Awakening Potion
+  { id: "berserkr_draught", name: "Breuvage du berserkr", kind: "consumable", rarity: "rare", heal: 0, minLevel: 40, value: 200, buff: { group: "aspd", stat: "aspdPct", amount: 20, durationMs: 1_800_000 } }, // Berserk Potion
+  { id: "ember_oil", name: "Huile de braise", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 40, oil: { element: "fire", durationMs: 1_200_000 } }, // Fire Converter
+  { id: "rime_oil", name: "Huile de givre", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 40, oil: { element: "water", durationMs: 1_200_000 } }, // Water Converter
+  { id: "gale_oil", name: "Huile de bourrasque", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 40, oil: { element: "wind", durationMs: 1_200_000 } }, // Wind Converter
+  { id: "cairn_oil", name: "Huile de cairn", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 40, oil: { element: "earth", durationMs: 1_200_000 } }, // Earth Converter
 
   // --- Âmes (cartes de Ragnarok des monstres modèles) ------------------------
   soul("soul_moss_wight", "Âme de vættelin des mousses", "rare", "armor", { bonus: { luk: 2, perfectDodge: 10 } }, "Armure : CHA +2, esquive parfaite +1 %."), // Poring

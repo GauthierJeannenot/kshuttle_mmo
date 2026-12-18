@@ -1922,8 +1922,14 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   // Axe Mastery : passée dans l'arbre du marchand (2.16).
   passive("potion_research", "Science des potions", "alchemist", 10, (lv) => [
     { kind: "potionPct", pct: 5 * lv },
+    { kind: "craftPct", pct: lv, only: "potion" },
   ]), // Potion Research
-  // Prepare Potion : pas de fabrication de potions chez nous ; la distillation renforce potions et bombes.
+  // Prepare Potion (2.19) : débloque les recettes de potions de renfort et d'huiles (Fabrication) ; la
+  // distillation renforce potions de soin et bombes.
+  {
+    ...passive("prepare_potion", "Préparation", "alchemist", 10, (lv) => [{ kind: "craftPct", pct: 3 * lv, only: "potion" }]),
+    note: "Recettes (Fabrication) : Breuvage de vivacité au niveau 1, huiles de braise, givre, bourrasque et cairn au niveau 3, Breuvage de fougue au 5, Breuvage du berserkr au 8.",
+  }, // Prepare Potion
   passive("distill", "Distillation", "alchemist", 10, (lv) => [{ kind: "potionPct", pct: 2 * lv }], { potion_research: 5 }),
   {
     // Demonstration (Bomb) : zone de feu au sol

@@ -362,7 +362,7 @@ export function createItem(
   const uid = options.uid ?? newItemUid();
   if (def.kind === "equipment") return equipmentInstance(def, options.state ?? freshState(def, options.slotted ?? false), uid);
   const base = { uid, def: def.id, name: def.name, kind: def.kind, rarity: def.rarity, quantity: options.quantity ?? 1, value: def.value };
-  if (def.kind === "consumable") return { ...base, description: consumableDescription(def) };
+  if (def.kind === "consumable") return { ...base, description: consumableDescription(def), ...(def.buff || def.oil ? { throwable: true as const } : {}) };
   if (def.kind === "soul") return { ...base, description: def.description, soul: { location: def.location, description: def.description } };
   return base;
 }

@@ -10,6 +10,7 @@ import {
   type EquipSlot,
   type ItemInstance,
   type Recipe,
+  type SkillInfo,
   type SelfState,
   type StatKey,
 } from "../../../shared/protocol";
@@ -188,9 +189,11 @@ export function jobsText(jobs: readonly Job[]): string {
   return jobs.map((j) => JOB_LABELS[j]).join(", ");
 }
 
-export function recipesForJob(recipes: readonly Recipe[], job: Job | null): Recipe[] {
+export function recipesForJob(recipes: readonly Recipe[], job: Job | null, skills: readonly SkillInfo[] = []): Recipe[] {
+  // Potions (2.19) : recette d'une compétence, montrée à la classe qui l'a dans son arbre.
+  const fits = (r: Recipe, j: Job): boolean => (r.requires ? skills.find((s) => s.id === r.requires!.skill)?.tree === j : jobCanWear(r.item, j));
   return recipes
-    .filter((r) => !job || jobCanWear(r.item, job))
+    .filter((r) => !job || fits(r, job))
     .sort((a, b) => a.minLevel - b.minLevel || a.item.name.localeCompare(b.item.name, "fr") || Number(a.slotted) - Number(b.slotted));
 }
 

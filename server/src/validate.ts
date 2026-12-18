@@ -58,7 +58,7 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   evolve: { required: ["t", "job"], optional: [] },
   learn_skill: { required: ["t", "skill"], optional: [] },
   reset_skills: { required: ["t", "tree"], optional: [] },
-  use_item: { required: ["t", "item"], optional: [] },
+  use_item: { required: ["t", "item"], optional: ["target"] },
   buy: { required: ["t", "item", "quantity"], optional: [] },
   storage_deposit: { required: ["t", "item", "quantity"], optional: [] },
   storage_withdraw: { required: ["t", "item", "quantity"], optional: [] },
@@ -152,7 +152,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments", "bosses"]);
+  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments", "bosses"], ["buffPotions"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -189,6 +189,7 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   }
   const bosses = v.bosses;
   if (bosses !== "avoid" && bosses !== "focus") return fail('config.bosses : "avoid" ou "focus"');
+  if (v.buffPotions !== undefined && typeof v.buffPotions !== "boolean") return fail("config.buffPotions : booléen");
   return {
     skillOrder: [...(order as string[])],
     supportOrder: [...(support as string[])],
@@ -198,6 +199,7 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
     hunt,
     cureAilments: [...(cure as StatusAilment[])],
     bosses,
+    ...(v.buffPotions ? { buffPotions: true } : {}),
   };
 }
 
@@ -343,7 +345,8 @@ export function parseClientMessage(raw: string): ParseResult {
 
     case "use_item": {
       if (!isId(data.item)) return fail("item invalide");
-      return { ok: true, msg: { t: "use_item", item: data.item } };
+      if (data.target !== undefined && !isId(data.target)) return fail("target : identifiant");
+      return { ok: true, msg: { t: "use_item", item: data.item, ...(data.target !== undefined ? { target: data.target as string } : {}) } };
     }
 
     case "buy": {

@@ -202,7 +202,7 @@ export type PassiveEffect =
   /** Une compétence plus forte et plus précise. */
   | { kind: "skillBoost"; skill: SkillId; pct: number; hitPct: number }
   /** Fabrication : chance de réussite en plus (`armor` : seulement armures, `weapon` : seulement armes). */
-  | { kind: "craftPct"; pct: number; only?: "weapon" | "armor" }
+  | { kind: "craftPct"; pct: number; only?: "weapon" | "armor" | "potion" }
   /** Chariot (2.16) : emplacements du chariot. */
   | { kind: "cart"; slots: number }
   | { kind: "potionPct"; pct: number }
@@ -612,7 +612,7 @@ function describePassive(e: PassiveEffect, lv: number): string {
     case "skillBoost":
       return `La compétence liée fait +${e.pct} % de dégâts et +${e.hitPct} % de chance de toucher.`;
     case "craftPct":
-      return `Fabrication${e.only === "weapon" ? " d'armes" : e.only === "armor" ? " d'armures" : ""} : +${e.pct} % de réussite.`;
+      return `Fabrication${e.only === "weapon" ? " d'armes" : e.only === "armor" ? " d'armures" : e.only === "potion" ? " de potions" : ""} : +${e.pct} % de réussite.`;
     case "cart":
       return `Chariot de ${e.slots} emplacements, ouvert partout hors combat, sans ralentir.`;
     case "potionPct":

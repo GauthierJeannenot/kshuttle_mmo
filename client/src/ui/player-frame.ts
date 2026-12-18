@@ -60,8 +60,10 @@ export class PlayerFrame {
       ...active.map((b) => {
         const left = Math.ceil((b.until - serverNow!) / 1000);
         // Renfort sans stat (2.11) : élément d'arme, riposte, barrière… décrit par le nom de la compétence.
-        const what = b.stat ? formatStat(b.stat, b.amount) : b.element ? `Arme : ${ELEMENT_NAMES[b.element]}` : skillName(b.skill);
-        return el("span", { className: "buff", title: `${skillName(b.skill)} : ${what}` }, `${what} · ${left} s`);
+        // Potion de renfort ou huile (2.19) : nommée par l'objet.
+        const origin = b.item ? itemName(b.item) : skillName(b.skill ?? "");
+        const what = b.stat ? formatStat(b.stat, b.amount) : b.element ? `Arme : ${ELEMENT_NAMES[b.element]}` : origin;
+        return el("span", { className: b.item ? "buff potion" : "buff", title: `${origin} : ${what}` }, `${what} · ${left} s`);
       }),
       ...hots.map((h) => {
         const left = Math.ceil((h.until - serverNow!) / 1000);

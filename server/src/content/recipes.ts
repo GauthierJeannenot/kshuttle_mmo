@@ -17,6 +17,8 @@ export interface RecipeDef {
   minLevel: number;
   /** Version à emplacements d'âme (composant de boss). */
   slotted: boolean;
+  /** Potion de l'Alchimiste (2.19) : compétence exigée de la classe active et difficulté (points de chance en moins). */
+  potion?: { skill: string; level: number; difficulty: number };
 }
 
 type Family = "weapon" | "armor" | "accessory";
@@ -78,6 +80,32 @@ function recipesFor(def: EquipmentDef): RecipeDef[] {
   return out;
 }
 
-export const RECIPES: RecipeDef[] = ITEMS.flatMap((d) => (d.kind === "equipment" ? recipesFor(d) : []));
+/**
+ * Potions de l'Alchimiste (2.19, Prepare Potion de Ragnarok) : composants de monstres de la zone où la potion
+ * devient utile, un peu de monnaie ; Préparation débloque les recettes par paliers.
+ */
+function potion(item: ItemDefId, level: number, difficulty: number, currency: number, materials: Array<[ItemDefId, number]>): RecipeDef {
+  return {
+    id: item,
+    item,
+    materials: materials.map(([m, quantity]) => ({ item: m, quantity })),
+    currency,
+    minLevel: 1,
+    slotted: false,
+    potion: { skill: "prepare_potion", level, difficulty },
+  };
+}
+
+export const POTION_RECIPES: RecipeDef[] = [
+  potion("vigor_draught", 1, 0, 10, [["glowmoss_tuft", 4], ["root_dew", 1]]),
+  potion("ember_oil", 3, 5, 15, [["bog_glimmer", 3], ["glowmoss_tuft", 2]]),
+  potion("rime_oil", 3, 5, 15, [["rime_tusk", 4], ["frosted_hide", 1]]),
+  potion("gale_oil", 3, 5, 15, [["dusk_pelt", 1], ["glowmoss_tuft", 3]]),
+  potion("cairn_oil", 3, 5, 15, [["cairn_stone", 3], ["iron_fang", 1]]),
+  potion("fury_draught", 5, 10, 30, [["bog_glimmer", 4], ["barrow_dust", 1]]),
+  potion("berserkr_draught", 8, 20, 75, [["wyrm_scale", 3], ["ember_heart", 1]]),
+];
+
+export const RECIPES: RecipeDef[] = [...ITEMS.flatMap((d) => (d.kind === "equipment" ? recipesFor(d) : [])), ...POTION_RECIPES];
 
 export const RECIPES_BY_ID: ReadonlyMap<string, RecipeDef> = new Map(RECIPES.map((r) => [r.id, r]));
