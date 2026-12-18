@@ -444,7 +444,7 @@ export class Renderer {
     v.footRing.visible = !!c;
     if (!c) return;
     c.setOpacity(hidden ? 0.15 : 1);
-    c.update({ now: view.now, pos: e.pos, dead, cue: view.cues?.(e.id) });
+    c.update({ now: view.now, pos: e.pos, dead, cue: view.cues?.(e.id), sitting: !!e.sitting });
   }
 
   private detachCharacter(v: EntityVisual): void {
