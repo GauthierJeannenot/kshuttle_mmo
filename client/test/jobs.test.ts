@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BASE_CLASSES, JOBS } from "../../shared/protocol";
 import { BASE_CLASS_ORDER, CLASS_EVOLUTIONS, JOB_HINTS, JOB_LABELS, jobTitle } from "../src/game/labels";
-import { jobChoice } from "../src/ui/character";
+import { evolutionState } from "../src/ui/character";
 import { missingRequirements } from "../src/ui/skill-tree";
 import { selfState, SKILLS } from "./helpers";
 
@@ -14,14 +14,12 @@ describe("métiers (contrat 2.11)", () => {
     expect(jobTitle("guardian")).toBe("Gardien");
   });
 
-  it("choix de classe : active, jouable, évolution au métier 41 et au niveau 20, verrouillée", () => {
-    const me = selfState({ job: "guardian", level: 20, jobs: { guardian: 40, archer: 3 } });
-    expect(jobChoice(me, "guardian", "guardian")).toBe("active");
-    expect(jobChoice(me, "mage", "mage")).toBe("playable");
-    expect(jobChoice(me, "bulwark", "guardian")).toBe("locked");
-    expect(jobChoice({ ...me, jobs: { guardian: 41 } }, "bulwark", "guardian")).toBe("evolve");
-    expect(jobChoice({ ...me, level: 19, jobs: { guardian: 41 } }, "bulwark", "guardian")).toBe("locked");
-    expect(jobChoice({ ...me, jobs: { guardian: 41, bulwark: 2 } }, "bulwark", "guardian")).toBe("playable");
+  it("évolution (2.20, définitive) : au métier 41 et au niveau 20, plus rien une fois évolué", () => {
+    const me = selfState({ job: "guardian", level: 20, jobs: { guardian: 40 } });
+    expect(evolutionState(me)).toBe("locked");
+    expect(evolutionState({ ...me, jobs: { guardian: 41 } })).toBe("ready");
+    expect(evolutionState({ ...me, level: 19, jobs: { guardian: 41 } })).toBe("locked");
+    expect(evolutionState({ ...me, job: "bulwark", jobs: { guardian: 41, bulwark: 2 } })).toBe("none");
   });
 
   it("prérequis manquants d'une compétence", () => {

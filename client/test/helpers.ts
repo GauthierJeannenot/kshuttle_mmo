@@ -63,6 +63,7 @@ export function selfState(extra: Partial<SelfState> = {}): SelfState {
     jobLevel: 10,
     jobXp: 0,
     jobXpToNext: 100,
+    build: 0,
     jobs: { guardian: 10 },
     skills: { base: { levels: { bash: 1, oak: 1, mastery: 2 }, points: 5 }, evolution: null },
     questsTaken: false,

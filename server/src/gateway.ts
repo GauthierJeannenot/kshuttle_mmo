@@ -624,8 +624,11 @@ export class GameServer {
       case "sit":
         reply("sit", w.sit(player.id, msg.sitting));
         return;
-      case "set_job":
-        reply("set_job", w.setJob(player.id, msg.job));
+      case "set_build":
+        reply("set_build", w.setBuild(player.id, msg.build));
+        return;
+      case "reset_attributes":
+        reply("reset_attributes", w.resetAttributePoints(player.id));
         return;
       case "evolve":
         reply("evolve", w.evolveJob(player.id, msg.job));

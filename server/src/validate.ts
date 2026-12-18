@@ -20,6 +20,7 @@ import {
   ELEMENTS,
   EVOLUTIONS,
   JOBS,
+  BUILD_SLOTS,
   LIMITS,
   VENDING,
   type Attribute,
@@ -54,7 +55,8 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   unequip: { required: ["t", "slot"], optional: [] },
   raise_attribute: { required: ["t", "attribute", "amount"], optional: [] },
   sit: { required: ["t", "sitting"], optional: [] },
-  set_job: { required: ["t", "job"], optional: [] },
+  set_build: { required: ["t", "build"], optional: [] },
+  reset_attributes: { required: ["t"], optional: [] },
   evolve: { required: ["t", "job"], optional: [] },
   learn_skill: { required: ["t", "skill"], optional: [] },
   reset_skills: { required: ["t", "tree"], optional: [] },
@@ -323,10 +325,15 @@ export function parseClientMessage(raw: string): ParseResult {
       return { ok: true, msg: { t: "sit", sitting: data.sitting } };
     }
 
-    case "set_job": {
-      if (typeof data.job !== "string" || !JOBS.includes(data.job as Job)) return fail(`job : ${JOBS.join(", ")}`);
-      return { ok: true, msg: { t: "set_job", job: data.job as Job } };
+    case "set_build": {
+      if (!Number.isInteger(data.build) || (data.build as number) < 0 || (data.build as number) >= BUILD_SLOTS) {
+        return fail(`build : entier de 0 à ${BUILD_SLOTS - 1}`);
+      }
+      return { ok: true, msg: { t: "set_build", build: data.build as number } };
     }
+
+    case "reset_attributes":
+      return { ok: true, msg: { t: "reset_attributes" } };
 
     case "evolve": {
       if (typeof data.job !== "string" || !EVOLUTIONS.includes(data.job as Evolution)) return fail(`job : ${EVOLUTIONS.join(", ")}`);

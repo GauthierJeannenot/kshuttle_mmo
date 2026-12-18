@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { baseClassOf, isEvolution, LIMITS, MAX_JOB_LEVEL, type Evolution, type Job } from "../../shared/protocol.ts";
+import { baseClassOf, isEvolution, attributePointsAt, LIMITS, MAX_JOB_LEVEL, type Evolution, type Job } from "../../shared/protocol.ts";
 import { PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import { createItem, newCharacterData, normalizeBars, STARTER_WEAPON, unspent } from "../src/character.ts";
 import { evolveForTest } from "./evolve-helper.ts";
@@ -425,27 +425,35 @@ describe("attribution, XP et butin", () => {
 });
 
 describe("contrat 2.1", () => {
-  it("set_job : refusé en combat, accepté 5 s après la dernière frappe ; stats et renforts recalculés", () => {
+  it("set_build (2.20) : refusé en combat, accepté 5 s après la dernière frappe ; chaque build a ses points", () => {
     const { world, p, wight } = setup();
     assert.equal(world.useSkill(p.id, "ash_arrow", wight.id), "ok");
     assert.equal(world.selfState(p, 0).inCombat, true);
-    assert.equal(world.setJob(p.id, "guardian"), "in_combat");
+    assert.equal(world.setBuild(p.id, 1), "in_combat");
+    assert.equal(world.resetAttributePoints(p.id), "in_combat");
     // Le monstre est loin d'être mort : on l'écarte pour qu'il ne riposte plus.
     world.removePlayer(p.id);
     const q = world.addPlayer({ characterId: 1, name: "J1", data: p.data });
     q.lastAttackAt = world.time;
     ticks(world, 5 * 20 - 2);
-    assert.equal(world.setJob(q.id, "guardian"), "in_combat");
+    assert.equal(world.setBuild(q.id, 1), "in_combat");
     ticks(world, 3);
-    assert.equal(world.setJob(q.id, "bulwark"), "not_unlocked", "évolution pas encore débloquée");
-    assert.equal(world.setJob(q.id, "guardian"), "ok");
-    assert.equal(q.data.job, "guardian");
+    assert.equal(world.evolveJob(q.id, "bulwark"), "not_unlocked", "pas sa classe de départ");
+    assert.equal(world.evolveJob(q.id, "hunter"), "not_unlocked", "métier insuffisant");
+    assert.equal(world.setBuild(q.id, 1), "ok");
     const self = world.selfState(q, 0);
-    assert.equal(self.job, "guardian");
-    assert.equal(self.jobLevel, 1);
-    assert.deepEqual(self.skills.base.levels, {}, "nouvelle classe : arbre vierge");
-    assert.equal(world.setJob(q.id, "archer"), "ok");
-    assert.deepEqual(world.selfState(q, 0).skills.base.levels, { ash_arrow: 1 }, "compétences de l'archer retrouvées");
+    assert.equal(self.job, "archer", "la classe ne change pas");
+    assert.equal(self.build, 1);
+    assert.deepEqual(self.skills.base.levels, {}, "nouveau build : arbre vierge");
+    assert.equal(self.unspentPoints, attributePointsAt(1), "nouveau build : tous les points d'attributs");
+    assert.equal(self.equipment.weapon, undefined);
+    assert.equal(self.wornElsewhere.length, 1, "l'arc reste porté par le build 1");
+    assert.deepEqual(self.wornElsewhere[0]!.builds, [0]);
+    assert.equal(world.setBuild(q.id, 0), "ok");
+    assert.deepEqual(world.selfState(q, 0).skills.base.levels, { ash_arrow: 1 }, "compétences du build 1 retrouvées");
+    assert.ok(world.selfState(q, 0).unspentPoints < attributePointsAt(1));
+    assert.equal(world.resetAttributePoints(q.id), "ok");
+    assert.equal(world.selfState(q, 0).unspentPoints, attributePointsAt(1), "attributs remis à zéro, points rendus");
     assert.ok(q.stats.derived.maxHp > 0);
   });
 

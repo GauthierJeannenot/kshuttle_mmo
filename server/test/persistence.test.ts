@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import pg from "pg";
 import { jobXpToNext, MAX_JOB_LEVEL } from "../../shared/protocol.ts";
-import { addItems, addJobXp, addXp, createItem, raiseAttribute, equip, learnSkill, newCharacterData } from "../src/character.ts";
+import { addItems, addJobXp, addXp, createItem, raiseAttribute, equip, learnSkill, newCharacterData, switchBuild } from "../src/character.ts";
 import { evolveForTest } from "./evolve-helper.ts";
 import { MIGRATIONS } from "../src/migrations.ts";
 import { itemsToRows, PgCharacterStore, rowsToItems } from "../src/persistence.ts";
@@ -53,8 +53,8 @@ function richCharacter() {
     enabled: true,
     config: { skillOrder: ["shield_bash"], supportOrder: ["oak_wall"], targets: ["moss_wight"], potionBelowPct: 25, restBelowPct: 40, hunt: { mode: "radius", tiles: 6 }, cureAilments: [], bosses: "avoid" },
   };
-  // Seconde évolution : la lame du Rempart passe en garde-robe, le Fils du tonnerre a ses propres points.
-  evolveForTest(c, "thunder");
+  // Deuxième build (2.20) : la lame du build 1 passe en garde-robe, le build 2 a ses propres points.
+  switchBuild(c, 1);
   raiseAttribute(c, "str", 1);
   learnSkill(c, "shield_bash");
   learnSkill(c, "shield_bash");
@@ -67,7 +67,7 @@ describe("persistance : conversion des objets", () => {
     const c = richCharacter();
     const rows = itemsToRows(c);
     assert.equal(rows.length, 7);
-    // La lame n'est portée que par le Rempart, classe inactive : garde-robe.
+    // La lame n'est portée que par le build 1, inactif : garde-robe.
     assert.equal(rows.filter((r) => r.equipped_slot === "weapon").length, 0);
     assert.equal(rows.filter((r) => r.worn).length, 1);
     assert.equal(rows.filter((r) => r.in_storage).length, 2);
@@ -156,27 +156,25 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
     }
   });
 
-  it("personnage d'avant les métiers : son build devient l'évolution du même nom", async () => {
+  it("2.20 : une seule classe relue, trois builds, build actif gardé", async () => {
     const store = await PgCharacterStore.connect(url!);
     try {
       const { record, token } = await store.create("Ancien", newCharacterData("jarnvidr", { x: 3.5, y: 2.5 }, "archer"));
       const pool = new pg.Pool({ connectionString: url! });
+      // Classes en trop (avant la 2.20) et préréglages à l'ancienne (objet par classe) : oubliés.
       await pool.query(
-        `UPDATE characters SET jobs = '{}'::jsonb, skills = '{}'::jsonb, build = 'hunter',
-           presets = '{"hunter": {"attributes": {"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1}, "skillOrder": ["ullr_shot"], "equipment": {}},
-                       "volva": {"attributes": {"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1}, "skillOrder": [], "equipment": {}}}'::jsonb,
-           auto_config = jsonb_set(auto_config, '{skillOrder}', '["ullr_shot"]'::jsonb)
+        `UPDATE characters SET jobs = '{"archer": {"level": 12, "xp": 3}, "mage": {"level": 5, "xp": 0}}'::jsonb,
+           presets = '{"archer": {"attributes": {"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1}, "skillOrder": [], "equipment": {}}}'::jsonb,
+           active_build = 2
          WHERE id = $1`,
         [record.id],
       );
       await pool.end();
       const found = (await store.findByToken(token))!.data;
-      assert.equal(found.job, "hunter");
-      assert.deepEqual(found.jobs, { archer: { level: MAX_JOB_LEVEL, xp: 0 }, hunter: { level: 1, xp: 0 } });
-      assert.deepEqual(found.skills, { base: {}, evolution: {} });
-      assert.deepEqual(found.autoCombat.config.skillOrder, []);
-      assert.deepEqual(Object.keys(found.presets), ["hunter"], "build non repris (Völva) oublié");
-      assert.deepEqual(found.autoCombat.config.hunt, { mode: "zone" });
+      assert.equal(found.job, "archer");
+      assert.deepEqual(found.jobs, { archer: { level: 12, xp: 3 } });
+      assert.equal(found.presets.length, 3);
+      assert.equal(found.build, 2);
     } finally {
       await store.close();
     }
