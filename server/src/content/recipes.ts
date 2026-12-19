@@ -8,7 +8,7 @@
 
 import { FORGE_ELEMENT_STONES, type ItemDefId } from "../../../shared/protocol.ts";
 import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
-import { AFFIX_FARM_MINUTES, componentSource, farmMinutes, weaponFarmMinutes } from "./loot.ts";
+import { AFFIX_FARM_MINUTES, componentSource, farmMinutes, craftFarmMinutes } from "./loot.ts";
 
 export interface RecipeDef {
   id: string;
@@ -53,20 +53,12 @@ export function itemFamily(def: EquipmentDef): Family {
 }
 
 /**
- * Multiplicateur des composants (choix de Gauthier du 18/12/2026) : mesuré au bot, un archer réunissait les
- * composants de son équipement en 10 à 15 min alors qu'une zone dure 1 à 2 h ; ×3 le ramène à environ la moitié
- * du temps passé dans la zone. Les taux de butin ne changent pas ; les composants de boss non plus.
- */
-export const RECIPE_MATERIAL_FACTOR = 3;
-
-/**
- * Composants d'une recette ordinaire pour cet objet. Armes (Gauthier, 19/12/2026) : les proportions du palier,
- * multipliées pour que la chasse des composants dure `weaponFarmMinutes` ; armures et accessoires : ×3.
+ * Composants d'une recette ordinaire pour cet objet (Gauthier, 19/12/2026) : les proportions de sa famille et de
+ * son palier, multipliées pour que leur chasse dure `craftFarmMinutes` (remplace le ×3 du 18/12).
  */
 export function baseMaterials(def: EquipmentDef): Array<{ item: ItemDefId; quantity: number }> {
   const base = MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity }));
-  if (!def.weapon) return base.map((m) => ({ ...m, quantity: m.quantity * RECIPE_MATERIAL_FACTOR }));
-  const k = weaponFarmMinutes(def) / farmMinutes(base);
+  const k = craftFarmMinutes(def) / farmMinutes(base);
   return base.map((m) => ({ ...m, quantity: Math.max(m.quantity, Math.round(m.quantity * k)) }));
 }
 

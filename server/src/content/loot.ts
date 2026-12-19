@@ -179,11 +179,11 @@ export function farmMinutes(materials: Array<{ item: ItemDefId; quantity: number
 }
 
 /**
- * Temps de chasse visé pour les composants d'une arme forgée (Gauthier, 19/12) : de plus en plus long avec le
- * niveau requis et le prix de l'arme. 10 min + 1 min par 10 ◉ de valeur (Lame de frêne 10 min, Hache
- * d'abordage 37 min, armes de niveau 2 : 1 à 2,5 h, armes de niveau 3 : 3 à 4,5 h).
+ * Temps de chasse visé pour les composants d'un équipement fabriqué (Gauthier, 19/12) : de plus en plus long avec
+ * le niveau requis et le prix de l'objet. 10 min + 1 min par 10 ◉ de valeur (Lame de frêne 10 min, Hache
+ * d'abordage 37 min, armes de niveau 2 : 1 à 2,5 h, armes de niveau 3 : 3 à 4,5 h). Armures et accessoires idem.
  */
-export function weaponFarmMinutes(def: EquipmentDef): number {
+export function craftFarmMinutes(def: EquipmentDef): number {
   return 10 + def.value / 10;
 }
 
@@ -195,22 +195,35 @@ export const WEAPON_DROP_FARM_FACTOR = 2;
 
 /**
  * Monstres qui lâchent une arme sans emplacement (Gauthier, 19/12) : ceux de la zone de l'arme dont le niveau est
- * le plus proche de son niveau requis (le plus proche, plus ceux à 2 niveaux d'écart de lui). Le taux est calé pour
- * qu'un joueur qui chasse l'un d'eux la voie tomber en `WEAPON_DROP_FARM_FACTOR` × le temps de chasse de sa forge.
+ * le plus proche de son niveau requis (le plus proche, plus ceux à 2 niveaux d'écart de lui). Les armes de palier 1
+ * (niveau requis 1 à 4) sont réparties par prix entre les monstres de Járnviðr, de la moins chère sur le plus faible
+ * à la plus chère sur le plus fort (Gauthier, 19/12), pour qu'un seul monstre ne les lâche pas toutes. Le taux est
+ * calé pour qu'un joueur qui chasse l'un d'eux voie l'arme tomber en `WEAPON_DROP_FARM_FACTOR` × le temps de chasse
+ * de sa fabrication.
  */
 function weaponDrops(): Array<{ monster: MonsterTypeId; entry: LootEntry }> {
   const out: Array<{ monster: MonsterTypeId; entry: LootEntry }> = [];
-  for (const def of ITEMS) {
-    if (def.kind !== "equipment" || !def.weapon) continue;
-    const zone = tierZone(def.tier);
-    const candidates = (Object.entries(REFERENCE_KILLS_PER_HOUR) as Array<[MonsterTypeId, { zone: number; kills: number }]>)
-      .filter(([, r]) => r.zone === zone)
-      .map(([id, r]) => ({ id, kills: r.kills, gap: Math.abs((MONSTER_TYPES_BY_ID.get(id)?.level ?? 0) - def.minLevel) }));
+  const refs = Object.entries(REFERENCE_KILLS_PER_HOUR) as Array<[MonsterTypeId, { zone: number; kills: number }]>;
+  const levelOf = (id: MonsterTypeId): number => MONSTER_TYPES_BY_ID.get(id)?.level ?? 0;
+  const push = (def: EquipmentDef, monster: MonsterTypeId, kills: number): void => {
+    const victories = (kills * WEAPON_DROP_FARM_FACTOR * craftFarmMinutes(def)) / 60;
+    out.push({ monster, entry: { item: def.id, chance: Math.round(1e6 / victories) / 1e6, weaponDrop: true } });
+  };
+  const weapons = ITEMS.filter((d): d is EquipmentDef => d.kind === "equipment" && !!d.weapon);
+  // Palier 1 : répartition par prix sur les monstres de la zone 1, du plus faible au plus fort.
+  const tier1 = weapons.filter((d) => d.tier === 1).sort((a, b) => a.value - b.value || a.id.localeCompare(b.id));
+  const zone1 = refs.filter(([, r]) => r.zone === 1).sort(([a], [b]) => levelOf(a) - levelOf(b));
+  tier1.forEach((def, i) => {
+    const [monster, r] = zone1[Math.floor((i * zone1.length) / tier1.length)]!;
+    push(def, monster, r.kills);
+  });
+  for (const def of weapons) {
+    if (def.tier === 1) continue;
+    const candidates = refs
+      .filter(([, r]) => r.zone === tierZone(def.tier))
+      .map(([id, r]) => ({ id, kills: r.kills, gap: Math.abs(levelOf(id) - def.minLevel) }));
     const closest = Math.min(...candidates.map((c) => c.gap));
-    for (const c of candidates.filter((c) => c.gap <= closest + 2)) {
-      const kills = (c.kills * WEAPON_DROP_FARM_FACTOR * weaponFarmMinutes(def)) / 60;
-      out.push({ monster: c.id, entry: { item: def.id, chance: Math.round(1e6 / kills) / 1e6, weaponDrop: true } });
-    }
+    for (const c of candidates.filter((c) => c.gap <= closest + 2)) push(def, c.id, c.kills);
   }
   return out;
 }
