@@ -345,6 +345,7 @@ h3.full { color: #ffb3ad; }
 .quest-row.claimed { opacity: 0.6; }
 .quest-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .label-gate .label-name { color: #9fd0f0; }
+.label-trap .label-name { color: #d9a441; font-size: 10px; }
 .label-npc .label-name { color: #8ff0a4; }
 .quest-foot .buy-btn:disabled { opacity: 0.45; cursor: default; }
 
