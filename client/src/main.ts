@@ -34,7 +34,7 @@ import { VendingWindow, VendShopWindow } from "./ui/vending";
 import { StorageWindow } from "./ui/storage";
 import { ZoneMaps } from "./ui/map";
 import { NoticeArea } from "./ui/notices";
-import { BossFrame, bossLines } from "./ui/boss-frame";
+import { BossFrame, bossLines, riftLines } from "./ui/boss-frame";
 import { PartyPanel } from "./ui/party";
 import { PlayerFrame } from "./ui/player-frame";
 import "./style.css";
@@ -169,12 +169,17 @@ async function start(): Promise<void> {
     setBuild: (build) => session.setBuild(build),
     resetAttributes: () => session.resetAttributes(),
     evolve: (job) => session.evolve(job),
+    applyReferenceBuild: (id) => session.applyReferenceBuild(id),
   });
   const skillWin = new SkillTreeWindow(ui, {
     learn: (skill) => session.learnSkill(skill),
     reset: (tree) => session.resetSkills(tree),
   });
-  const frame = new PlayerFrame(ui, () => charWin.open());
+  const frame = new PlayerFrame(
+    ui,
+    () => charWin.open(),
+    (enabled) => session.toggleBonus(enabled),
+  );
   const partyPanel = new PartyPanel(
     ui,
     {
@@ -481,12 +486,14 @@ async function start(): Promise<void> {
       isBoss: (e) => e.kind === "monster" && !!e.monsterType && state.monsterTypes.get(e.monsterType)?.mvp === true,
       cues: (id) => state.cues.get(id),
       tombs: (state.zone?.bosses ?? []).flatMap((b) => (b.tomb && !b.alive ? [b.tomb.pos] : [])),
+      rift: state.rift && state.rift.zone === state.zone?.id ? state.rift.pos : null,
     });
 
     koOverlay.hidden = !(state.you && state.selfEntity && state.isDead(state.you));
     const me = state.me;
     const serverNow = state.wallClock.serverNow(now);
     frame.update(me, state.selfEntity, playerName(), state.buffSkills(), serverNow, (def) => state.shop.find((o) => o.item === def)?.name ?? state.inventory.find((i) => i.def === def)?.name ?? "Potion");
+    frame.updateBonus(me, state.bonusRemainingMs(now));
     partyPanel.update({ party: state.party, you: state.you, zone: state.zone?.id ?? null, invites: state.invites, now });
     if (me) {
       const slots = skillBar(state.skills, me, serverNow);
@@ -513,7 +520,7 @@ async function start(): Promise<void> {
       },
       now,
     );
-    charWin.update(me, playerName());
+    charWin.update(me, playerName(), state.referenceBuilds);
     skillWin.update(me, state.skills);
     invWin.update(state.inventory, me, state.newItems, state.inventorySize);
     shopWin.update(state.shop, me, state.inventory);
@@ -546,7 +553,7 @@ async function start(): Promise<void> {
     questTrackerPanel.update(withQuestRest(questTracker(me, state.monsterTypes), state.selfEntity));
     huntWin.update(state.monsterTypes, me?.hunts);
     notices.update(state.notices);
-    bossFrame.update(bossLines(state.zone?.bosses ?? [], entities, state.monsterTypes, serverNow));
+    bossFrame.update([...bossLines(state.zone?.bosses ?? [], entities, state.monsterTypes, serverNow), ...riftLines(state.rift, state.zone?.id, serverNow)]);
     hud.setLatency(state.latency.smoothedRtt);
     chat.update(state.chat);
     requestAnimationFrame(loop);

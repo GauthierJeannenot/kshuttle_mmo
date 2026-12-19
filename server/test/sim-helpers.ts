@@ -29,7 +29,7 @@ import { addJobXp, addXp, cartSlotsOf, createItem, equip, learnSkill, newCharact
 import { evolveForTest } from "./evolve-helper.ts";
 import { SKILLS_BY_ID, treeOf, treeSkills, type SkillDef } from "../src/content/skills.ts";
 import { TIER1_GEAR } from "../scripts/balance-gear.ts";
-import type { ReferenceBuild } from "../scripts/reference-builds.ts";
+import type { ReferenceBuild } from "../src/content/reference-builds.ts";
 import { equipmentDef } from "../src/content/items.ts";
 import { equipState, rebuild, refineTable } from "../src/equipment.ts";
 import { BASE_XP_RATE, JOB_XP_RATE, xpToNext } from "../src/content/progression.ts";
@@ -90,7 +90,7 @@ export interface BotOptions {
   /** La simulation s'arrête à ce niveau. */
   stopAtLevel?: number;
   seed?: number;
-  /** Barre type d'une évolution (`scripts/reference-builds.ts`) : attributs, compétences, barres et équipement. */
+  /** Barre type d'une évolution (`content/reference-builds.ts`) : attributs, compétences, barres et équipement. */
   reference?: ReferenceBuild;
   /** Observe chaque événement du monde (mesures détaillées). */
   observe?: (ev: GameEvent, playerId: EntityId) => void;

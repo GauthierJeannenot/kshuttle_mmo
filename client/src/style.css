@@ -115,6 +115,8 @@ input { font: inherit; }
 .bar-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; text-shadow: 0 1px 1px #000; }
 .bar-xp .bar-text { font-size: 8px; }
 .pf-money { display: flex; gap: 14px; font-size: 12px; }
+.pf-bonus { align-self: flex-start; padding: 2px 8px; font-size: 12px; }
+.pf-bonus.on { background: #6b3fa0; color: #fff; border-color: #b04cff; }
 .coin { color: #f0d36c; }
 .coin.hunt { color: #8fd6e8; }
 

@@ -162,6 +162,8 @@ function handle(c: Client, msg: ClientMessage): void {
       inventorySize: INVENTORY_SIZE,
       cart: structuredClone(character.cartItems),
       homunSkills: structuredClone(HOMUN_SKILLS),
+      referenceBuilds: [],
+      rift: null,
       shop: structuredClone(SHOP),
       storage: structuredClone(character.storage),
       storageSize: STORAGE_SIZE,

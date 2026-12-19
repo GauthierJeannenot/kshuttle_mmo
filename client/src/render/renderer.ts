@@ -42,6 +42,8 @@ export interface RenderView {
   isBoss?: (e: EntityState) => boolean;
   /** Tombes des boss morts (2.13). */
   tombs?: Vec2[];
+  /** Faille ouverte dans la zone (2.24). */
+  rift?: Vec2 | null;
   /** Dernière attaque lancée et dernier coup reçu par entité (animations). */
   cues?: (id: EntityId) => AnimCue | undefined;
 }
@@ -146,6 +148,11 @@ export class Renderer {
   private readonly hoverRing: THREE.Mesh;
   private readonly destination: THREE.Mesh;
   private readonly tombs: THREE.Mesh[] = [];
+  /** Porte de faille (2.24) : un anneau violet qui tourne. */
+  private readonly riftMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(0.9, 0.12, 8, 32),
+    new THREE.MeshBasicMaterial({ color: 0xb04cff, transparent: true, opacity: 0.85 }),
+  );
   private readonly tombGeometry = new THREE.BoxGeometry(0.35, 0.7, 0.12).translate(0, 0.35, 0);
   private readonly tombMaterial = new THREE.MeshLambertMaterial({ color: COLORS.tomb });
   private readonly raycaster = new THREE.Raycaster();
@@ -334,6 +341,7 @@ export class Renderer {
     }
 
     this.updateTombs(view.tombs ?? []);
+    this.updateRift(view.rift ?? null);
 
     const me = view.you ? view.entities.find((e) => e.id === view.you) : undefined;
     if (me) this.follow(me.pos);
@@ -507,6 +515,15 @@ export class Renderer {
     v.group.remove(v.character.root);
     v.character.dispose();
     v.character = null;
+  }
+
+  /** Porte de faille dressée au point de la faille ; elle tourne lentement. */
+  private updateRift(pos: Vec2 | null): void {
+    if (!this.riftMesh.parent) this.scene.add(this.riftMesh);
+    this.riftMesh.visible = !!pos;
+    if (!pos) return;
+    this.riftMesh.position.set(pos.x, 1, pos.y);
+    this.riftMesh.rotation.y = (performance.now() / 1500) % (Math.PI * 2);
   }
 
   /** Une stèle par boss mort, au lieu de sa mort. */
