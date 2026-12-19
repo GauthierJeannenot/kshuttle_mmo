@@ -18,28 +18,20 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BASE_CLASSES, EVOLUTIONS, type Job } from "../../shared/protocol.ts";
-import { gearFor, TIER2_GEAR, TIER3_GEAR } from "../scripts/balance-gear.ts";
+import { BASE_CLASSES, type Job } from "../../shared/protocol.ts";
+import { gearFor, TIER2_GEAR } from "../scripts/balance-gear.ts";
+import { REFERENCE_BUILDS } from "../scripts/reference-builds.ts";
 import { runBot } from "./sim-helpers.ts";
 
 describe("équilibrage du combat (stats de Ragnarok)", () => {
   const stages = [
     { zone: "jarnvidr", jobs: BASE_CLASSES as readonly Job[], from: 1, to: 10, gear: null, minutes: 110, maxDeaths: 5 },
     { zone: "hrimheidr", jobs: BASE_CLASSES as readonly Job[], from: 10, to: 20, gear: TIER2_GEAR, minutes: 150, maxDeaths: 15 },
-    { zone: "nidafjoll", jobs: EVOLUTIONS as readonly Job[], from: 20, to: 30, gear: TIER3_GEAR, minutes: 225, maxDeaths: 50 },
   ] as const;
   /** Exceptions mesurées (graine 7, morts) : lanceurs et chasseurs fragiles face aux Dvergar agressifs. */
   const deathAllowance: Record<string, number> = {
     "hrimheidr/archer": 25,
     "hrimheidr/merchant": 30,
-    "nidafjoll/hunter": 75,
-    "nidafjoll/skald": 115,
-    "nidafjoll/runecaster": 150,
-    "nidafjoll/vitki": 110,
-    "nidafjoll/valkyrie": 75,
-    "nidafjoll/shadowblade": 100,
-    "nidafjoll/vargr": 75,
-    "nidafjoll/smith": 70,
   };
   /** Temps imparti (min) des classes lentes, mesuré graine 7 (+25 % environ). Évolutions : tempo par classe (`JOB_TEMPO`), règle des 60 % testée plus bas. */
   const minutesAllowance: Record<string, number> = {
@@ -51,16 +43,10 @@ describe("équilibrage du combat (stats de Ragnarok)", () => {
     "hrimheidr/support": 190,
     "hrimheidr/merchant": 230,
   };
-  /**
-   * Classe de groupe (contrat 2.11) : comme le prêtre de Ragnarok, la Völva n'a qu'un sort d'attaque (Étincelle de
-   * seiðr) et ne chasse pas seule les Monts sombres.
-   */
-  const groupOnly = new Set(["nidafjoll/volva"]);
   for (const st of stages) {
     for (const role of st.jobs) {
       const key = `${st.zone}/${role}`;
       const minutes = minutesAllowance[key] ?? st.minutes;
-      if (groupOnly.has(key)) continue;
       it(`${st.zone}, ${role} : niveau ${st.from} → ${st.to} sans mourir en boucle`, () => {
         const run = runBot(role, minutes, {
           zone: st.zone,
@@ -96,20 +82,36 @@ describe("règle des 60 % : classes de départ, niveau 1 → 20", () => {
 });
 
 /**
- * Règle des 60 % pour les évolutions (choix de Gauthier du 18/12/2026, tempo par classe `JOB_TEMPO`) : du niveau 20
- * au niveau 30 dans les Monts, chaque évolution met au plus 1/0,6 fois le temps de la plus rapide (graine 7). La Völva,
- * classe de groupe, en est exemptée.
+ * Évolutions sur leurs barres types (choix de Gauthier du 18/12/2026, `scripts/reference-builds.ts`) : du niveau 20 au
+ * niveau 30 dans les Monts, en auto-combat seul, moyenne des graines 7, 8 et 9 (une seule graine est trop bruitée).
+ * Les évolutions de dégâts (`top`) vont au moins à 60 % du rythme de la plus rapide ; les hybrides visent 70 %
+ * (bornes 55 à 85 %) ; un build de groupe (Vargr affaiblisseur) n'a pas de cible seul. Freins : `JOB_TEMPO` et
+ * `JOB_ATTACK_TEMPO`. `npx tsx scripts/balance-evolutions.ts 7,8,9` affiche le détail.
  */
-describe("règle des 60 % : évolutions, niveau 20 → 30", () => {
-  it("chaque évolution (sauf la Völva) va au moins à 60 % du rythme de la plus rapide", () => {
-    const minutes = new Map<Job, number>();
-    for (const job of EVOLUTIONS as readonly Job[]) {
-      if (job === "volva") continue;
-      const run = runBot(job, 400, { zone: "nidafjoll", startLevel: 20, gear: gearFor(TIER3_GEAR, job), stopAtLevel: 30, seed: 7 });
-      assert.ok(run.levelTimes.has(30), `${job} n'atteint pas le niveau 30`);
-      minutes.set(job, run.levelTimes.get(30)! / 60);
+describe("évolutions sur leurs barres types, niveau 20 → 30", () => {
+  const seeds = [7, 8, 9];
+  const minutes = new Map<string, number>();
+  for (const b of REFERENCE_BUILDS) {
+    it(`${b.label} : niveau 30 atteint sans mourir en boucle`, () => {
+      let total = 0;
+      for (const seed of seeds) {
+        const run = runBot(b.job, 400, { zone: "nidafjoll", startLevel: 20, stopAtLevel: 30, seed, reference: b });
+        assert.ok(run.levelTimes.has(30), `graine ${seed} : niveau 30 non atteint en 400 min (niveau ${run.finalLevel})`);
+        assert.ok(run.deaths <= 150, `graine ${seed} : ${run.deaths} morts (au plus 150)`);
+        total += run.levelTimes.get(30)! / 60;
+      }
+      minutes.set(b.id, total / seeds.length);
+    });
+  }
+  it("règle des 60 % et hybrides à 70 % environ", () => {
+    const solo = REFERENCE_BUILDS.filter((b) => b.solo !== "group");
+    assert.equal(minutes.size, REFERENCE_BUILDS.length, "mesures manquantes");
+    const best = Math.min(...solo.map((b) => minutes.get(b.id)!));
+    for (const b of solo) {
+      const pct = best / minutes.get(b.id)!;
+      const label = `${b.id} : ${Math.round(minutes.get(b.id)!)} min contre ${Math.round(best)} min (${Math.round(pct * 100)} %)`;
+      assert.ok(pct >= (b.solo === "hybrid" ? 0.55 : 0.6), label);
+      if (b.solo === "hybrid") assert.ok(pct <= 0.85, `${label}, hybride trop rapide`);
     }
-    const best = Math.min(...minutes.values());
-    for (const [job, m] of minutes) assert.ok(best / m >= 0.6, `${job} : ${Math.round(m)} min contre ${Math.round(best)} min (${Math.round((best / m) * 100)} %)`);
   });
 });

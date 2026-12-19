@@ -14,6 +14,8 @@ import {
   isEvolution,
   MAX_JOB_LEVEL,
   type Attribute,
+  type EntityId,
+  type GameEvent,
   type ItemDefId,
   type ItemInstance,
   type Job,
@@ -27,6 +29,7 @@ import { addJobXp, addXp, cartSlotsOf, createItem, equip, learnSkill, newCharact
 import { evolveForTest } from "./evolve-helper.ts";
 import { SKILLS_BY_ID, treeOf, treeSkills, type SkillDef } from "../src/content/skills.ts";
 import { TIER1_GEAR } from "../scripts/balance-gear.ts";
+import type { ReferenceBuild } from "../scripts/reference-builds.ts";
 import { equipmentDef } from "../src/content/items.ts";
 import { equipState, rebuild, refineTable } from "../src/equipment.ts";
 import { BASE_XP_RATE, JOB_XP_RATE, xpToNext } from "../src/content/progression.ts";
@@ -87,6 +90,12 @@ export interface BotOptions {
   /** La simulation s'arrête à ce niveau. */
   stopAtLevel?: number;
   seed?: number;
+  /** Barre type d'une évolution (`scripts/reference-builds.ts`) : attributs, compétences, barres et équipement. */
+  reference?: ReferenceBuild;
+  /** Observe chaque événement du monde (mesures détaillées). */
+  observe?: (ev: GameEvent, playerId: EntityId) => void;
+  /** Appelé après chaque pas de simulation (mesures détaillées). */
+  onTick?: (world: World, playerId: EntityId) => void;
 }
 
 /**
@@ -240,8 +249,7 @@ export function jobCharacter(zone: string, pos: Vec2, job: Job): CharacterData {
 }
 
 /** Dépense les points de la classe active selon `BOT_BUILDS`, un cran à la fois. Renvoie les crans montés par attribut. */
-export function botAllocate(data: CharacterData): Partial<Record<Attribute, number>> {
-  const weights = BOT_BUILDS[data.job];
+export function botAllocate(data: CharacterData, weights: Partial<Record<Attribute, number>> = BOT_BUILDS[data.job]): Partial<Record<Attribute, number>> {
   const raised: Partial<Record<Attribute, number>> = {};
   for (;;) {
     let best: Attribute | null = null;
@@ -272,14 +280,53 @@ function itemScore(item: ItemInstance | undefined): number {
  * Équipe une liste d'objets neufs, raffinés jusqu'à leur palier sûr comme le ferait tout joueur
  * (réussite garantie, seul le métal coûte) ; ceux que le build ne peut pas porter sont ignorés.
  */
-export function equipGear(data: CharacterData, gear: readonly ItemDefId[]): void {
+export function equipGear(data: CharacterData, gear: readonly ItemDefId[]): ItemDefId[] {
+  const refused: ItemDefId[] = [];
   for (const def of gear) {
-    const fresh = createItem(def);
-    const eqDef = equipmentDef(def);
-    const item = eqDef ? rebuild(fresh, { ...equipState(fresh), refine: refineTable(eqDef).safe }) : fresh;
+    const item = gearItem(def);
     data.inventory.push(item);
-    if (equip(data, item.uid) !== "ok") data.inventory = data.inventory.filter((i) => i.uid !== item.uid);
+    if (equip(data, item.uid) !== "ok") {
+      data.inventory = data.inventory.filter((i) => i.uid !== item.uid);
+      refused.push(def);
+    }
   }
+  return refused;
+}
+
+/** Objet neuf raffiné jusqu'à son palier sûr. */
+function gearItem(def: ItemDefId): ItemInstance {
+  const fresh = createItem(def);
+  const eqDef = equipmentDef(def);
+  return eqDef ? rebuild(fresh, { ...equipState(fresh), refine: refineTable(eqDef).safe }) : fresh;
+}
+
+/**
+ * Monte le plan d'une barre type, dans l'ordre, tant qu'il reste des points (prérequis manquants d'abord). Renvoie les
+ * compétences montées.
+ */
+export function referenceLearn(data: CharacterData, build: ReferenceBuild): SkillId[] {
+  const learned: SkillId[] = [];
+  const raise = (id: SkillId, level: number, depth = 0): boolean => {
+    const skill = SKILLS_BY_ID.get(id);
+    if (!skill || depth > 8) return false;
+    for (const r of skill.requires) if (skillLevel(data, r.skill) < r.level && !raise(r.skill, r.level, depth + 1)) return false;
+    while (skillLevel(data, id) < level) {
+      if (learnSkill(data, id) !== "ok") return false;
+      learned.push(id);
+    }
+    return true;
+  };
+  for (const [id, level] of build.plan) if (!raise(id, level)) break;
+  return learned;
+}
+
+/** Barre et liste de soutien d'une barre type, réduites aux compétences apprises. */
+export function referenceBars(data: CharacterData, build: ReferenceBuild): { skillOrder: SkillId[]; supportOrder: SkillId[] } {
+  const known = (id: SkillId) => skillLevel(data, id) > 0;
+  return {
+    skillOrder: build.skillOrder.filter(known).slice(0, AUTO_SKILL_SLOTS),
+    supportOrder: build.supportOrder.filter(known).slice(0, SUPPORT_SKILL_SLOTS),
+  };
 }
 
 /** Simule un joueur seul en auto-combat pendant `minutes` minutes de jeu. */
@@ -295,7 +342,12 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   // Le joueur seul évite le boss (réglage par défaut) : la mesure se fait sans lui, à aléa identique (contrat 2.13).
   zone.boss = null;
   const world = new World(zone, { rng });
-  const data = jobCharacter(zone.info.id, zone.playerSpawn, role);
+  const ref = opts.reference;
+  // Barre type : même personnage, son arbre de départ (vidé par `jobCharacter`) suit ensuite le plan.
+  const data = jobCharacter(zone.info.id, zone.playerSpawn, ref?.job ?? role);
+  const learn = (d: CharacterData) => (ref ? referenceLearn(d, ref) : botLearn(d));
+  const bars = (d: CharacterData) => (ref ? referenceBars(d, ref) : botBars(d));
+  const allocate = (d: CharacterData) => botAllocate(d, ref?.attributes);
   const startLevel = opts.startLevel ?? 1;
   // Niveau de métier d'un vrai joueur parti du niveau 1 : l'XP de métier des monstres vaut environ JOB_XP_RATIO fois
   // leur XP de base, aux taux du serveur (une classe de départ arrive ainsi avec ses sorts, pas au métier 1).
@@ -308,13 +360,15 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   if (!isEvolution(role)) addJobXp(data, realisticJobXp(baseXp));
   data.hp = Number.MAX_SAFE_INTEGER; // ramené aux PV max par addPlayer
   // Équipement forgé du palier 1 quand aucun équipement n'est donné.
-  equipGear(data, opts.gear ?? TIER1_GEAR[role]);
-  botAllocate(data);
-  botLearn(data);
-  Object.assign(data.autoCombat.config, botBars(data));
+  // Objets encore trop hauts pour le personnage : portés dès qu'il atteint leur niveau.
+  let pendingGear = equipGear(data, ref?.gear ?? opts.gear ?? TIER1_GEAR[role]);
+  allocate(data);
+  learn(data);
+  Object.assign(data.autoCombat.config, bars(data));
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
   fillCart(data);
   const p = world.addPlayer({ characterId: 1, name: "Bot", data });
+  if (ref?.homun) world.homunCreate(p.id, ref.homun);
   world.setAutoEnabled(p.id, true);
   let currentTargets = "";
   let lastLevel = p.data.level;
@@ -328,23 +382,37 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     const t = avoidTypes(targetsForLevel(p.data.level, zone.info.id), deathsBy);
     if (t.join() !== currentTargets) {
       currentTargets = t.join();
-      world.setAutoConfig(p.id, { ...botBars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
+      world.setAutoConfig(p.id, { ...bars(p.data), targets: t, potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
     }
     // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
     if (lastLevel !== p.data.level) {
       lastLevel = p.data.level;
       const copy = structuredClone(p.data);
-      for (const [a, n] of Object.entries(botAllocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
+      for (const [a, n] of Object.entries(allocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
+      if (pendingGear.length > 0) {
+        const items = pendingGear;
+        pendingGear = [];
+        for (const def of items) {
+          const fresh = gearItem(def);
+          p.data.inventory.push(fresh);
+          if (world.equipItem(p.id, fresh.uid) !== "ok") {
+            p.data.inventory = p.data.inventory.filter((i) => i.uid !== fresh.uid);
+            pendingGear.push(def);
+          }
+        }
+      }
     }
     world.step();
+    opts.onTick?.(world, p.id);
     for (const ev of world.drainEvents()) {
+      opts.observe?.(ev, p.id);
       if (ev.kind === "level_up") run.levelTimes.set(ev.level, world.time);
       // Niveau de métier : le bot dépense son point aussitôt et remet son ordre à jour.
       if (ev.kind === "job_level_up" && ev.target === p.id) {
         const copy = structuredClone(p.data);
-        for (const id of botLearn(copy)) world.learn(p.id, id);
+        for (const id of learn(copy)) world.learn(p.id, id);
         fillCart(p.data);
-        world.setAutoConfig(p.id, { ...p.data.autoCombat.config, ...botBars(p.data) });
+        world.setAutoConfig(p.id, { ...p.data.autoCombat.config, ...bars(p.data) });
       }
       if (ev.kind === "death" && ev.target === p.id) {
         run.deaths++;
