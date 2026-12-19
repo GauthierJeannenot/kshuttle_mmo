@@ -443,9 +443,24 @@ export const MONSTER_LEVELS: Record<string, number> = {
 /** Noms courts des zones connues, pour situer un coéquipier qui est ailleurs. */
 export const ZONE_SHORT_NAMES: Record<string, string> = {
   town: "Askheimr",
-  jarnvidr: "Járnviðr",
-  hrimheidr: "Hrímheiðr",
-  nidafjoll: "Niðafjöll",
+  jarnvidr: "Járnviðr, Lisière",
+  hrimheidr: "Hrímheiðr, Tourbières",
+  nidafjoll: "Niðafjöll, Éboulis",
+  jarnvidr_west: "Járnviðr, Clairières",
+  jarnvidr_south: "Járnviðr, Prés",
+  jarnvidr_deep: "Járnviðr, Bois chantant",
+  sewers_1: "Égouts 1",
+  sewers_2: "Égouts 2",
+  hrimheidr_peaks: "Hrímheiðr, Cimes",
+  hrimheidr_east: "Hrímheiðr, Tertres",
+  cairn_cave_1: "Grotte des tertres 1",
+  cairn_cave_2: "Grotte des tertres 2",
+  ran_grotto_1: "Grottes de Rán 1",
+  ran_grotto_2: "Grottes de Rán 2",
+  nidafjoll_thurs: "Niðafjöll, Thurses",
+  nidafjoll_nisse: "Niðafjöll, Nisses",
+  thurs_mine_1: "Mine des thurses 1",
+  thurs_mine_2: "Mine des thurses 2",
 };
 
 /** Noms des effets d'état (contrat 2.12). */

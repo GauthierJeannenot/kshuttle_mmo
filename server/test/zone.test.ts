@@ -7,7 +7,7 @@ import { BOSS_ONLY_SLOTTED_MIN_LEVEL, LOOT_TABLES, REFERENCE_KILLS_PER_HOUR, SLO
 import { ITEMS_BY_ID } from "../src/content/items.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { findPath } from "../src/pathfinding.ts";
-import { checkGateLinks, createAllZones, createDefaultZone, gateAt, zoneFromDef, zoneFromMap } from "../src/zone.ts";
+import { checkGateLinks, createAllZones, createDefaultZone, gateAt, gateToward, zoneFromDef, zoneFromMap } from "../src/zone.ts";
 
 describe("zones et contenu", () => {
   it("la grille dit la nature des obstacles : rocher, arbre, eau (contrat 2.10)", () => {
@@ -42,15 +42,10 @@ describe("zones et contenu", () => {
     }
   });
 
-  it("Járnviðr : niveaux 1 à 10, cinq types de monstres de niveaux croissants", () => {
-    const def = ZONES.find((z) => z.id === "jarnvidr")!;
-    assert.deepEqual(def.levels, [1, 10]);
-    const z = zoneFromDef(def);
-    const types = [...new Set(z.monsterSpawns.map((s) => s.type))];
-    assert.equal(types.length, 5);
-    const levels = types.map((t) => MONSTER_TYPES_BY_ID.get(t)!.level).sort((a, b) => a - b);
-    for (const l of levels) assert.ok(l >= 1 && l <= 10);
-    for (let i = 1; i < levels.length; i++) assert.ok(levels[i - 1]! < levels[i]!);
+  it("Járnviðr, la Lisière : prt_fild08 (Poring ×70, Lunatic ×40, Pupa ×20, Drops ×10, divisés par 4)", () => {
+    const z = zoneFromDef(ZONES.find((d) => d.id === "jarnvidr")!);
+    const count = (t: string) => z.monsterSpawns.filter((s) => s.type === t).length;
+    assert.deepEqual([count("moss_wight"), count("mani_hare"), count("sap_cocoon"), count("ember_drop")], [18, 10, 5, 3]);
   });
 
   it("chaque monstre a une table de butin : composants de forge, éclat d'étoile, une âme à 0,01 %, équipement à emplacements très rare, armes de son niveau", () => {
@@ -99,15 +94,16 @@ describe("zones et contenu", () => {
 });
 
 describe("portes entre zones", () => {
-  it("chaîne Járnviðr ↔ Hrímheiðr ↔ Niðafjöll, ville carrefour reliée à chaque zone, chaque porte a sa porte d'arrivée", () => {
+  it("monde calqué sur Ragnarok : Askheimr ouvre sur 4 cartes, chaque porte a sa porte d'arrivée, tout est accessible", () => {
     const zones = createAllZones();
-    assert.deepEqual(zones.map((z) => z.info.id), ["town", "jarnvidr", "hrimheidr", "nidafjoll"]);
+    assert.equal(zones.length, 19);
     assert.equal(createDefaultZone().info.id, "town");
     const link = (from: string) => zones.find((z) => z.info.id === from)!.gates.map((g) => g.to).sort();
-    assert.deepEqual(link("town"), ["hrimheidr", "jarnvidr", "nidafjoll"]);
-    assert.deepEqual(link("jarnvidr"), ["hrimheidr", "town"]);
-    assert.deepEqual(link("hrimheidr"), ["jarnvidr", "nidafjoll", "town"]);
-    assert.deepEqual(link("nidafjoll"), ["hrimheidr", "town"]);
+    assert.deepEqual(link("town"), ["hrimheidr", "hrimheidr_peaks", "jarnvidr", "sewers_1"]);
+    assert.deepEqual(link("jarnvidr"), ["jarnvidr_south", "jarnvidr_west", "town"]);
+    assert.deepEqual(link("sewers_2"), ["sewers_1"]);
+    // Toutes les cartes se rejoignent depuis Askheimr.
+    for (const z of zones) if (z.info.id !== "town") assert.ok(gateToward("town", z.info.id), `${z.info.id} inaccessible depuis Askheimr`);
     for (const z of zones) {
       for (const g of z.gates) {
         assert.ok(!collides(z.info, g.landing), `${z.info.id} : arrivée de la porte ${g.id} bloquée`);
@@ -117,17 +113,27 @@ describe("portes entre zones", () => {
     }
   });
 
-  it("niveaux des zones et de leurs monstres", () => {
-    for (const [id, lo, hi] of [["hrimheidr", 10, 20], ["nidafjoll", 20, 30]] as const) {
-      const def = ZONES.find((z) => z.id === id)!;
-      assert.deepEqual(def.levels, [lo, hi]);
-      const types = [...new Set(zoneFromDef(def).monsterSpawns.map((s) => s.type))];
-      assert.equal(types.length, 3);
-      for (const t of types) {
-        const l = MONSTER_TYPES_BY_ID.get(t)!.level;
-        assert.ok(l >= lo && l <= hi, `${t} niveau ${l}`);
+  it("cartes à demi-échelle de Ragnarok : tailles, effectifs ÷ 4, monstres accessibles et dans la tranche de la carte", () => {
+    for (const def of ZONES.filter((d) => d.id !== "town")) {
+      const z = zoneFromDef(def);
+      assert.ok(z.info.width >= 60 && z.info.width <= 120 && z.info.height >= 60 && z.info.height <= 120, `${def.id} : taille`);
+      // Effectifs : de ~20 (petit donjon) à ~55 (prt_sewb2, la plus dense de Ragnarok).
+      assert.ok(z.monsterSpawns.length >= 20 && z.monsterSpawns.length <= 55, `${def.id} : ${z.monsterSpawns.length} monstres`);
+      for (const s of z.monsterSpawns.slice(0, 10)) assert.ok(findPath(z.info, z.playerSpawn, s.pos), `${def.id} : ${s.type} inaccessible`);
+      for (const s of z.monsterSpawns) {
+        const t = MONSTER_TYPES_BY_ID.get(s.type)!;
+        // Rares hors tranche, et « bouche-trous » plus faibles (Poring, Pupa…) partout, comme dans Ragnarok.
+        if (t.respawnSpread > 0) continue;
+        assert.ok(t.level <= def.levels[1] + 2, `${def.id} : ${s.type} niveau ${t.level}`);
       }
     }
+  });
+
+  it("plans générés : identiques d'un démarrage à l'autre", () => {
+    const a = ZONES.find((d) => d.id === "jarnvidr")!.map.join("\n");
+    const again = zoneFromDef(ZONES.find((d) => d.id === "jarnvidr")!);
+    assert.equal(again.info.tiles.length, 120);
+    assert.equal(ZONES.find((d) => d.id === "jarnvidr")!.map.join("\n"), a);
   });
 
   it("refuse une porte sans destination ou vers une porte absente", () => {

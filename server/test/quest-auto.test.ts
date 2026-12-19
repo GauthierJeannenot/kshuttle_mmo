@@ -81,7 +81,7 @@ describe("itinéraire entre zones", () => {
     const toHrim = town.gates.find((g) => g.id === gateToward("town", "hrimheidr"));
     assert.equal(toHrim?.to, "hrimheidr");
     const back = zoneFromDef(ZONES.find((z) => z.id === "nidafjoll")!).gates.find((g) => g.id === gateToward("nidafjoll", "town"));
-    assert.equal(back?.to, "town");
+    assert.equal(back?.to, "jarnvidr_deep", "Éboulis → Bois chantant → Prés → Lisière → Askheimr");
     assert.equal(gateToward("town", "town"), null);
     assert.equal(gateToward("town", "nulle_part"), null);
     assert.equal(monsterZone("moss_wight"), "jarnvidr");

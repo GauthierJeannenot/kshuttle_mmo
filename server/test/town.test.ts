@@ -38,7 +38,7 @@ describe("ville Askheimr", () => {
     const { world } = setup();
     const snap = world.snapshot();
     const gates = snap.filter((e) => e.kind === "gate");
-    assert.deepEqual(gates.map((g) => g.gateTo).sort(), ["hrimheidr", "jarnvidr", "nidafjoll"]);
+    assert.deepEqual(gates.map((g) => g.gateTo).sort(), ["hrimheidr", "hrimheidr_peaks", "jarnvidr", "sewers_1"]);
     const npcs = snap.filter((e) => e.kind === "npc");
     assert.equal(npcs.length, 2);
     assert.ok(npcs.every((n) => n.npcRole && n.gateTo === undefined));

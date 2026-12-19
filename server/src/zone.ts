@@ -110,7 +110,9 @@ export function zoneFromMap(
   if (boss && !MONSTER_TYPES_BY_ID.get(boss)?.mvp) throw new Error(`zone ${id} : boss inconnu ${boss}`);
   // Boss et serviteurs figurent parmi les types de la zone, après les autres.
   const bossTypes = boss ? [boss, MONSTER_TYPES_BY_ID.get(boss)!.escortType].filter((t): t is MonsterTypeId => !!t) : [];
-  const monsterTypes = monsterTypesOf([...monsterSpawns.map((s) => s.type), ...bossTypes]);
+  // Serviteurs des rares (appelés au combat) : connus du client comme ceux du boss.
+  const rareEscorts = monsterSpawns.map((s) => MONSTER_TYPES_BY_ID.get(s.type)!.escortType).filter((t): t is MonsterTypeId => !!t);
+  const monsterTypes = monsterTypesOf([...monsterSpawns.map((s) => s.type), ...bossTypes, ...rareEscorts]);
   return { info: { id, name, width, height, tiles, monsterTypes, bosses: [] }, npcs, playerSpawn, monsterSpawns, gates, boss };
 }
 
