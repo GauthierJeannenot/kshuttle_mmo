@@ -178,12 +178,25 @@ export function aspdFromDelay(amotion: number): { aspd: number; attackDelayMs: n
   return { aspd: Math.floor((2000 - clamped) / 10), attackDelayMs: clamped * 2 };
 }
 
-/** ATK de statut (FOR + (FOR/10)² + DEX/5 + CHA/5 ; à l'arc, FOR et DEX inversés). */
+/**
+ * Bonus par palier lissé : dans Ragnarok, `floor(x / palier)²` ne bouge qu'aux multiples du palier
+ * (FOR 89 → 90 : ATK +17 d'un coup). Ici la valeur monte entre deux paliers, en ligne droite de
+ * k² vers (k + 1)², et vaut exactement k² à chaque multiple : on atteint le même palier, pas à pas.
+ */
+export function steppedSquare(x: number, step: number): number {
+  const q = x / step;
+  const k = Math.floor(q);
+  return k * k + (q - k) * (2 * k + 1);
+}
+
+/**
+ * ATK de statut (FOR + (FOR/10)² + DEX/5 + CHA/5 ; à l'arc, FOR et DEX inversés).
+ * Paliers lissés : chaque point compte, l'arrondi se fait sur le total.
+ */
 export function statusAtk(attrs: Attributes, ranged: boolean): number {
   const main = ranged ? attrs.dex : attrs.str;
   const second = ranged ? attrs.str : attrs.dex;
-  const tens = Math.floor(main / 10);
-  return main + tens * tens + Math.floor(second / 5) + Math.floor(attrs.luk / 5);
+  return Math.floor(main + steppedSquare(main, 10) + second / 5 + attrs.luk / 5);
 }
 
 /** Stats d'un joueur, bonus et modificateurs compris. */
@@ -206,8 +219,9 @@ export function computePlayerStats(input: PlayerStatsInput): PlayerStats {
   const flatHp = Math.floor((baseHp(job, level) * (100 + attrs.vit)) / 100) + bonusOf(b, "maxHp");
   const maxHp = Math.max(1, Math.floor((flatHp * (100 + bonusOf(b, "maxHpPct"))) / 100));
 
-  const intMin = Math.floor(attrs.int / 7);
-  const intMax = Math.floor(attrs.int / 5);
+  // MATK : INT + (INT/7)² ~ INT + (INT/5)², paliers lissés.
+  const intMin = steppedSquare(attrs.int, 7);
+  const intMax = steppedSquare(attrs.int, 5);
   const matkPct = 100 + bonusOf(b, "matkPct");
   const matkFlat = bonusOf(b, "matk");
 
@@ -224,13 +238,14 @@ export function computePlayerStats(input: PlayerStatsInput): PlayerStats {
     atk: Math.floor(((statusAtk(attrs, ranged) + bonusOf(b, "atk")) * (100 + bonusOf(b, "atkPct"))) / 100),
     weaponAtk: input.weapon ? Math.max(0, input.weaponAtk) : 0,
     ...(input.offhand ? { offhandAtk: Math.max(0, input.offhandAtk ?? 0) } : {}),
-    matkMin: Math.floor(((attrs.int + intMin * intMin + matkFlat) * matkPct) / 100),
-    matkMax: Math.floor(((attrs.int + intMax * intMax + matkFlat) * matkPct) / 100),
+    matkMin: Math.floor(((attrs.int + intMin + matkFlat) * matkPct) / 100),
+    matkMax: Math.floor(((attrs.int + intMax + matkFlat) * matkPct) / 100),
     def: Math.min(99, bonusOf(b, "def")),
-    // Part fixe de la DEF douce d'un joueur : VIT/2 + VIT × 0,3 (la part aléatoire est tirée au coup).
-    defSoft: Math.floor(attrs.vit / 2) + Math.floor((3 * attrs.vit) / 10) + bonusOf(b, "defSoft"),
+    // Part fixe de la DEF douce d'un joueur : VIT/2 + VIT × 0,3 (la part aléatoire est tirée au coup),
+    // arrondie sur le total pour que chaque point de VIT compte.
+    defSoft: Math.floor(attrs.vit / 2 + (3 * attrs.vit) / 10) + bonusOf(b, "defSoft"),
     mdef: Math.min(99, bonusOf(b, "mdef")),
-    mdefSoft: attrs.int + Math.floor(attrs.vit / 2) + bonusOf(b, "mdefSoft"),
+    mdefSoft: Math.floor(attrs.int + attrs.vit / 2) + bonusOf(b, "mdefSoft"),
     hit: level + attrs.dex + bonusOf(b, "hit"),
     flee: level + attrs.agi + bonusOf(b, "flee"),
     perfectDodge: 10 + attrs.luk + bonusOf(b, "perfectDodge"),
@@ -277,6 +292,6 @@ export function computeMonsterStats(m: { level: number; atkMin: number; atkMax: 
     hit: m.level + a.dex,
     flee: m.level + a.agi,
     defSoft: a.vit,
-    mdefSoft: a.int + Math.floor(a.vit / 2),
+    mdefSoft: Math.floor(a.int + a.vit / 2),
   };
 }
