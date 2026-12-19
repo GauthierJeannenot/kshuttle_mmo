@@ -224,7 +224,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case "event":
       if (typeof data.kind !== "string") return null;
       // `skill` et `cast` n'ont pas de `target` obligatoire (peut être null) mais ont toujours une source.
-      if (data.kind === "skill" || data.kind === "cast" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
+      if (data.kind === "skill" || data.kind === "cast" || data.kind === "cast_cancel" ? typeof data.source !== "string" : typeof data.target !== "string") return null;
       break;
     case "pong":
       if (typeof data.clientTime !== "number") return null;

@@ -9,6 +9,7 @@
  */
 
 import {
+  type GroundType,
   AUTO_SKILL_SLOTS,
   BASIC_ATTACK,
   TRAPS,
@@ -101,6 +102,8 @@ export type BuffFlag =
   | "immobile"
   /** Prochaine incantation plus rapide (consommé). */
   | "next_cast"
+  /** Magic Rod (2.25) : annule la prochaine compétence à incantation d'un monstre qui vise le joueur (consommé). */
+  | "magic_rod"
   /** Ouvre la Lance de Gunnr. */
   | "fury"
   /** Élément de l'arme. */
@@ -169,6 +172,23 @@ export type SkillEffect =
   | { kind: "cure"; ailments: Ailment[] }
   /** Fonce jusqu'à la cible. */
   | { kind: "charge" }
+  /**
+   * Turn Undead (Ragnarok) : sur un monstre d'élément mort-vivant hors boss, chance en ‰ de le détruire d'un coup
+   * = 20 × niveau + CHA + INT + niveau de base + 200 × (1 − PV / PV max) ; sinon (ou sur un boss) dégâts sacrés
+   * fixes = niveau de base + INT + 10 × niveau. Sans effet sur les autres monstres.
+   */
+  | { kind: "turn_undead" }
+  /**
+   * Spell Breaker (Ragnarok) : interrompt l'incantation en cours du monstre ; au niveau `drainFromLevel` et plus,
+   * lui retire aussi `drainPct` % de ses PV max, rendus au lanceur.
+   */
+  | { kind: "spell_break"; drainPct: number }
+  /**
+   * Zone au sol (2.25) : Safety Wall sous l'allié visé (bloque `hits` coups de mêlée), Fire Wall en mur de trois cases
+   * entre le lanceur et le monstre visé (chaque case frappe à `pct` % de MATK en feu et repousse, `hits` fois),
+   * Land Protector centré sur le lanceur. Durée `durationMs`, rayon `radius` (par case).
+   */
+  | { kind: "ground"; ground: GroundType; radius: number; durationMs: number; hits?: number; pct?: number }
   /** Lancer de potion : la potion la plus faible de l'inventaire soigne l'allié, `pct` % de son effet. */
   | { kind: "potion"; pct: number };
 
@@ -556,6 +576,9 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
         case "next_cast":
           parts.push("pour la prochaine incantation seulement");
           break;
+        case "magic_rod":
+          parts.push("annule la prochaine compétence à incantation d'un monstre qui vous vise et rend 20 % par niveau de ses dégâts en PV");
+          break;
         case "fury":
           parts.push("ouvre la Lance de Gunnr");
           break;
@@ -595,6 +618,16 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
       return `Invoque ${e.count} plume (${e.max} au plus) : +3 ATK par plume, consommées par certaines compétences.`;
     case "devotion":
       return `Vous encaissez les coups portés à l'allié pendant ${seconds(e.durationMs)}, tant qu'il reste à ${num(e.range)} tuiles.`;
+    case "ground":
+      if (e.ground === "safety_wall")
+        return `Pose sous l'allié un mur de protection (${num(e.radius)} tuile) qui bloque ${e.hits} coups de mêlée des monstres, pendant ${seconds(e.durationMs)}.`;
+      if (e.ground === "fire_wall")
+        return `Dresse entre vous et le monstre un mur de feu de trois cases : chaque case frappe à ${e.pct} % de la MATK en feu et repousse le monstre qui la traverse, ${e.hits} fois, pendant ${seconds(e.durationMs)}.`;
+      return `Protège le sol autour de vous (${num(e.radius)} tuiles) pendant ${seconds(e.durationMs)} : les monstres n'y lancent plus de compétences, et les pièges et autres zones au sol y disparaissent.`;
+    case "turn_undead":
+      return "Mort-vivant seulement (hors boss) : chance de le détruire d'un coup, 20 ‰ par niveau + CHA + INT + niveau + jusqu'à 200 ‰ selon ses PV perdus ; sinon niveau + INT + 10 × niveau de compétence en dégâts sacrés.";
+    case "spell_break":
+      return e.drainPct > 0 ? `Interrompt l'incantation de la cible et lui retire ${e.drainPct} % de ses PV max, que vous récupérez.` : "Interrompt l'incantation de la cible.";
     case "dispel":
       return `${e.chancePct} % de chance de retirer garde, accélération et renforts de la cible.`;
     case "cure":
@@ -814,11 +847,11 @@ function buildSkill(s: SkillSource): SkillDef {
 const SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set(["buff", "barrier", "devotion"]);
 /** Effets qui excluent la liste de soutien : soins, résurrection, dégâts, invocation, cachette… */
 const NOT_SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set([
-  "heal", "resurrect", "potion", "cure", "damage", "dot", "summon", "hide", "spheres", "charge", "taunt",
+  "heal", "resurrect", "potion", "cure", "damage", "dot", "summon", "hide", "spheres", "charge", "taunt", "ground",
 ]);
 
 /** Postures de combat (riposte, prochaine incantation, immobile) : restent sur la barre, au bon moment. */
-const COMBAT_FLAGS: ReadonlySet<BuffFlag> = new Set(["counter", "next_cast", "immobile"]);
+const COMBAT_FLAGS: ReadonlySet<BuffFlag> = new Set(["counter", "next_cast", "immobile", "magic_rod"]);
 
 /**
  * Renfort (liste de soutien) : sur soi ou un allié, au moins un effet durable, aucun soin ni dégât, pas une
@@ -836,9 +869,10 @@ export const SKILLS: SkillDef[] = SKILL_TREE_SOURCES.map(buildSkill);
 
 /**
  * Compétences retirées du jeu : oubliées au chargement d'un personnage, leurs points rendus, sans vider le reste
- * de l'arbre. Vigueur de Thor : réunie à la Rage de Módi le 18/12/2026.
+ * de l'arbre. Vigueur de Thor : réunie à la Rage de Módi le 18/12/2026. Tir du hors-la-loi : build archer du
+ * Rogue retiré le 19/12/2026.
  */
-export const REMOVED_SKILLS: ReadonlySet<SkillId> = new Set(["thor_vigor"]);
+export const REMOVED_SKILLS: ReadonlySet<SkillId> = new Set(["thor_vigor", "outlaw_shot"]);
 export const SKILLS_BY_ID: ReadonlyMap<SkillId, SkillDef> = new Map(SKILLS.map((s) => [s.id, s]));
 
 /** Informations publiques des compétences (envoyées dans `welcome`). */

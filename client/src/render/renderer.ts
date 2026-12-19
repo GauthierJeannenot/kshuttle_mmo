@@ -11,7 +11,7 @@
  * Noms, barres de PV et textes flottants sont des éléments HTML superposés.
  */
 import * as THREE from "three";
-import type { EntityId, EntityKind, EntityState, Vec2, ZoneInfo } from "../../../shared/protocol";
+import type { EntityId, EntityKind, EntityState, GroundType, Vec2, ZoneInfo } from "../../../shared/protocol";
 import { FLOATER_LIFETIME_MS, type Floater } from "../game/state";
 import { ailmentText, debuffText } from "../game/labels";
 import type { AnimCue } from "../game/anim-cues";
@@ -69,6 +69,8 @@ const COLORS = {
   companion: 0xb58a5a,
   /** Piège au sol du Chasseur (2.22). */
   trap: 0xd9a441,
+  /** Zone au sol (2.25), teinte par défaut ; voir `GROUND_COLORS`. */
+  ground: 0x9fd3ff,
   /** Porte vers une autre zone. */
   gate: 0x7fb7d9,
   /** Boss de zone (2.13). */
@@ -105,6 +107,13 @@ interface EntityVisual {
   /** Chariot du marchand (2.16), créé au premier besoin. */
   cart: THREE.Group | null;
 }
+
+/** Zones au sol (2.25) : Safety Wall bleu, Fire Wall rouge-orangé, Land Protector vert. */
+const GROUND_COLORS: Record<GroundType, number> = {
+  safety_wall: 0x7fc4ff,
+  fire_wall: 0xff6a2b,
+  land_protector: 0x7bd88f,
+};
 
 /**
  * Chariot provisoire (2.16) : caisse sur deux roues, derrière le joueur (le nez pointe vers +x local).
@@ -171,6 +180,8 @@ export class Renderer {
     companion: new THREE.BoxGeometry(0.4, 0.5, 0.4).translate(0, 0.25, 0),
     /** Piège (2.22) : disque plat posé au sol. */
     trap: new THREE.CylinderGeometry(0.3, 0.34, 0.06, 6).translate(0, 0.03, 0),
+    /** Zone au sol (2.25) : disque de rayon 1, mis à l'échelle du rayon de la zone. */
+    ground: new THREE.CylinderGeometry(1, 1, 0.03, 24).translate(0, 0.015, 0),
     /** Arche : demi-anneau debout. */
     gate: new THREE.TorusGeometry(0.42, 0.09, 8, 20, Math.PI),
     nose: new THREE.ConeGeometry(0.1, 0.25, 8).rotateZ(-Math.PI / 2),
@@ -361,8 +372,8 @@ export class Renderer {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const bodies: THREE.Object3D[] = [];
-    // Les pièges (2.22) ne se sélectionnent pas.
-    for (const v of this.entities.values()) if (v.kind !== "trap" && (!filter || filter(v.kind))) bodies.push(v.body);
+    // Les pièges (2.22) et zones au sol (2.25) ne se sélectionnent pas.
+    for (const v of this.entities.values()) if (v.kind !== "trap" && v.kind !== "ground" && (!filter || filter(v.kind))) bodies.push(v.body);
     const hit = this.raycaster.intersectObjects(bodies, false)[0];
     return (hit?.object.userData.entityId as EntityId | undefined) ?? null;
   }
@@ -410,12 +421,14 @@ export class Renderer {
     const mate = e.kind === "player" && e.id !== view.you && (view.isPartyMember?.(e.id) ?? false);
     const boss = view.isBoss?.(e) ?? false;
     v.group.scale.setScalar(boss ? 1.8 : 1);
-    const base = boss ? COLORS.boss : e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
+    // Zone au sol (2.25) : disque à son rayon, translucide, teinté selon le type.
+    if (e.ground) v.body.scale.set(e.ground.radius, 1, e.ground.radius);
+    const base = e.ground ? GROUND_COLORS[e.ground.type] : boss ? COLORS.boss : e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
     // Monstre camouflé (contrat 2.8) : presque transparent, sans étiquette.
     const hidden = e.hidden === true;
-    v.material.transparent = hidden;
-    v.material.opacity = hidden ? 0.15 : 1;
+    v.material.transparent = hidden || !!e.ground;
+    v.material.opacity = hidden ? 0.15 : e.ground ? 0.45 : 1;
     v.label.style.visibility = hidden ? "hidden" : "";
     v.label.classList.toggle("tagged-other", tagger !== null);
     v.label.classList.toggle("evading", evading);
@@ -440,7 +453,7 @@ export class Renderer {
     v.signEl.title = sign ? `Échoppe de ${e.name} : cliquer pour voir` : "";
     // Plumes de cygne (Valkyrie, contrat 2.11) : une puce par plume.
     const spheres = e.spheres ? ` ${"◆".repeat(e.spheres)}` : "";
-    v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" || e.kind === "trap" ? e.name : `${e.name} · ${e.level}${spheres}`;
+    v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" || e.kind === "trap" || e.kind === "ground" ? e.name : `${e.name} · ${e.level}${spheres}`;
     const ratio = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 0;
     v.hpFill.style.width = `${ratio * 100}%`;
     v.hpFill.className = `hp-fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
@@ -452,7 +465,7 @@ export class Renderer {
     body.userData.entityId = e.id;
     const nose = new THREE.Mesh(this.geometries.nose, material);
     nose.position.set(0.38, 0.4, 0);
-    nose.visible = e.kind !== "gate" && e.kind !== "trap";
+    nose.visible = e.kind !== "gate" && e.kind !== "trap" && e.kind !== "ground";
     const footRing = new THREE.Mesh(this.geometries.footRing, material);
     footRing.position.y = 0.015;
     footRing.visible = false;
@@ -470,7 +483,7 @@ export class Renderer {
     hpFill.className = "hp-fill high";
     bar.appendChild(hpFill);
     // PNJ, portes et pièges n'ont pas de PV à montrer.
-    bar.hidden = e.kind === "npc" || e.kind === "gate" || e.kind === "trap";
+    bar.hidden = e.kind === "npc" || e.kind === "gate" || e.kind === "trap" || e.kind === "ground";
     const tagEl = document.createElement("span");
     tagEl.className = "label-tag";
     // Enseigne d'échoppe (2.17) : seul élément cliquable de l'étiquette.
@@ -503,7 +516,7 @@ export class Renderer {
     }
     const c = v.character;
     v.body.visible = !c;
-    v.nose.visible = !c && e.kind !== "gate" && e.kind !== "trap";
+    v.nose.visible = !c && e.kind !== "gate" && e.kind !== "trap" && e.kind !== "ground";
     v.footRing.visible = !!c;
     if (!c) return;
     c.setOpacity(hidden ? 0.15 : 1);

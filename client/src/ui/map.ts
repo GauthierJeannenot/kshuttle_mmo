@@ -28,6 +28,7 @@ const COLORS = {
   npc: "#6cc28a",
   companion: "#b58a5a",
   trap: "#d9a441",
+  ground: "#9fd3ff",
   gate: "#7fb7d9",
   dead: "#666",
   dest: "#ffffff",
@@ -74,7 +75,8 @@ class MapCanvas {
     const s = this.scale;
     const dot = Math.max(2, s * 0.45);
     for (const e of view.entities) {
-      if (e.id === view.you) continue;
+      // Zones au sol (2.25) : pas sur la carte.
+      if (e.id === view.you || e.kind === "ground") continue;
       const p = worldToMap(e.pos, s);
       ctx.fillStyle = view.isDead(e.id)
         ? COLORS.dead

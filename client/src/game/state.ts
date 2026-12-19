@@ -718,6 +718,10 @@ export class GameState {
       case "blocked":
         this.addFloaterAt(msg.target, "miss", "Bloqué", now);
         break;
+      case "cast_cancel":
+        // Incantation d'un monstre interrompue (2.25, Spell Breaker).
+        this.addFloaterAt(msg.source, "miss", "Interrompu !", now);
+        break;
       case "ailment":
         // Effet d'état (contrat 2.12) : son nom au-dessus de l'entité quand il commence.
         if (msg.on) this.addFloaterAt(msg.target, "miss", `${AILMENT_TEXT[msg.ailment]} !`, now);

@@ -41,6 +41,7 @@ import {
   type SkillTree,
   type EntityId,
   type EntityState,
+  type GroundType,
   type EquipSlot,
   type ItemInstance,
   type MonsterTypeId,
@@ -286,6 +287,23 @@ interface Buff {
 }
 
 /** Compagnon invoqué (golem d'argile, plante carnivore) ; `until` en temps de simulation (s). */
+/** Zone au sol (2.25) : Safety Wall, case de Fire Wall, Land Protector ; `until` en temps de simulation (s). */
+interface GroundZone {
+  id: EntityId;
+  owner: EntityId;
+  type: GroundType;
+  skill: SkillDef;
+  level: number;
+  pos: Vec2;
+  radius: number;
+  until: number;
+  /** Coups restants (Safety Wall, Fire Wall). */
+  hitsLeft: number;
+  /** Fire Wall : MATK en %, et dernier coup porté à chaque monstre (temps de simulation). */
+  pct: number;
+  lastHit: Map<EntityId, number>;
+}
+
 /** Piège au sol (2.22) ; `until` en temps de simulation (s). */
 interface Trap {
   id: EntityId;
@@ -545,6 +563,9 @@ export type SkillResult = "ok" | RejectReason;
 /** Auto-combat (2.16) : une compétence payée en pièces n'est lancée que sur un monstre au-dessus de ce % de PV. */
 const AUTO_PAID_SKILL_MIN_HP_PCT = 30;
 
+/** Fire Wall (2.25) : une case frappe un même monstre au plus une fois par intervalle, en secondes. */
+const FIRE_WALL_HIT_S = 0.3;
+
 export interface PlayerSpawnInput {
   characterId: number;
   name: string;
@@ -597,6 +618,8 @@ export class World {
   private nextCompanionId = 1;
   private readonly traps = new Map<EntityId, Trap>();
   private nextTrapId = 1;
+  private readonly grounds = new Map<EntityId, GroundZone>();
+  private nextGroundId = 1;
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
   private announcements: Announcement[] = [];
@@ -749,6 +772,7 @@ export class World {
     for (const set of this.browsers.values()) set.delete(id);
     this.dismissCompanions(id);
     for (const t of [...this.traps.values()]) if (t.owner === id) this.traps.delete(t.id);
+    for (const g of [...this.grounds.values()]) if (g.owner === id) this.grounds.delete(g.id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
       if (m.aggroTarget === id) this.loseTarget(m);
@@ -1892,6 +1916,7 @@ export class World {
     for (const c of [...this.companions.values()]) this.updateCompanion(c);
     for (const p of this.players.values()) this.updateHomun(p);
     this.updateTraps();
+    this.updateGrounds();
     // `self` porte `inCombat` et la cible de l'auto-combat : le renvoyer quand ils changent.
     for (const p of this.players.values()) {
       if (p.autoTarget !== p.sentAutoTarget || this.isInCombat(p) !== p.sentInCombat) p.selfDirty = true;
@@ -1967,6 +1992,20 @@ export class World {
         level: t.level,
         owner: t.owner,
         trapSkill: t.skill.id,
+      });
+    }
+    for (const g of this.grounds.values()) {
+      out.push({
+        id: g.id,
+        kind: "ground",
+        name: g.skill.name,
+        pos: { x: round3(g.pos.x), y: round3(g.pos.y) },
+        facing: 0,
+        hp: 1,
+        maxHp: 1,
+        level: g.level,
+        owner: g.owner,
+        ground: { type: g.type, skill: g.skill.id, radius: g.radius },
       });
     }
     for (const g of this.zone.gates) {
@@ -3077,6 +3116,36 @@ export class World {
           a.selfDirty = true;
         }
         return;
+      case "ground":
+        this.placeGround(p, skill, level, effect, resolved);
+        return;
+      case "turn_undead":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          if (this.monsterDefElement(m).element !== "undead") {
+            this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+            continue;
+          }
+          const a = p.stats.attributes;
+          const chance = 20 * level + a.luk + a.int + p.data.level + 200 * (1 - m.hp / m.maxHp);
+          if (!m.type.boss && this.rng() * 1000 < chance) this.damageMonster(m, p, m.hp, skill.id);
+          else this.damageMonster(m, p, p.data.level + a.int + 10 * level, skill.id);
+        }
+        return;
+      case "spell_break":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          this.engage(m, p);
+          if (m.casting) {
+            m.casting = null;
+            this.events.push({ t: "event", kind: "cast_cancel", source: m.id, by: p.id, skill: skill.id });
+          }
+          if (effect.drainPct > 0) {
+            const drained = this.damageMonster(m, p, Math.floor((m.maxHp * effect.drainPct) / 100), skill.id);
+            if (drained > 0) this.healPlayer(p, drained, p.id, skill.id, true);
+          }
+        }
+        return;
       case "dispel":
         for (const m of monsters) {
           if (!alive(m)) continue;
@@ -4144,6 +4213,96 @@ export class World {
     }
   }
 
+  /** Le point est-il couvert par un Land Protector (2.25) ? */
+  private landProtected(pos: Vec2): boolean {
+    for (const g of this.grounds.values()) if (g.type === "land_protector" && distance(g.pos, pos) <= g.radius) return true;
+    return false;
+  }
+
+  /**
+   * Pose une zone au sol (2.25). Safety Wall sous l'allié visé ; Fire Wall en trois cases perpendiculaires à la ligne
+   * lanceur → monstre, à `TRAPS.distanceFromTarget` tuiles du monstre ; Land Protector sous le lanceur, qui efface les
+   * pièges et zones au sol qu'il couvre. Rien ne se pose dans un Land Protector (sauf un autre Land Protector).
+   * Au plus 3 Safety Wall, 3 Fire Wall et 1 Land Protector par joueur : la plus ancienne disparaît.
+   */
+  private placeGround(p: Player, skill: SkillDef, level: number, e: Extract<SkillEffect, { kind: "ground" }>, resolved: Player | Monster): void {
+    const until = this.time + e.durationMs / 1000;
+    const cells: Vec2[] = [];
+    if (e.ground === "fire_wall") {
+      const d = distance(p.pos, resolved.pos);
+      const back = Math.min(TRAPS.distanceFromTarget, Math.max(0, d - 0.5));
+      const ux = d > 0 ? (p.pos.x - resolved.pos.x) / d : 1;
+      const uy = d > 0 ? (p.pos.y - resolved.pos.y) / d : 0;
+      const center = { x: resolved.pos.x + ux * back, y: resolved.pos.y + uy * back };
+      for (const k of [-1, 0, 1]) cells.push({ x: center.x - uy * k, y: center.y + ux * k });
+    } else {
+      cells.push({ ...(e.ground === "land_protector" ? p.pos : resolved.pos) });
+    }
+    if (e.ground !== "land_protector" && cells.every((c) => this.landProtected(c))) {
+      this.events.push({ t: "event", kind: "miss", target: resolved.id, source: p.id, skill: skill.id });
+      return;
+    }
+    if (e.ground === "land_protector") {
+      for (const t of [...this.traps.values()]) if (distance(t.pos, p.pos) <= e.radius) this.traps.delete(t.id);
+      for (const g of [...this.grounds.values()]) if (g.type !== "land_protector" && distance(g.pos, p.pos) <= e.radius) this.grounds.delete(g.id);
+    }
+    // Limite par joueur : un Fire Wall compte pour ses trois cases.
+    const per = e.ground === "land_protector" ? 1 : 3;
+    const mine = [...this.grounds.values()].filter((g) => g.owner === p.id && g.type === e.ground).sort((a, b) => a.until - b.until);
+    const groups = new Map<number, GroundZone[]>();
+    for (const g of mine) groups.set(g.until, [...(groups.get(g.until) ?? []), g]);
+    const oldest = [...groups.values()];
+    while (oldest.length >= per) for (const g of oldest.shift()!) this.grounds.delete(g.id);
+    for (const c of cells) {
+      if (e.ground !== "land_protector" && (this.landProtected(c) || !this.isValidPosition(c))) continue;
+      const id = `ground${this.nextGroundId++}`;
+      this.grounds.set(id, { id, owner: p.id, type: e.ground, skill, level, pos: c, radius: e.radius, until, hitsLeft: e.hits ?? 0, pct: e.pct ?? 0, lastHit: new Map() });
+    }
+  }
+
+  /** Mur de protection sous le joueur (Safety Wall, 2.25) : consomme un coup s'il y en a un. */
+  private safetyWallBlocks(p: Player): GroundZone | null {
+    for (const g of this.grounds.values()) {
+      if (g.type !== "safety_wall" || g.hitsLeft <= 0 || distance(g.pos, p.pos) > g.radius) continue;
+      g.hitsLeft--;
+      if (g.hitsLeft <= 0) this.grounds.delete(g.id);
+      return g;
+    }
+    return null;
+  }
+
+  /** Zones au sol (2.25) : expiration, cases de Fire Wall qui frappent et repoussent les monstres qui les traversent. */
+  private updateGrounds(): void {
+    for (const g of [...this.grounds.values()]) {
+      const owner = this.players.get(g.owner);
+      if (!owner || this.time >= g.until) {
+        this.grounds.delete(g.id);
+        continue;
+      }
+      if (g.type !== "fire_wall") continue;
+      for (const m of this.monsters.values()) {
+        if (g.hitsLeft <= 0) break;
+        if (m.respawnAt !== null || m.hp <= 0 || m.hidden || !this.freeFor(m, owner)) continue;
+        if (distance(g.pos, m.pos) > g.radius || this.time - (g.lastHit.get(m.id) ?? -Infinity) < FIRE_WALL_HIT_S) continue;
+        g.lastHit.set(m.id, this.time);
+        g.hitsLeft--;
+        const ctx = { chargeFrom: 0, spheresUsed: 0 };
+        this.skillHit(owner, g.skill, g.level, { kind: "damage", type: "magic", pct: g.pct, element: "fire" }, m, 1, ctx);
+        // Repoussé à l'opposé du lanceur (le monstre qui arrive sur lui recule).
+        if (m.respawnAt === null && m.hp > 0 && !m.type.boss) this.knockback(m, owner.pos, 1);
+      }
+      if (g.hitsLeft <= 0) this.grounds.delete(g.id);
+    }
+  }
+
+  /** Fire Wall utile en auto (2.25) : monstre qui arrive sur le joueur, sans mur de feu à soi déjà devant lui. */
+  private fireWallUseful(p: Player, m: Monster): boolean {
+    if (m.aggroTarget !== p.id || m.type.ai.immobile) return false;
+    if (distance(p.pos, m.pos) <= TRAPS.distanceFromTarget + 0.5) return false;
+    for (const g of this.grounds.values()) if (g.owner === p.id && g.type === "fire_wall" && distance(g.pos, m.pos) <= TRAPS.distanceFromTarget + 1) return false;
+    return true;
+  }
+
   private monstersAround(p: Player, center: Vec2, radius: number, main: Monster): Monster[] {
     const out: Monster[] = [main];
     for (const m of this.monsters.values()) {
@@ -4958,6 +5117,24 @@ export class World {
       });
       return wanted && inCombat ? p : null;
     }
+    if (kinds.has("ground")) {
+      const g = def.effects.find((e) => e.kind === "ground")!;
+      if (g.kind !== "ground") return null;
+      // Land Protector : en combat, s'il ne couvre pas déjà le lanceur.
+      if (g.ground === "land_protector") {
+        if (!inCombat) return null;
+        return [...this.grounds.values()].some((z) => z.owner === p.id && z.type === "land_protector" && distance(z.pos, p.pos) <= z.radius * 0.6) ? null : p;
+      }
+      // Safety Wall : un membre proche frappé au corps à corps, qui n'a pas déjà un mur sous lui.
+      const covered = (a: Player) => [...this.grounds.values()].some((z) => z.type === "safety_wall" && distance(z.pos, a.pos) <= z.radius);
+      const pressed = (a: Player) => [...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === a.id && m.type.attackRange <= 2 && distance(m.pos, a.pos) <= 2);
+      return party.find((a) => a.respawnAt === null && near(a) && pressed(a) && !covered(a)) ?? null;
+    }
+    // Magic Rod : quand un monstre incante sur le lanceur.
+    if (def.effects.some((e) => e.kind === "buff" && e.flag === "magic_rod")) {
+      if (this.hasFlag(p, "magic_rod")) return null;
+      return [...this.monsters.values()].some((m) => m.casting && m.casting.target === p.id && m.casting.until - this.time < 0.6) ? p : null;
+    }
     if (kinds.has("devotion")) return party.find((a) => a !== p && a.respawnAt === null && near(a) && !a.devotion) ?? null;
     if (kinds.has("cure")) {
       // Soigne un membre proche (soi compris) qui porte un des états de la compétence.
@@ -5074,6 +5251,12 @@ export class World {
         if (!target || distance(p.pos, target.pos) > this.reachOf(p, skill, level)) continue;
         // Piège (2.22) : posé sur le chemin d'un monstre qui arrive sur le joueur, un seul par monstre.
         if (skill.trap && !this.trapUseful(p, target)) continue;
+        // Fire Wall (2.25) : dressé devant un monstre qui arrive, un seul mur par monstre.
+        if (def.effects.some((e) => e.kind === "ground") && !this.fireWallUseful(p, target)) continue;
+        // Spell Breaker (2.25) : seulement sur un monstre qui incante.
+        if (def.effects.some((e) => e.kind === "spell_break") && !target.casting) continue;
+        // Turn Undead (2.25) : seulement sur un mort-vivant.
+        if (def.effects.some((e) => e.kind === "turn_undead") && this.monsterDefElement(target).element !== "undead") continue;
         if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) continue;
         // Compétences payées en pièces (Frappe dorée, Charge du chariot) : pas pour achever un monstre presque mort.
         if (def.needs.currency && (target.hp / target.maxHp) * 100 <= AUTO_PAID_SKILL_MIN_HP_PCT) continue;
@@ -5274,7 +5457,9 @@ export class World {
       if (this.time < m.casting.until) return;
       const { skill, target } = m.casting;
       m.casting = null;
-      this.applyMonsterSkill(m, skill, target ? (this.players.get(target) ?? null) : null);
+      // Entré dans un Land Protector pendant l'incantation (2.25) : la compétence échoue.
+      if (this.landProtected(m.pos)) return;
+      this.applyMonsterSkill(m, skill, target ? (this.players.get(target) ?? null) : null, true);
       return;
     }
 
@@ -5387,6 +5572,8 @@ export class World {
     target: Player | null,
     only: (kind: MonsterSkill["effect"]["kind"]) => boolean = (k) => k !== "teleport",
   ): boolean {
+    // Land Protector (2.25) : aucune compétence de monstre dans la zone.
+    if (this.landProtected(m.pos)) return false;
     for (const skill of m.type.skills) {
       if (!skill.states.includes(state) || !only(skill.effect.kind)) continue;
       // Ragnarok : une même compétence peut figurer plusieurs fois (états différents), recharge par entrée.
@@ -5418,7 +5605,7 @@ export class World {
     return false;
   }
 
-  private applyMonsterSkill(m: Monster, skill: MonsterSkill, target: Player | null): void {
+  private applyMonsterSkill(m: Monster, skill: MonsterSkill, target: Player | null, cast = false): void {
     const effect = skill.effect;
     switch (effect.kind) {
       case "summon": {
@@ -5506,7 +5693,8 @@ export class World {
           }
         }
         for (const v of victims) {
-          for (let i = 0; i < effect.hits && v.respawnAt === null; i++) this.strikePlayer(m, v, effect);
+          // Magic Rod (2.25) : seulement la cible d'une compétence incantée.
+          for (let i = 0; i < effect.hits && v.respawnAt === null; i++) this.strikePlayer(m, v, effect, cast && v === target);
           if (effect.breaks && v.respawnAt === null && this.rng() * 100 < effect.breaks.chancePct) this.breakEquipment(v, effect.breaks.slot);
         }
         return;
@@ -5527,12 +5715,20 @@ export class World {
    * Défenses du joueur (contrat 2.11) : riposte (Riposte de Thrúd), blocage au bouclier, barrière, réductions
    * (Manteau de seiðr, Mur de boucliers, races, éléments), renvoi de mêlée, protection d'un allié (Serment du gardien).
    */
-  private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null): void {
+  private strikePlayer(m: Monster, p: Player, skill: Extract<MonsterSkill["effect"], { kind: "attack" }> | null, spell = false): void {
     // Attaquer révèle un monstre camouflé.
     m.hidden = false;
     const melee = m.type.attackRange <= 2;
     p.lastDamagedAt = this.time;
     this.standUp(p);
+    // Safety Wall (2.25) : le mur sous le joueur bloque les coups de mêlée tant qu'il lui en reste.
+    if (melee && !spell && !skill?.magic) {
+      const wall = this.safetyWallBlocks(p);
+      if (wall) {
+        this.events.push({ t: "event", kind: "blocked", target: p.id, source: m.id, skill: wall.skill.id });
+        return;
+      }
+    }
     // Riposte de Thrúd : pare une attaque normale de mêlée et riposte d'un coup critique.
     if (!skill && melee && this.hasFlag(p, "counter")) {
       p.buffs = p.buffs.filter((b) => b.flag !== "counter");
@@ -5591,6 +5787,16 @@ export class World {
     amount = Math.floor((amount * (100 - p.stats.derived.damageReductionPct)) / 100);
     if (!melee) amount = Math.floor((amount * (100 - p.stats.derived.rangedReductionPct)) / 100);
     amount = Math.max(1, amount - (p.passives.raceReduce[m.type.race] ?? 0));
+    // Magic Rod (2.25) : la compétence incantée est annulée, 20 % par niveau de ses dégâts rendus en PV.
+    if (spell && this.hasFlag(p, "magic_rod")) {
+      const rod = p.buffs.find((b) => b.flag === "magic_rod")!;
+      p.buffs = p.buffs.filter((b) => b !== rod);
+      const lv = rod.skill ? this.levelOf(p, SKILLS_BY_ID.get(rod.skill)!) : 1;
+      this.events.push({ t: "event", kind: "blocked", target: p.id, source: m.id, skill: rod.skill ?? "magic_rod" });
+      this.healPlayer(p, Math.floor((amount * 20 * Math.max(1, lv)) / 100), p.id, rod.skill ?? null, true);
+      p.selfDirty = true;
+      return;
+    }
     // Mimétisme de Loki : la compétence d'attaque subie est copiée pour l'attaque normale suivante.
     if (skill && p.passives.mimic) p.mimic = { ratioPct: skill.ratioPct, hits: skill.hits, ...(skill.element ? { element: skill.element } : {}) };
     // Serment du gardien : le protecteur encaisse à la place, s'il est vivant et assez près.

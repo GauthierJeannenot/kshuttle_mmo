@@ -755,6 +755,34 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "damage", type: "magic", pct: 70 + 10 * lv, element: "fire" }],
   },
   {
+    // Safety Wall (remise le 19/12/2026, choix de Gauthier : vraie zone au sol, sans pierre bleue ni PM)
+    id: "aegis_rune",
+    name: "Rune d'Algiz",
+    tree: "mage",
+    maxLevel: 10,
+    target: "ally",
+    requires: { nauthiz_rune: 7, ansuz_rune: 5 },
+    range: SPELL_RANGE,
+    castMs: (lv) => [4000, 3500, 3000, 2500, 2000, 1500, 1000, 1000, 1000, 1000][lv - 1]!,
+    cooldownMs: 2000,
+    effects: (lv) => [{ kind: "ground", ground: "safety_wall", radius: 0.7, hits: lv + 1, durationMs: 5000 * lv }],
+  },
+  {
+    // Fire Wall (remise le 19/12/2026 : mur de trois cases au sol entre le mage et le monstre)
+    id: "muspell_wall",
+    name: "Mur de Múspell",
+    tree: "mage",
+    maxLevel: 10,
+    target: "enemy",
+    requires: { ember_ball: 5 },
+    element: "fire",
+    damage: "magic",
+    range: SPELL_RANGE,
+    castMs: (lv) => 2000 - 150 * (lv - 1),
+    cooldownMs: 3000,
+    effects: (lv) => [{ kind: "ground", ground: "fire_wall", radius: 0.6, hits: lv + 2, pct: 50, durationMs: (5 + lv) * 1000 }],
+  },
+  {
     // Thunderstorm
     id: "rumbling_sky",
     name: "Ciel grondant",
@@ -1168,6 +1196,22 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "resurrect", hpPct: [10, 30, 50, 80][lv - 1]! }],
   },
   {
+    // Turn Undead (remise le 19/12/2026, choix de Gauthier)
+    id: "draugr_rest",
+    name: "Repos des draugar",
+    tree: "volva",
+    maxLevel: 10,
+    target: "enemy",
+    requires: { valhalla_return: 1, vidar_seal: 3 },
+    element: "holy",
+    damage: "magic",
+    range: SPELL_RANGE,
+    castMs: 1000,
+    afterCastMs: 3000,
+    cooldownMs: 3000,
+    effects: () => [{ kind: "turn_undead" }],
+  },
+  {
     // Lex Divina
     id: "vidar_seal",
     name: "Sceau de Víðarr",
@@ -1447,6 +1491,43 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     (lv) => [{ kind: "proc", chancePct: 3 * lv, cast: ["kenaz_rune", "hagalaz_rune", "thurisaz_rune"] }],
     { book_mastery: 4 },
   ), // Hindsight (Auto Spell)
+  {
+    // Magic Rod (remise le 19/12/2026 ; sans PM : rend en PV 20 % par niveau des dégâts du sort absorbé)
+    id: "galdr_staff",
+    name: "Bâton d'absorption",
+    tree: "vitki",
+    maxLevel: 5,
+    target: "self",
+    range: 0,
+    cooldownMs: 1000,
+    effects: (lv) => [{ kind: "buff", flag: "magic_rod", durationMs: 400 + 200 * lv }],
+  },
+  {
+    // Land Protector (remise le 19/12/2026 : zone au sol où les monstres ne lancent plus de compétences)
+    id: "yggdrasil_ward",
+    name: "Garde d'Yggdrasil",
+    tree: "vitki",
+    maxLevel: 5,
+    target: "self",
+    requires: { muspell_land: 3, aegir_flood: 3, kari_gale: 3 },
+    range: 0,
+    castMs: 5000,
+    cooldownMs: 10_000,
+    effects: (lv) => [{ kind: "ground", ground: "land_protector", radius: [3.5, 3.5, 4.5, 4.5, 5.5][lv - 1]!, durationMs: (165 + 45 * (lv - 1)) * 1000 }],
+  },
+  {
+    // Spell Breaker (remise le 19/12/2026, choix de Gauthier ; sans PM : interrompt, et draine des PV au niveau 5)
+    id: "galdr_breaker",
+    name: "Brise-galdr",
+    tree: "vitki",
+    maxLevel: 5,
+    target: "enemy",
+    requires: { galdr_staff: 1 },
+    range: 9,
+    castMs: 700,
+    cooldownMs: 2000,
+    effects: (lv) => [{ kind: "spell_break", drainPct: lv >= 5 ? 2 : 0 }],
+  },
   endow("fire_endow", "Arme de Kenaz", "fire", { kenaz_rune: 1, book_mastery: 5 }), // Endow Blaze
   endow("water_endow", "Arme de Hagalaz", "water", { hagalaz_rune: 1, book_mastery: 5 }), // Endow Tsunami
   endow("wind_endow", "Arme de Thurisaz", "wind", { thurisaz_rune: 1, book_mastery: 5 }), // Endow Tornado
@@ -1699,7 +1780,6 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
 
   // ===== Vargr (évolution du voleur, Malandrin) ===============================
   mastery("outlaw_blade", "Lame du hors-la-loi", "vargr", 4, ["dagger", "sword_1h"]), // Sword Mastery
-  doubleStrafe("outlaw_shot", "Tir du hors-la-loi", "vargr"), // Double Strafe
   // Build pilleur du Vargr (choix de Gauthier du 18/12/2026) : vol d'objets et de pièces renforcé par rapport à Ragnarok.
   passive("quick_hands", "Mains lestes", "vargr", 10, (lv) => [{ kind: "proc", chancePct: 5 + 2 * lv, steal: true }], { pilfer: 1 }), // Gank (Snatcher)
   {
