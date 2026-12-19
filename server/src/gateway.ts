@@ -129,7 +129,7 @@ export class GameServer {
   private readonly allowGuests: boolean;
   private tickTimer: NodeJS.Timeout | null = null;
   private autosaveTimer: NodeJS.Timeout | null = null;
-  /** Ticks avant la prochaine faille (2.25), décomptés par `runTick`. */
+  /** Ticks avant la prochaine faille (2.24), décomptés par `runTick`. */
   private ticksToRift = Math.round((RIFT.firstDelayMs / 1000) * SERVER_TICK_HZ);
   /** Heure (performance.now) prévue du prochain tick. */
   private nextTickAt = 0;
@@ -302,7 +302,7 @@ export class GameServer {
   }
 
   /**
-   * Failles (2.25) : toutes les `RIFT.intervalMs`, une faille s'ouvre dans une zone de chasse tirée au hasard, s'il n'y
+   * Failles (2.24) : toutes les `RIFT.intervalMs`, une faille s'ouvre dans une zone de chasse tirée au hasard, s'il n'y
    * en a pas déjà une ouverte (sinon on réessaie au tick suivant).
    */
   private scheduleRift(): void {
@@ -314,7 +314,7 @@ export class GameServer {
     world?.openRift();
   }
 
-  /** Faille ouverte sur le serveur (2.25), ou null. */
+  /** Faille ouverte sur le serveur (2.24), ou null. */
   currentRift(): ReturnType<World["riftState"]> {
     for (const w of this.worlds.values()) {
       const rift = w.riftState();

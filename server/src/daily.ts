@@ -1,5 +1,5 @@
 /**
- * Compteurs journaliers d'un personnage (contrat 2.25) : heure de bonus et premier coup de boss.
+ * Compteurs journaliers d'un personnage (contrat 2.24) : heure de bonus et premier coup de boss.
  *
  * Le jour change à `BONUS_HOUR.resetHour` h, heure de Paris (choix de Gauthier, 19/12/2026 : 3 h du matin, pas
  * minuit). Le temps de bonus non consommé est perdu ; il ne se consomme que lorsque le bonus est allumé et le joueur

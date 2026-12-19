@@ -1,7 +1,7 @@
 /**
  * Barres types des 12 évolutions (choix de Gauthier du 18/12/2026) : le build qu'un bon joueur composerait à la main,
  * sur lequel l'équilibrage se fait (freins `JOB_TEMPO`, règle des 60 % et cible des hybrides à 70 %), à la place de
- * la barre choisie par le bot. Elles sont aussi proposées au joueur comme « build conseillé » (contrat 2.25,
+ * la barre choisie par le bot. Elles sont aussi proposées au joueur comme « build conseillé » (contrat 2.24,
  * `apply_reference_build`).
  *
  * Chaque build donne : la répartition visée des attributs (poids, comme `BOT_BUILDS`), le plan de compétences dans
@@ -243,7 +243,7 @@ export const REFERENCE_BUILDS: ReferenceBuild[] = [
 
 export const REFERENCE_BUILDS_BY_ID: ReadonlyMap<string, ReferenceBuild> = new Map(REFERENCE_BUILDS.map((b) => [b.id, b]));
 
-/** Builds conseillés tels qu'envoyés au client (`welcome.referenceBuilds`, contrat 2.25). */
+/** Builds conseillés tels qu'envoyés au client (`welcome.referenceBuilds`, contrat 2.24). */
 export function referenceBuildInfos(): ReferenceBuildInfo[] {
   return REFERENCE_BUILDS.map((b) => ({
     id: b.id,
@@ -306,7 +306,7 @@ export function learnPlan(data: CharacterData, plan: ReadonlyArray<readonly [Ski
 }
 
 /**
- * Applique un build conseillé (contrat 2.25) : points d'attributs libres, plan de compétences avec les points libres,
+ * Applique un build conseillé (contrat 2.24) : points d'attributs libres, plan de compétences avec les points libres,
  * puis barre et liste de soutien réduites à ce qui est appris. Une barre qui resterait vide garde l'ancienne.
  */
 export function applyReferenceBuild(data: CharacterData, build: ReferenceBuild): void {

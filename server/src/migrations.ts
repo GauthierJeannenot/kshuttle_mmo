@@ -230,7 +230,7 @@ export const MIGRATIONS: Migration[] = [
   },
   {
     version: 14,
-    name: "compteurs journaliers : heure de bonus, premier coup de boss (contrat 2.25)",
+    name: "compteurs journaliers : heure de bonus, premier coup de boss (contrat 2.24)",
     sql: `
       ALTER TABLE characters ADD COLUMN daily JSONB;
     `,

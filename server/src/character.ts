@@ -93,7 +93,7 @@ export interface CharacterData {
   homun?: HomunData;
   /** Quêtes journalières du jour `day` (voir `quests.ts`). */
   quests: StoredQuests;
-  /** Heure de bonus et premier coup de boss du jour (contrat 2.25, voir `daily.ts`). */
+  /** Heure de bonus et premier coup de boss du jour (contrat 2.24, voir `daily.ts`). */
   daily: StoredDaily;
   /** Échoppe ouverte (contrat 2.17), absente = fermée. Sauvegardée pour les échoppes hors ligne. */
   vending?: StoredVending;

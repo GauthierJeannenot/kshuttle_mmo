@@ -420,7 +420,7 @@ interface CharacterRow {
   vending: unknown;
   /** Homoncule (2.21), NULL = aucun. */
   homun?: unknown;
-  /** Compteurs journaliers (2.25, migration 14), NULL = jour vide. */
+  /** Compteurs journaliers (2.24, migration 14), NULL = jour vide. */
   daily?: unknown;
 }
 

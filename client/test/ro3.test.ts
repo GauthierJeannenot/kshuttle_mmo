@@ -1,4 +1,4 @@
-/** Propositions tirées de Ragnarok 3 (contrat 2.25) côté client : faille, récompenses, heure de bonus, build conseillé. */
+/** Propositions tirées de Ragnarok 3 (contrat 2.24) côté client : faille, récompenses, heure de bonus, build conseillé. */
 import { describe, expect, it } from "vitest";
 import type { ReferenceBuildInfo, RiftState, ServerMessage } from "../../shared/protocol";
 import { GameState } from "../src/game/state";

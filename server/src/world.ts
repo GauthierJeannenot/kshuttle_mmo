@@ -401,7 +401,7 @@ export interface Player {
   huntCenter: Vec2;
   /** Dernier tick d'une compétence lancée à la main (la riposte attend ensuite comme après un déplacement). */
   manualSkillTick: number;
-  /** Auto-combat sans cible proche depuis ce temps de simulation (Plume de Huginn automatique, 2.25), null = cible. */
+  /** Auto-combat sans cible proche depuis ce temps de simulation (Plume de Huginn automatique, 2.24), null = cible. */
   idleSince: number | null;
   /** Effets des âmes portées (recalculés par `refreshStats`). */
   souls: WornSoulEffects;
@@ -523,13 +523,13 @@ export interface Monster {
   powerAspdPct: number;
   /** Boss mort : sa tombe (contrat 2.13). */
   tomb: { pos: Vec2; diedAt: number; party: string[]; mvp: string } | null;
-  /** Boss : premier joueur qui l'a touché depuis son apparition (récompense de premier coup, 2.25). */
+  /** Boss : premier joueur qui l'a touché depuis son apparition (récompense de premier coup, 2.24). */
   firstHitBy: EntityId | null;
-  /** Sorti d'une faille (2.25) : ne réapparaît pas. */
+  /** Sorti d'une faille (2.24) : ne réapparaît pas. */
   rift: boolean;
 }
 
-/** Faille ouverte dans la zone (2.25). `until` en ms (horloge `now`). */
+/** Faille ouverte dans la zone (2.24). `until` en ms (horloge `now`). */
 interface Rift {
   pos: Vec2;
   wave: number;
@@ -619,7 +619,7 @@ export class World {
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
   partyOf: PartyResolver;
   private readonly log: (msg: string) => void;
-  /** Faille ouverte dans la zone (2.25), null = aucune. */
+  /** Faille ouverte dans la zone (2.24), null = aucune. */
   private rift: Rift | null = null;
 
   constructor(zone: Zone, options: WorldOptions = {}) {
@@ -1182,7 +1182,7 @@ export class World {
     return "ok";
   }
 
-  /** Allume ou met en pause l'heure de bonus (2.25). */
+  /** Allume ou met en pause l'heure de bonus (2.24). */
   setBonus(playerId: EntityId, enabled: boolean): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_target";
@@ -1194,13 +1194,13 @@ export class World {
     return "ok";
   }
 
-  /** Multiplicateur de l'heure de bonus pour ce joueur (2.25) : 1 sans bonus allumé. */
+  /** Multiplicateur de l'heure de bonus pour ce joueur (2.24) : 1 sans bonus allumé. */
   bonusMultiplier(p: Player): number {
     const d = p.data.daily;
     return d.bonusActive && d.bonusMs > 0 && !p.offline ? BONUS_HOUR.multiplier : 1;
   }
 
-  /** Build conseillé (2.25) : points libres dépensés et barres remplies, sans rien remettre à zéro. */
+  /** Build conseillé (2.24) : points libres dépensés et barres remplies, sans rien remettre à zéro. */
   applyReferenceBuild(playerId: EntityId, id: string): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_target";
@@ -1296,7 +1296,7 @@ export class World {
     if (this.incapacitated(p)) return "incapacitated";
     // Aliment d'homoncule (2.21) : donné à la main.
     if (def.homunFood) return this.feedHomun(p, uid) ? "ok" : "invalid_item";
-    // Plume de Huginn (2.25) : sans recharge de potion.
+    // Plume de Huginn (2.24) : sans recharge de potion.
     if (def.teleport) return this.flyWing(p, uid);
     // Potions de renfort et huiles (2.19) : sans recharge de potion.
     if (def.buff || def.oil) {
@@ -2097,7 +2097,7 @@ export class World {
 
     if (p.data.quests.auto) this.watchQuestAuto(p);
 
-    // Heure de bonus (2.25) : remise à zéro du jour vérifiée une fois par seconde ; décompte allumée et connecté.
+    // Heure de bonus (2.24) : remise à zéro du jour vérifiée une fois par seconde ; décompte allumée et connecté.
     if (this.tick % SERVER_TICK_HZ === 0 && ensureDaily(p.data, this.now())) p.selfDirty = true;
     const daily = p.data.daily;
     if (daily.bonusActive && !p.offline) {
@@ -2174,7 +2174,7 @@ export class World {
       this.autoAct(p, dt);
       return;
     }
-    // Riposte en jeu manuel (2.25) : sans ordre en cours, le joueur frappe le monstre qui l'attaque.
+    // Riposte en jeu manuel (2.24) : sans ordre en cours, le joueur frappe le monstre qui l'attaque.
     if (
       !p.data.autoCombat.enabled &&
       p.data.autoCombat.config.retaliate !== false &&
@@ -2202,7 +2202,7 @@ export class World {
   }
 
   /**
-   * Plume de Huginn (2.25, Fly Wing) : téléporte au hasard dans la zone, hors ville. Les monstres qui le
+   * Plume de Huginn (2.24, Fly Wing) : téléporte au hasard dans la zone, hors ville. Les monstres qui le
    * poursuivaient le perdent ; la zone de chasse en rayon (ou le point d'ancrage) se recentre sur l'arrivée.
    */
   private flyWing(p: Player, uid: string): SkillResult {
@@ -2225,7 +2225,7 @@ export class World {
   }
 
   /**
-   * Plume de Huginn automatique (2.25) : en chasse « toute la zone », sans cible à `FLY_WING_AUTO.sightTiles` tuiles
+   * Plume de Huginn automatique (2.24) : en chasse « toute la zone », sans cible à `FLY_WING_AUTO.sightTiles` tuiles
    * depuis `flyWingAfterSec` s, utilise une plume de l'inventaire. Vrai si le joueur vient d'être téléporté.
    */
   private autoFlyWing(p: Player, target: Monster | null): boolean {
@@ -4297,7 +4297,7 @@ export class World {
       this.rewardBoss(m, source);
       return;
     }
-    // Monstre de faille (2.25) : récompense normale, mais il ne réapparaît pas.
+    // Monstre de faille (2.24) : récompense normale, mais il ne réapparaît pas.
     if (m.rift) {
       this.monsters.delete(m.id);
       this.rift?.alive.delete(m.id);
@@ -4319,7 +4319,7 @@ export class World {
     const share = (m.type.xp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
     const jobShare = (m.type.jobXp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
     for (const p of sharers) {
-      // Heure de bonus (2.25) : XP de base et de métier doublées pour qui l'a allumée.
+      // Heure de bonus (2.24) : XP de base et de métier doublées pour qui l'a allumée.
       const bonus = this.bonusMultiplier(p);
       this.grantXp(p, Math.round(share * bonus * xpFactor(p.data.level, m.type.level)));
       this.grantJobXp(p, jobXpGain(jobShare * bonus * xpFactor(p.data.level, m.type.level)));
@@ -4330,7 +4330,7 @@ export class World {
     }
     // Butin : chaque objet va à un membre proche tiré au sort.
     const byRecipient = new Map<Player, ItemInstance[]>();
-    // Heure de bonus (2.25) : chances des composants et des âmes multipliées selon la part du groupe qui l'a allumée.
+    // Heure de bonus (2.24) : chances des composants et des âmes multipliées selon la part du groupe qui l'a allumée.
     const lootBonus = sharers.reduce((sum, p) => sum + this.bonusMultiplier(p), 0) / n;
     const loot = this.rollLoot(m.type.id, false, lootBonus);
     loot.push(...this.bonusLoot(m.type.id, sharers));
@@ -4544,7 +4544,7 @@ export class World {
   }
 
   /**
-   * Récompenses de boss en plus du MVP (2.25, `BOSS_BONUS`) : participation (au moins `participationPct` % des PV
+   * Récompenses de boss en plus du MVP (2.24, `BOSS_BONUS`) : participation (au moins `participationPct` % des PV
    * infligés), premier coup (une fois par jour et par joueur) et dernier coup. Joueurs présents dans la zone seulement.
    */
   private rewardBossBonus(m: Monster, lastHit: EntityId): void {
@@ -4574,7 +4574,7 @@ export class World {
     if (last) send(last, "last_hit", mvpXp(last, BOSS_BONUS.lastHitXpPct), []);
   }
 
-  /** Composants de forge de la zone (2.25) : `count` unités tirées au hasard parmi ceux que lâchent ses monstres. */
+  /** Composants de forge de la zone (2.24) : `count` unités tirées au hasard parmi ceux que lâchent ses monstres. */
   zoneComponents(count: number): ItemInstance[] {
     const pool = new Set<ItemDefId>();
     for (const spawn of this.zone.monsterSpawns) {
@@ -4589,7 +4589,7 @@ export class World {
   }
 
   // -------------------------------------------------------------------------
-  // Failles (contrat 2.25)
+  // Failles (contrat 2.24)
   // -------------------------------------------------------------------------
 
   /** Faille ouverte, telle qu'annoncée (`rift`), ou null. */
@@ -4609,7 +4609,7 @@ export class World {
     return this.zone.monsterSpawns.length > 0 && !this.rift;
   }
 
-  /** Ouvre une faille en un point au hasard de la zone (2.25), première vague comprise. */
+  /** Ouvre une faille en un point au hasard de la zone (2.24), première vague comprise. */
   openRift(): boolean {
     if (!this.canOpenRift()) return false;
     this.rift = { pos: this.randomBossSpot(), wave: 0, until: this.now() + RIFT.durationMs, alive: new Set(), participants: new Set() };
@@ -4704,7 +4704,7 @@ export class World {
   }
 
   /**
-   * Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss). `bonus` (heure de bonus, 2.25) multiplie
+   * Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss). `bonus` (heure de bonus, 2.24) multiplie
    * les chances des composants et des âmes (pas de l'équipement), plafonnées à 100 % : un échec peut devenir un
    * succès sur `lootRng`, sans décaler le flux du combat.
    *
@@ -4787,7 +4787,7 @@ export class World {
     const focus = p.focus ? this.monsters.get(p.focus) : undefined;
     if (this.isAlive(focus)) return focus;
 
-    // Faille ouverte (2.25) : ses monstres d'abord, où qu'ils soient, sauf légitime défense.
+    // Faille ouverte (2.24) : ses monstres d'abord, où qu'ils soient, sauf légitime défense.
     if (this.rift && !p.data.quests.auto && p.data.autoCombat.config.joinRifts !== false) {
       const attacker = this.nearestAttacker(p);
       if (attacker) return attacker;
@@ -4998,7 +4998,7 @@ export class World {
     });
   }
 
-  /** `forced` : riposte en jeu manuel (2.25), sur ce monstre seul, sans repos ni liste de soutien. */
+  /** `forced` : riposte en jeu manuel (2.24), sur ce monstre seul, sans repos ni liste de soutien. */
   private autoAct(p: Player, dt: number, forced?: Monster): void {
     const order = this.autoSkillOrder(p);
     if (forced) {
@@ -5051,7 +5051,7 @@ export class World {
     }
 
     const cfg = p.data.autoCombat.config;
-    // Sur place : on ne bouge que pour une riposte ou une faille (2.25), sinon on rentre au point d'ancrage.
+    // Sur place : on ne bouge que pour une riposte ou une faille (2.24), sinon on rentre au point d'ancrage.
     const chase =
       !!target &&
       ((cfg.retaliate !== false && target.aggroTarget === p.id) || (target.rift && cfg.joinRifts !== false));

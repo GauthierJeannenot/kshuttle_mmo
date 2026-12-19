@@ -14,11 +14,11 @@ export interface CharacterActions {
   setBuild(build: number): void;
   resetAttributes(): void;
   evolve(job: Evolution): void;
-  /** Build conseillé (2.25). */
+  /** Build conseillé (2.24). */
   applyReferenceBuild(id: string): void;
 }
 
-/** Builds conseillés pour cette classe : ceux de son évolution, ou des deux évolutions de sa classe de départ (2.25). */
+/** Builds conseillés pour cette classe : ceux de son évolution, ou des deux évolutions de sa classe de départ (2.24). */
 export function referenceBuildsFor(builds: readonly ReferenceBuildInfo[], job: SelfState["job"]): ReferenceBuildInfo[] {
   return builds.filter((b) => b.job === job || EVOLUTION_BASE[b.job] === job);
 }
@@ -132,7 +132,7 @@ export class CharacterWindow {
     );
     reset.addEventListener("click", () => this.actions.resetAttributes());
 
-    // Build conseillé (2.25) : barres types de l'évolution, appliquées aux points libres du build actif.
+    // Build conseillé (2.24) : barres types de l'évolution, appliquées aux points libres du build actif.
     const advised = referenceBuildsFor(referenceBuilds, me.job).map((b) => {
       const btn = el(
         "button",

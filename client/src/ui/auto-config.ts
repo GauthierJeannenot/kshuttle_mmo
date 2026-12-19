@@ -230,7 +230,7 @@ export class AutoConfigWindow {
     };
     const tiles = el("input", { type: "number", min: "1", max: "30", value: String(hunt.mode === "radius" ? hunt.tiles : 10), disabled: hunt.mode !== "radius" });
     tiles.addEventListener("change", () => this.send((c) => (c.hunt = { mode: "radius", tiles: Math.min(30, Math.max(1, Math.round(Number(tiles.value) || 10))) })));
-    // Automatismes tirés de Ragnarok 3 (2.25) : riposte, failles, Plume de Huginn.
+    // Automatismes tirés de Ragnarok 3 (2.24) : riposte, failles, Plume de Huginn.
     const retaliate = el("input", { type: "checkbox", checked: config.retaliate !== false });
     retaliate.addEventListener("change", () => this.send((c) => (retaliate.checked ? delete c.retaliate : (c.retaliate = false))));
     const rifts = el("input", { type: "checkbox", checked: config.joinRifts !== false });

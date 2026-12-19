@@ -1,5 +1,5 @@
 /**
- * Cadre du joueur : nom, classe, niveau, PV, XP, XP de métier, monnaies, points à répartir, heure de bonus (2.25),
+ * Cadre du joueur : nom, classe, niveau, PV, XP, XP de métier, monnaies, points à répartir, heure de bonus (2.24),
  * renforts, incantation, assis.
  */
 import { BONUS_HOUR, type EntityState, type SelfState, type SkillInfo } from "../../../shared/protocol";
@@ -84,7 +84,7 @@ export class PlayerFrame {
     );
   }
 
-  /** Heure de bonus (2.25) : bouton marche/pause avec le temps restant du jour. Fonction de rendu seule. */
+  /** Heure de bonus (2.24) : bouton marche/pause avec le temps restant du jour. Fonction de rendu seule. */
   updateBonus(me: SelfState | null, remainingMs: number): void {
     const active = !!me?.bonus.active && remainingMs > 0;
     this.bonusActive = active;

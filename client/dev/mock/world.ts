@@ -176,7 +176,7 @@ export interface Character extends Entity {
   /** Attributs du build actif (sans bonus). Points restants = `attributePointsAt(level)` − dépensés. */
   attributes: Record<Attribute, number>;
   seated: boolean;
-  /** Heure de bonus (2.25) : temps restant (ms) et allumée depuis (ms Unix), `null` = en pause. */
+  /** Heure de bonus (2.24) : temps restant (ms) et allumée depuis (ms Unix), `null` = en pause. */
   bonusMs: number;
   bonusSince: number | null;
   /** Incantation en cours (temps simulé de fin). */
@@ -441,7 +441,7 @@ export class MockWorld {
     return level >= MAX_LEVEL ? 0 : Math.round(25 * level ** 1.6);
   }
 
-  /** Temps de bonus restant (2.25), décompté depuis l'allumage. */
+  /** Temps de bonus restant (2.24), décompté depuis l'allumage. */
   private bonusLeft(c: Character): number {
     return Math.max(0, c.bonusMs - (c.bonusSince === null ? 0 : Date.now() - c.bonusSince));
   }

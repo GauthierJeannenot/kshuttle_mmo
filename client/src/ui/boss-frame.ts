@@ -1,6 +1,6 @@
 /**
  * Bandeau du boss de zone (contrat 2.13) : barre de PV quand il est en vue, tombe et réapparition quand il est mort.
- * Faille ouverte (2.25) : une ligne de plus, sa zone, sa vague et le temps restant.
+ * Faille ouverte (2.24) : une ligne de plus, sa zone, sa vague et le temps restant.
  */
 import { RIFT, type BossStatus, type EntityState, type MonsterTypeId, type RiftState, type ZoneId } from "../../../shared/protocol";
 import { ZONE_SHORT_NAMES } from "../game/labels";
@@ -51,7 +51,7 @@ export function bossLines(
   });
 }
 
-/** Ligne de la faille ouverte (2.25), ou rien. Fonction pure (testée). */
+/** Ligne de la faille ouverte (2.24), ou rien. Fonction pure (testée). */
 export function riftLines(rift: RiftState | null, zone: ZoneId | undefined, serverNow: number): BossLine[] {
   if (!rift) return [];
   const where = ZONE_SHORT_NAMES[rift.zone] ?? rift.zone;

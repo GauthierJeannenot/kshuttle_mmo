@@ -42,7 +42,7 @@ export interface RenderView {
   isBoss?: (e: EntityState) => boolean;
   /** Tombes des boss morts (2.13). */
   tombs?: Vec2[];
-  /** Faille ouverte dans la zone (2.25). */
+  /** Faille ouverte dans la zone (2.24). */
   rift?: Vec2 | null;
   /** Dernière attaque lancée et dernier coup reçu par entité (animations). */
   cues?: (id: EntityId) => AnimCue | undefined;
@@ -148,7 +148,7 @@ export class Renderer {
   private readonly hoverRing: THREE.Mesh;
   private readonly destination: THREE.Mesh;
   private readonly tombs: THREE.Mesh[] = [];
-  /** Porte de faille (2.25) : un anneau violet qui tourne. */
+  /** Porte de faille (2.24) : un anneau violet qui tourne. */
   private readonly riftMesh = new THREE.Mesh(
     new THREE.TorusGeometry(0.9, 0.12, 8, 32),
     new THREE.MeshBasicMaterial({ color: 0xb04cff, transparent: true, opacity: 0.85 }),

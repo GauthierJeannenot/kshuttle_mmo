@@ -1,7 +1,7 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.25 (`PROTOCOL_VERSION` 27).
+ * Contrat de protocole client <-> serveur — version 2.24 (`PROTOCOL_VERSION` 26).
  *
- * Nouveautés de la 2.25 : propositions tirées de Ragnarok 3 (choix de Gauthier, 19/12/2026).
+ * Nouveautés de la 2.24 : propositions tirées de Ragnarok 3 (choix de Gauthier, 19/12/2026).
  * - Heure de bonus (façon Battle Manual + Bubble Gum) : `BONUS_HOUR.durationMs` par jour, remis à zéro à
  *   `BONUS_HOUR.resetHour` h (heure de Paris), allumée et mise en pause par le joueur (`bonus_toggle`), consommée
  *   seulement allumée et connecté (`SelfState.bonus`). Allumée : XP de base et de métier des monstres, chances de
@@ -185,17 +185,17 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 27;
+export const PROTOCOL_VERSION = 26;
 
 /**
- * Heure de bonus (2.25) : `durationMs` par jour, remise à zéro chaque jour à `resetHour` h, heure de Paris (le temps
+ * Heure de bonus (2.24) : `durationMs` par jour, remise à zéro chaque jour à `resetHour` h, heure de Paris (le temps
  * non consommé est perdu). `multiplier` : XP de base et de métier des monstres, chances de chute des composants
  * de forge et des âmes.
  */
 export const BONUS_HOUR = { durationMs: 3_600_000, resetHour: 3, multiplier: 2 } as const;
 
 /**
- * Failles (2.25) : une toutes les `intervalMs` (la première `firstDelayMs` après le démarrage du serveur), dans une
+ * Failles (2.24) : une toutes les `intervalMs` (la première `firstDelayMs` après le démarrage du serveur), dans une
  * zone de chasse tirée au hasard. `waves` vagues de `perWave` monstres de la zone, apparus à `radius` tuiles au plus
  * de la faille ; une vague arrive quand la précédente est vaincue. Fermée à temps (avant `durationMs`) : chaque
  * participant reçoit `rewardComponents` composants de forge de la zone et l'XP de `rewardKillsXp` victoires de
@@ -214,18 +214,18 @@ export const RIFT = {
 } as const;
 
 /**
- * Récompenses de boss en plus du MVP (2.25). Participation : tout joueur qui a infligé au moins
+ * Récompenses de boss en plus du MVP (2.24). Participation : tout joueur qui a infligé au moins
  * `participationPct` % des PV max du boss reçoit `participationComponents` composants de forge de la zone.
  * Premier coup (une fois par jour et par joueur, remise à zéro avec l'heure de bonus) et dernier coup :
  * `firstHitXpPct` / `lastHitXpPct` % de l'XP MVP du boss (facteur de niveau compris).
  */
 export const BOSS_BONUS = { participationPct: 1, participationComponents: 2, firstHitXpPct: 10, lastHitXpPct: 10 } as const;
 
-/** Plume de Huginn (2.25, Fly Wing de Ragnarok) : téléporte au hasard dans la zone actuelle (pas en ville). */
+/** Plume de Huginn (2.24, Fly Wing de Ragnarok) : téléporte au hasard dans la zone actuelle (pas en ville). */
 export const FLY_WING_ITEM: ItemDefId = "huginn_feather";
 
 /**
- * Plume de Huginn automatique (2.25) : bornes du réglage `AutoCombatConfig.flyWingAfterSec` (`min` à `max`, `default`
+ * Plume de Huginn automatique (2.24) : bornes du réglage `AutoCombatConfig.flyWingAfterSec` (`min` à `max`, `default`
  * proposé par le client) ; « aucun monstre » = aucune cible de l'auto-combat à `sightTiles` tuiles ou moins.
  */
 export const FLY_WING_AUTO = { min: 5, max: 60, default: 10, sightTiles: 10 } as const;
@@ -891,7 +891,7 @@ export interface EntityState {
   vending?: string;
   /** Joueurs seulement (2.17) : vendeur hors ligne, échoppe tenue sans son joueur. */
   offline?: true;
-  /** Monstres seulement (2.25) : sorti d'une faille. */
+  /** Monstres seulement (2.24) : sorti d'une faille. */
   rift?: true;
 }
 
@@ -1423,26 +1423,26 @@ export interface AutoCombatConfig {
    */
   buffPotions?: boolean;
   /**
-   * Riposte (2.25) : quand un monstre frappe le joueur, en jeu manuel sans ordre en cours (ni déplacement, ni
+   * Riposte (2.24) : quand un monstre frappe le joueur, en jeu manuel sans ordre en cours (ni déplacement, ni
    * `move_to`, ni compétence) ou en auto-combat `in_place`, le joueur attaque l'agresseur (il le rejoint s'il est
    * hors de portée ; en `in_place`, il revient ensuite à son point d'ancrage). Absent = oui.
    */
   retaliate?: boolean;
   /**
-   * Plume de Huginn automatique (2.25), en auto-combat avec `hunt.mode` `"zone"` seulement : après ce nombre de
+   * Plume de Huginn automatique (2.24), en auto-combat avec `hunt.mode` `"zone"` seulement : après ce nombre de
    * secondes (`FLY_WING_AUTO`) sans cible à `FLY_WING_AUTO.sightTiles` tuiles ou moins, le serveur utilise une
    * `FLY_WING_ITEM` de l'inventaire. `null` ou absent = jamais.
    */
   flyWingAfterSec?: number | null;
   /**
-   * Failles (2.25) : quand une faille est ouverte dans sa zone, l'auto-combat y va et n'attaque que ses monstres
+   * Failles (2.24) : quand une faille est ouverte dans sa zone, l'auto-combat y va et n'attaque que ses monstres
    * (légitime défense à part), en ignorant sa zone de chasse, puis reprend sa chasse. Absent = oui.
    */
   joinRifts?: boolean;
 }
 
 /**
- * Barre type d'une évolution (2.25, build conseillé), pour `apply_reference_build`. `attributes` : poids de la
+ * Barre type d'une évolution (2.24, build conseillé), pour `apply_reference_build`. `attributes` : poids de la
  * répartition visée ; `plan` : compétences dans l'ordre où les monter, [compétence, niveau visé].
  */
 export interface ReferenceBuildInfo {
@@ -1455,7 +1455,7 @@ export interface ReferenceBuildInfo {
   supportOrder: SkillId[];
 }
 
-/** Faille ouverte (2.25). `wave` : vague en cours, de 1 à `RIFT.waves` ; `remaining` : monstres vivants de la vague. */
+/** Faille ouverte (2.24). `wave` : vague en cours, de 1 à `RIFT.waves` ; `remaining` : monstres vivants de la vague. */
 export interface RiftState {
   zone: ZoneId;
   pos: Vec2;
@@ -1612,7 +1612,7 @@ export interface SelfState {
   /** Homoncule de l'Alchimiste (2.21), absent tant qu'aucun n'a été créé ; gardé en changeant de classe. */
   homun?: HomunState;
   /**
-   * Heure de bonus (2.25) : temps restant aujourd'hui (ms), allumée ou non, prochaine remise à zéro (ms Unix).
+   * Heure de bonus (2.24) : temps restant aujourd'hui (ms), allumée ou non, prochaine remise à zéro (ms Unix).
    * `remainingMs` décompte côté serveur tant qu'elle est allumée ; à 0 elle s'éteint seule.
    */
   bonus: { remainingMs: number; active: boolean; resetAt: number };
@@ -1925,10 +1925,10 @@ export type ClientMessage =
    * valeur (`ItemInstance.value`), partout. Un objet porté se retire d'abord. Refus : `invalid_item`, `dead`.
    */
   | { t: "salvage"; item: ItemUid; quantity: number }
-  /** Allumer ou mettre en pause l'heure de bonus (2.25). Refus : `conditions` (plus de temps aujourd'hui), `dead`. */
+  /** Allumer ou mettre en pause l'heure de bonus (2.24). Refus : `conditions` (plus de temps aujourd'hui), `dead`. */
   | { t: "bonus_toggle"; enabled: boolean }
   /**
-   * Appliquer un build conseillé (2.25, `welcome.referenceBuilds`) au build actif : dépense les points d'attributs
+   * Appliquer un build conseillé (2.24, `welcome.referenceBuilds`) au build actif : dépense les points d'attributs
    * libres selon les poids, apprend les compétences du plan avec les points libres (prérequis d'abord), puis remplit
    * `skillOrder` et `supportOrder` avec ce qui est appris. Ne remet rien à zéro, ne touche pas l'équipement.
    * Le build d'une évolution vaut aussi pour sa classe de départ (seul l'arbre de départ s'applique alors).
@@ -2013,9 +2013,9 @@ export type ServerMessage =
       recipes: Recipe[];
       /** Compétences des homoncules, toutes espèces (2.21). */
       homunSkills: HomunSkillInfo[];
-      /** Builds conseillés (2.25), toutes évolutions. */
+      /** Builds conseillés (2.24), toutes évolutions. */
       referenceBuilds: ReferenceBuildInfo[];
-      /** Faille ouverte sur le serveur (2.25), `null` = aucune. */
+      /** Faille ouverte sur le serveur (2.24), `null` = aucune. */
       rift: RiftState | null;
     }
   /**
@@ -2068,14 +2068,14 @@ export type ServerMessage =
    */
   | { t: "mvp"; monsterType: MonsterTypeId; party: string[]; mvp: string }
   /**
-   * Faille (2.25), à tous les joueurs connectés : ouverte (`open`), vague suivante (`wave`), fermée à temps
+   * Faille (2.24), à tous les joueurs connectés : ouverte (`open`), vague suivante (`wave`), fermée à temps
    * (`closed`) ou temps écoulé (`expired`). `rift` = état après le changement.
    */
   | { t: "rift"; status: "open" | "wave" | "closed" | "expired"; rift: RiftState }
-  /** Récompense de faille fermée (2.25), à chaque participant, déjà appliquée (`lost` : inventaire plein). */
+  /** Récompense de faille fermée (2.24), à chaque participant, déjà appliquée (`lost` : inventaire plein). */
   | { t: "rift_reward"; xp: number; items: ItemInstance[]; lost?: ItemInstance[] }
   /**
-   * Récompense de boss en plus du MVP (2.25, `BOSS_BONUS`), déjà appliquée : `participation` (objets),
+   * Récompense de boss en plus du MVP (2.24, `BOSS_BONUS`), déjà appliquée : `participation` (objets),
    * `first_hit` et `last_hit` (XP).
    */
   | { t: "boss_bonus"; monsterType: MonsterTypeId; kind: "participation" | "first_hit" | "last_hit"; xp: number; items: ItemInstance[]; lost?: ItemInstance[] }

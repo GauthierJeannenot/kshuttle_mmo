@@ -1,5 +1,5 @@
 /**
- * Propositions tirées de Ragnarok 3 (contrat 2.25) : heure de bonus, build conseillé, riposte, Plume de Huginn
+ * Propositions tirées de Ragnarok 3 (contrat 2.24) : heure de bonus, build conseillé, riposte, Plume de Huginn
  * (Fly Wing), failles et récompenses de boss en plus du MVP.
  */
 

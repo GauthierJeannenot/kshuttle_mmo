@@ -381,12 +381,12 @@ export class GameSession {
     return this.send({ t: "salvage", item, quantity });
   }
 
-  /** Heure de bonus (2.25) : allumer ou mettre en pause. */
+  /** Heure de bonus (2.24) : allumer ou mettre en pause. */
   toggleBonus(enabled: boolean): boolean {
     return this.send({ t: "bonus_toggle", enabled });
   }
 
-  /** Build conseillé (2.25) : points libres et barres. */
+  /** Build conseillé (2.24) : points libres et barres. */
   applyReferenceBuild(id: string): boolean {
     return this.send({ t: "apply_reference_build", id });
   }

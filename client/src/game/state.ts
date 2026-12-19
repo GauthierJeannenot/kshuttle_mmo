@@ -139,9 +139,9 @@ export class GameState {
   cart: ItemInstance[] = [];
   /** Compétences d'homoncule, toutes espèces (2.21, `welcome`). */
   homunSkills: HomunSkillInfo[] = [];
-  /** Builds conseillés, toutes évolutions (2.25, `welcome`). */
+  /** Builds conseillés, toutes évolutions (2.24, `welcome`). */
   referenceBuilds: ReferenceBuildInfo[] = [];
-  /** Faille ouverte sur le serveur (2.25), `null` = aucune. */
+  /** Faille ouverte sur le serveur (2.24), `null` = aucune. */
   rift: RiftState | null = null;
   /** Heure locale de réception du dernier `self` (décompte de l'heure de bonus). */
   private selfAt = 0;
@@ -458,14 +458,14 @@ export class GameState {
     this.invites = [];
   }
 
-  /** Temps restant de l'heure de bonus (2.25), décompté localement depuis le dernier `self` quand elle est allumée. */
+  /** Temps restant de l'heure de bonus (2.24), décompté localement depuis le dernier `self` quand elle est allumée. */
   bonusRemainingMs(now: number): number {
     const b = this.me?.bonus;
     if (!b) return 0;
     return b.active ? Math.max(0, b.remainingMs - (now - this.selfAt)) : b.remainingMs;
   }
 
-  /** Faille (2.25) : annonce à tout le serveur, état gardé pour le bandeau et le décor. */
+  /** Faille (2.24) : annonce à tout le serveur, état gardé pour le bandeau et le décor. */
   private onRift(msg: Extract<ServerMessage, { t: "rift" }>, now: number): void {
     const where = ZONE_SHORT_NAMES[msg.rift.zone] ?? msg.rift.zone;
     const here = msg.rift.zone === this.zone?.id;
