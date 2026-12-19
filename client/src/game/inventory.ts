@@ -3,6 +3,7 @@
  * de l'itémisation (contrat 2.9 : dix emplacements, raffinage, affixes, âmes, recyclage).
  */
 import {
+  DUAL_WIELD,
   JOB_WEAPONS,
   REFINE,
   TWO_HANDED,
@@ -39,6 +40,15 @@ export function jobCanWear(item: ItemInstance, job: Job): boolean {
   if (!e) return false;
   if (!e.jobs.includes(job)) return false;
   return !e.weapon || JOB_WEAPONS[job].includes(e.weapon.type);
+}
+
+/** Peut-on porter cette arme en main gauche maintenant (2.23, `DUAL_WIELD`, arme à une main en main droite) ? */
+export function canOffhand(item: ItemInstance, me: Pick<SelfState, "job" | "level" | "equipment">): boolean {
+  const t = item.equip?.weapon?.type;
+  const right = me.equipment.weapon?.equip?.weapon?.type;
+  if (!t || !right || TWO_HANDED.includes(right)) return false;
+  if (!DUAL_WIELD.jobs.includes(me.job) || !DUAL_WIELD.weapons.includes(t)) return false;
+  return jobCanWear(item, me.job) && (item.equip?.minLevel ?? 0) <= me.level;
 }
 
 /**

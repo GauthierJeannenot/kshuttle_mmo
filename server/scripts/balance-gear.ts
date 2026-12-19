@@ -7,13 +7,14 @@ import type { ItemDefId, Job } from "../../shared/protocol.ts";
 
 export type GearTier = Record<Job, ItemDefId[]>;
 
-type Family = "shield_melee" | "mace" | "two_handed" | "bow" | "caster" | "dagger" | "katar" | "axe";
+type Family = "shield_melee" | "mace" | "two_handed" | "bow" | "caster" | "dagger" | "katar" | "axe" | "knuckle";
 
 /** Famille d'équipement du bot pour chaque classe. */
 const FAMILY: Record<Job, Family> = {
   guardian: "shield_melee",
   bulwark: "shield_melee",
-  valkyrie: "shield_melee",
+  // Valkyrie aux gantelets du Moine (2.23).
+  valkyrie: "knuckle",
   thunder: "two_handed",
   archer: "bow",
   hunter: "bow",
@@ -47,6 +48,7 @@ export const TIER1_GEAR: GearTier = tier({
   // Paliers 1 et 2 : aucun katar n'existe à ces niveaux, la famille garde la dague (seule la Lame d'ombre, évolution, la porte).
   katar: ["birch_knife", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   axe: ["hand_axe", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
+  knuckle: ["wolf_claws", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
 });
 
 /** Hrímheiðr (niveau 10) : paliers 1 et 2. */
@@ -59,6 +61,7 @@ export const TIER2_GEAR: GearTier = tier({
   dagger: ["bog_cutter", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
   katar: ["bog_cutter", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
   axe: ["hand_axe", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
+  knuckle: ["iron_knuckles", "linden_shield", "moss_hood", "rime_glasses", "rime_tunic", "rime_scarf", "rime_boots", "wolfjaw_ring", "fang_gauntlets"],
 });
 
 /** Niðafjöll (niveau 20) : palier 3. */
@@ -72,6 +75,7 @@ export const TIER3_GEAR: GearTier = tier({
   // Katar à deux mains : pas de bouclier (avant le 18/12/2026, cette famille portait par erreur une dague et un bouclier).
   katar: ["barrow_katar", "fang_katar", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
   axe: ["cairn_hatchet", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
+  knuckle: ["iron_knuckles", "troll_fists", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
 });
 
 /** Équipement d'un palier pour une classe. */

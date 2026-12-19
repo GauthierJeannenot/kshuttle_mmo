@@ -1,5 +1,13 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.22 (`PROTOCOL_VERSION` 24).
+ * Contrat de protocole client <-> serveur — version 2.23 (`PROTOCOL_VERSION` 25).
+ *
+ * Nouveautés de la 2.23 : armes de Ragnarok pour toutes les classes (choix de Gauthier, 18/12/2026). Trois types
+ * d'armes en plus (`sword_2h` épée à deux mains, `spear_2h` lance à deux mains, `knuckle` gantelets de combat) ;
+ * `JOB_WEAPONS` reprend les listes de Ragnarok pre-renewal (fouet et danseuse écartés pour le moment). La Valkyrie
+ * se bat aux poings, à la masse et au bâton comme le Moine. La Lame d'ombre manie une vraie arme en main gauche
+ * (`DUAL_WIELD`) : `equip.offhand` la place dans l'emplacement `shield`, chaque main frappe à l'attaque normale
+ * (pertes réduites par les maîtrises de main droite et de main gauche), et `DerivedStats.offhandAtk` donne l'ATK
+ * de l'arme de la main gauche.
  *
  * Nouveautés de la 2.22 : vrais pièges au sol du Chasseur, comme dans Ragnarok (choix de Gauthier, 18/12/2026).
  * Une compétence de piège (`SkillInfo.trap`) ne frappe plus sa cible : elle pose un piège au sol entre le lanceur et
@@ -160,7 +168,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 24;
+export const PROTOCOL_VERSION = 25;
 
 /**
  * Pièges au sol (2.22) : au plus `maxPerPlayer` par joueur, durée de vie `lifetimeMs`, déclenchés par un monstre à
@@ -291,6 +299,8 @@ export interface DerivedStats {
   /** ATK de statut (FOR, DEX, CHA, bonus) et ATK d'arme, affichées « atk + weaponAtk ». */
   atk: number;
   weaponAtk: number;
+  /** ATK de l'arme portée en main gauche (2.23, `DUAL_WIELD`), absente sans arme en main gauche. */
+  offhandAtk?: number;
   matkMin: number;
   matkMax: number;
   /** DEF dure (% de réduction) et DEF douce (soustraite, valeur minimale de la part aléatoire). */
@@ -1031,31 +1041,45 @@ export type WeaponType =
   | "dagger"
   | "katar"
   | "instrument"
-  | "book";
+  | "book"
+  | "sword_2h"
+  | "spear_2h"
+  | "knuckle";
 
 /** Armes à deux mains : les porter retire le bouclier, et un bouclier ne s'équipe pas avec. */
-export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow", "katar"];
+export const TWO_HANDED: readonly WeaponType[] = ["axe_2h", "bow", "katar", "sword_2h", "spear_2h"];
+
+/**
+ * Deux armes (2.23, Assassin de Ragnarok) : ces classes peuvent porter en main gauche (emplacement `shield`)
+ * une arme de ces types, avec en main droite une arme à une main (pas de katar). Chaque attaque normale frappe
+ * avec les deux mains ; les compétences ne frappent qu'avec la main droite.
+ */
+export const DUAL_WIELD: { jobs: readonly Job[]; weapons: readonly WeaponType[] } = {
+  jobs: ["shadowblade"],
+  weapons: ["dagger", "sword_1h", "axe_1h"],
+};
 
 /** Types d'armes que chaque classe peut porter (les objets précisent en plus leurs classes, `EquipInfo.jobs`). */
 export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
-  guardian: ["sword_1h", "spear_1h", "mace", "axe_2h"],
-  bulwark: ["sword_1h", "spear_1h"],
-  thunder: ["mace", "axe_2h"],
-  archer: ["bow"],
-  hunter: ["bow"],
-  skald: ["bow", "instrument"],
-  mage: ["staff", "dagger"],
-  runecaster: ["staff", "dagger"],
-  vitki: ["staff", "book"],
+  // Listes de Ragnarok pre-renewal (2.23) ; fouet de la danseuse écarté pour le moment.
+  guardian: ["dagger", "sword_1h", "sword_2h", "spear_1h", "spear_2h", "axe_1h", "axe_2h", "mace"],
+  bulwark: ["dagger", "sword_1h", "sword_2h", "spear_1h", "spear_2h", "axe_1h", "axe_2h", "mace"],
+  thunder: ["dagger", "sword_1h", "sword_2h", "spear_1h", "spear_2h", "axe_1h", "axe_2h", "mace"],
+  archer: ["dagger", "bow"],
+  hunter: ["dagger", "bow"],
+  skald: ["dagger", "bow", "instrument"],
+  mage: ["dagger", "staff"],
+  runecaster: ["dagger", "staff"],
+  vitki: ["dagger", "staff", "book"],
   support: ["mace", "staff"],
-  volva: ["staff", "mace"],
-  valkyrie: ["sword_1h", "spear_1h"],
-  thief: ["dagger", "sword_1h", "bow"],
-  shadowblade: ["katar", "dagger"],
+  volva: ["mace", "staff", "book"],
+  valkyrie: ["knuckle", "mace", "staff"],
+  thief: ["dagger", "sword_1h", "axe_1h", "bow"],
+  shadowblade: ["dagger", "sword_1h", "axe_1h", "katar"],
   vargr: ["dagger", "sword_1h", "bow"],
-  merchant: ["axe_1h", "axe_2h", "mace"],
-  smith: ["axe_1h", "axe_2h", "mace"],
-  alchemist: ["axe_1h", "axe_2h", "mace"],
+  merchant: ["dagger", "sword_1h", "axe_1h", "axe_2h", "mace"],
+  smith: ["dagger", "sword_1h", "axe_1h", "axe_2h", "mace"],
+  alchemist: ["dagger", "sword_1h", "axe_1h", "axe_2h", "mace"],
 };
 
 /**
@@ -1126,6 +1150,9 @@ export const SIZE_MODIFIER: Record<WeaponType | "fist", Record<Size, number>> = 
   katar: { small: 75, medium: 100, large: 75 },
   instrument: { small: 75, medium: 100, large: 75 },
   book: { small: 100, medium: 100, large: 50 },
+  sword_2h: { small: 75, medium: 75, large: 100 },
+  spear_2h: { small: 75, medium: 75, large: 100 },
+  knuckle: { small: 100, medium: 75, large: 50 },
 };
 
 /**
@@ -1621,9 +1648,12 @@ export type ClientMessage =
    * plus portés par aucun build (`inventory_full` si l'inventaire est plein). Un accessoire va dans le premier
    * emplacement d'accessoire libre, sinon remplace `accessory_1`. Une arme à deux mains (`TWO_HANDED`) retire le
    * bouclier ; un bouclier ne s'équipe pas avec elle (`invalid_item`).
+   * `offhand` (2.23) : arme portée en main gauche (emplacement `shield`), pour les classes et types de `DUAL_WIELD`
+   * seulement, avec en main droite une arme qui n'est pas à deux mains (sinon `invalid_item`). Équiper une arme à
+   * deux mains en main droite retire l'arme de la main gauche, comme le bouclier.
    * Refus : `invalid_item`, `wrong_job` (classe ou type d'arme), `not_unlocked` (niveau requis).
    */
-  | { t: "equip"; item: ItemUid }
+  | { t: "equip"; item: ItemUid; offhand?: true }
   /**
    * Retirer l'objet d'un emplacement du build actif. Il retourne dans l'inventaire s'il n'est plus
    * porté par aucun build. Refus : `invalid_item` (emplacement vide), `inventory_full`.

@@ -47,25 +47,27 @@ export const REFERENCE_BUILDS: ReferenceBuild[] = [
     attributes: { vit: 3, str: 2, dex: 1 },
     plan: [
       ["shield_bash", 10], ["surt_burst", 10], ["bear_breath", 10], ["tyr_challenge", 5], ["berserkr_fury", 1], ["ember_vow", 4],
-      ["spear_mastery", 10], ["gungnir_haste", 5], ["heimdall_watch", 7], ["sowilo_strike", 6], ["heimdall_watch", 10], ["sol_blaze", 5], ["oak_wall", 4],
+      // Ardeur de Gungnir (Spear Quicken) exige une lance à deux mains, donc pas de bouclier : hors de ce build.
+      ["spear_mastery", 10], ["heimdall_watch", 7], ["sowilo_strike", 6], ["heimdall_watch", 10], ["sol_blaze", 5], ["oak_wall", 9],
     ],
     skillOrder: ["sowilo_strike", "sol_blaze", "shield_bash", "surt_burst"],
-    supportOrder: ["gungnir_haste", "oak_wall"],
+    supportOrder: ["oak_wall"],
     gear: ["rime_pike", "barrow_targe", ...ARMOR_MELEE],
   },
   {
     id: "thunder",
     job: "thunder",
-    label: "Fils du tonnerre, hache à deux mains",
+    label: "Fils du tonnerre, épée à deux mains et Colère de l'Ásgard",
     solo: "top",
     attributes: { str: 3, vit: 2, dex: 1 },
     plan: [
       ["twohand_mastery", 10], ["shield_bash", 10], ["surt_burst", 3], ["berserkr_fury", 1], ["bear_breath", 10], ["ember_vow", 5],
-      ["modi_rage", 10], ["thunder_hammer", 5], ["thrud_counter", 5], ["asgard_wrath", 10], ["magni_thrust", 3], ["mjolnir_wave", 6],
+      // Ragnarok strict (19/12/2026) : Rage de Módi à l'épée à deux mains, les attaques de lance hors de ce build.
+      ["modi_rage", 10], ["thrud_counter", 5], ["asgard_wrath", 10], ["tanngrisnir_charge", 1],
     ],
-    skillOrder: ["asgard_wrath", "mjolnir_wave", "shield_bash", "thunder_hammer", "magni_thrust"],
+    skillOrder: ["asgard_wrath", "shield_bash", "tanngrisnir_charge", "surt_burst"],
     supportOrder: ["modi_rage"],
-    gear: ["rime_axe", ...ARMOR_MELEE],
+    gear: ["barrow_greatsword", "black_iron_greatsword", ...ARMOR_MELEE],
   },
   {
     id: "hunter",
@@ -150,7 +152,7 @@ export const REFERENCE_BUILDS: ReferenceBuild[] = [
     ],
     skillOrder: ["gunnr_lance", "swan_feathers", "brynhild_blow"],
     supportOrder: ["freyja_oath", "hermod_haste", "eir_blessing"],
-    gear: ["rime_pike", "barrow_targe", ...ARMOR_MELEE],
+    gear: ["iron_knuckles", "troll_fists", "barrow_targe", ...ARMOR_MELEE],
   },
   {
     id: "shadowblade",

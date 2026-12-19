@@ -189,7 +189,7 @@ async function start(): Promise<void> {
   const bossFrame = new BossFrame(ui);
   const autoWin = new AutoConfigWindow(ui, (config) => session.setAutoConfig(config));
   const invWin = new InventoryWindow(ui, {
-    equip: (uid) => session.equip(uid),
+    equip: (uid, offhand) => session.equip(uid, offhand),
     unequip: (slot) => session.unequip(slot),
     useItem: (uid) => session.useItem(uid),
     throwItem: (uid) => session.throwItem(uid),

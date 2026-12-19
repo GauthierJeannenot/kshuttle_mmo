@@ -285,6 +285,16 @@ export const ITEMS: ItemDef[] = [
   weapon("hand_axe", "Hache de main", "axe_1h", 1, 1, 38, 25), // Axe [3]
   weapon("cairn_hatchet", "Hachette des cairns", "axe_1h", 2, 12, 75, 1200), // Orcish Axe [2]
   weapon("dvergr_cleaver", "Couperet de dvergr", "axe_1h", 3, 24, 90, 2000), // Cleaver [1]
+  // Contrat 2.23 : épées et lances à deux mains, gantelets (chiffres de Ragnarok pre-renewal, prix ÷ 20).
+  weapon("ash_greatsword", "Grande lame de frêne", "sword_2h", 1, 1, 60, 100), // Katana [3]
+  weapon("barrow_greatsword", "Espadon du tertre", "sword_2h", 2, 18, 115, 1125), // Bastard Sword [2]
+  weapon("black_iron_greatsword", "Espadon de fer noir", "sword_2h", 3, 27, 160, 3000), // Two-Handed Sword [1]
+  weapon("rime_guisarme", "Guisarme de givre", "spear_2h", 2, 14, 84, 650), // Guisarme [2]
+  weapon("moor_partisan", "Pertuisane de la lande", "spear_2h", 2, 18, 124, 1350), // Partizan [2]
+  weapon("dvergr_halberd", "Hallebarde de dvergr", "spear_2h", 3, 27, 165, 2700), // Halberd [1]
+  weapon("wolf_claws", "Griffes de loup", "knuckle", 1, 1, 30, 400), // Waghnakh [3]
+  weapon("iron_knuckles", "Poings de fer", "knuckle", 2, 12, 65, 1600), // Hora [2]
+  weapon("troll_fists", "Poings de troll", "knuckle", 3, 24, 115, 2650), // Fist [1]
 
   // --- Armures (DEF dure, MDEF, bonus ; emplacements de la version rare) ------
   gear("linen_tunic", "Tunique de lin", ["armor"], 1, 1, ALL, 1, 0), // Cotton Shirt

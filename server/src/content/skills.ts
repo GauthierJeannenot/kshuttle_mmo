@@ -227,7 +227,12 @@ export type PassiveEffect =
   /** Corbeau compagnon (ornement), requis par l'Assaut de Huginn. */
   | { kind: "raven" }
   /** Reprend la dernière compétence d'attaque de monstre subie sur l'attaque normale suivante. */
-  | { kind: "mimic" };
+  | { kind: "mimic" }
+  /**
+   * Deux armes (2.23, Righthand / Lefthand Mastery) : dégâts de l'attaque normale de cette main, en %, quand une
+   * arme est portée en main gauche. Sans la maîtrise : main droite 50 %, main gauche 30 % (Ragnarok).
+   */
+  | { kind: "hand"; hand: "right" | "left"; pct: number };
 
 /** Conditions pour lancer la compétence. */
 export interface SkillNeeds {
@@ -349,6 +354,9 @@ const WEAPON_LABEL: Record<WeaponType, string> = {
   katar: "le katar",
   instrument: "l'instrument",
   book: "le livre",
+  sword_2h: "l'épée à deux mains",
+  spear_2h: "la lance à deux mains",
+  knuckle: "les gantelets (ou les mains nues)",
 };
 
 const ELEMENT_LABEL: Record<Element, string> = {
@@ -649,6 +657,8 @@ function describePassive(e: PassiveEffect, lv: number): string {
       return `+${num(e.tiles)} tuiles de portée avec ${weapons(e.weapons)}.`;
     case "raven":
       return "Le corbeau Huginn vous accompagne.";
+    case "hand":
+      return `Avec une arme dans chaque main, la main ${e.hand === "right" ? "droite" : "gauche"} frappe à ${e.pct} % (${e.hand === "right" ? 50 : 30} % sans la maîtrise).`;
     case "mimic":
       return `Quand une compétence d'attaque de monstre vous touche, votre attaque normale suivante la reprend (ratio, coups, élément). +${lv} % de vitesse d'attaque.`;
   }
@@ -708,9 +718,9 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
  * moins de la plus rapide, les hybrides vers 70 %.
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {
-  merchant: 0.4,
+  merchant: 0.3,
   thunder: 6.7,
-  bulwark: 7.2,
+  bulwark: 3.8,
   smith: 5.5,
   alchemist: 2.2,
   runecaster: 1.12,

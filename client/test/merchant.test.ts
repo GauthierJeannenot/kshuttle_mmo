@@ -24,7 +24,7 @@ describe("contrat 2.16 : marchand personnalisé", () => {
     expect(parseServerMessage(JSON.stringify({ t: "forge_ranking", entries: [{ name: 1 }], points: 0 }))).toBeNull();
   });
 
-  it("marchand et évolutions : haches et masses seulement", () => {
-    for (const job of ["merchant", "smith", "alchemist"] as const) expect([...JOB_WEAPONS[job]].sort()).toEqual(["axe_1h", "axe_2h", "mace"]);
+  it("marchand et évolutions : armes de Ragnarok (2.23)", () => {
+    for (const job of ["merchant", "smith", "alchemist"] as const) expect([...JOB_WEAPONS[job]].sort()).toEqual(["axe_1h", "axe_2h", "dagger", "mace", "sword_1h"]);
   });
 });

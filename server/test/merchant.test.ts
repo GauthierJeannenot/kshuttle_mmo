@@ -98,12 +98,14 @@ describe("chariot", () => {
 });
 
 describe("armes et arbre du marchand", () => {
-  it("marchand, forgeron, alchimiste : haches et masses seulement", () => {
-    for (const job of ["merchant", "smith", "alchemist"] as const) assert.deepEqual([...JOB_WEAPONS[job]].sort(), ["axe_1h", "axe_2h", "mace"]);
+  it("marchand, forgeron, alchimiste : armes de Ragnarok (dague, épée, haches, masse ; 2.23)", () => {
+    for (const job of ["merchant", "smith", "alchemist"] as const) assert.deepEqual([...JOB_WEAPONS[job]].sort(), ["axe_1h", "axe_2h", "dagger", "mace", "sword_1h"]);
     const c = jobData("t", zone.playerSpawn, "merchant");
     const knife = createItem("birch_knife");
-    c.inventory.push(knife);
-    assert.equal(equip(c, knife.uid), "wrong_job");
+    const bow = createItem("yew_bow");
+    c.inventory.push(knife, bow);
+    assert.equal(equip(c, knife.uid), "ok");
+    assert.equal(equip(c, bow.uid), "wrong_job");
   });
 
   it("Maîtrise de la hache : +3 ATK par niveau à la hache", () => {

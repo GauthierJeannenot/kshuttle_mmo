@@ -182,6 +182,9 @@ export const WEAPON_TYPE_LABELS: Record<WeaponType, string> = {
   katar: "Katar",
   instrument: "Instrument",
   book: "Livre",
+  sword_2h: "Épée à deux mains",
+  spear_2h: "Lance à deux mains",
+  knuckle: "Gantelets",
 };
 
 export const RARITY_LABELS: Record<Rarity, string> = {

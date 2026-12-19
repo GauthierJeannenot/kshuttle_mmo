@@ -172,18 +172,19 @@ describe("évolution", () => {
   });
 
   it("l'équipement que l'évolution ne peut pas porter quitte tous les builds", () => {
-    const c = fresh("guardian");
+    // Ragnarok : le Voleur manie la hache, pas le Malandrin.
+    const c = fresh("thief");
     jobUp(c, MAX_JOB_LEVEL);
     c.level = EVOLUTION_MIN_LEVEL;
-    const blade = createItem("ash_blade");
+    const blade = createItem("hand_axe");
     c.inventory.push(blade);
     assert.equal(equip(c, blade.uid), "ok");
     switchBuild(c, 1);
-    assert.equal(equip(c, blade.uid), "ok", "deux builds portent l'épée");
-    assert.equal(evolve(c, "thunder"), "ok");
-    assert.equal(c.equipment.weapon, undefined, "le Fils du tonnerre ne porte pas d'épée");
+    assert.equal(equip(c, blade.uid), "ok", "deux builds portent la hache");
+    assert.equal(evolve(c, "vargr"), "ok");
+    assert.equal(c.equipment.weapon, undefined, "le Vargr ne porte pas de hache");
     assert.deepEqual(c.wardrobe, []);
-    assert.ok(c.inventory.some((i) => i.uid === blade.uid), "l'épée revient à l'inventaire");
+    assert.ok(c.inventory.some((i) => i.uid === blade.uid), "la hache revient à l'inventaire");
     switchBuild(c, 0);
     assert.equal(c.equipment.weapon, undefined);
   });
@@ -376,6 +377,11 @@ describe("effets des compétences", () => {
 
   it("chant : renforce le groupe proche, pas les autres ; changer de build vide les renforts", () => {
     const { world, p } = setup("skald", { lyre_lesson: 1, dissonance: 3, wind_tune: 1 });
+    // Ragnarok : les chants exigent un instrument en main.
+    assert.equal(world.useSkill(p.id, "wind_tune", null), "wrong_weapon");
+    const fiddle = createItem("maple_fiddle");
+    p.data.inventory.push(fiddle);
+    assert.equal(world.equipItem(p.id, fiddle.uid), "ok");
     const ally = addPlayer(world, 2, "archer");
     const stranger = addPlayer(world, 3, "archer");
     assert.equal(world.useSkill(p.id, "wind_tune", null), "ok");
