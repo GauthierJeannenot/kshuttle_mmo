@@ -40,7 +40,8 @@ describe("recettes de Préparation", () => {
     const before = p.data.currency;
     assert.equal(world.craft(p.id, "vigor_draught", 0), "ok");
     assert.equal(countItem(p.data, "vigor_draught"), 1);
-    assert.equal(countItem(p.data, "glowmoss_tuft"), 4);
+    const moss = RECIPES_BY_ID.get("vigor_draught")!.materials.find((m) => m.item === "glowmoss_tuft")!.quantity;
+    assert.equal(countItem(p.data, "glowmoss_tuft"), 8 - moss);
     assert.equal(p.data.currency, before - RECIPES_BY_ID.get("vigor_draught")!.currency);
     // Huiles : Préparation 3.
     give(p, "bog_glimmer", 3);
@@ -71,7 +72,7 @@ describe("recettes de Préparation", () => {
 
   it("échec : composants perdus, rien d'obtenu", () => {
     const { world, p } = setup({ prepare_potion: 1 }, () => 0.99);
-    give(p, "glowmoss_tuft", 4);
+    give(p, "glowmoss_tuft", RECIPES_BY_ID.get("vigor_draught")!.materials.find((m) => m.item === "glowmoss_tuft")!.quantity);
     give(p, "root_dew", 1);
     assert.equal(world.craft(p.id, "vigor_draught", 0), "ok");
     assert.equal(countItem(p.data, "vigor_draught"), 0);

@@ -7,8 +7,8 @@
  */
 
 import { FORGE_ELEMENT_STONES, type ItemDefId } from "../../../shared/protocol.ts";
-import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
-import { AFFIX_FARM_MINUTES, componentSource, farmMinutes, craftFarmMinutes } from "./loot.ts";
+import { COMPONENT_RATE_BY_ZONE, COMPONENT_ZONE, ITEMS, tierZone, type EquipmentDef } from "./items.ts";
+import { farmMinutes, craftFarmMinutes } from "./loot.ts";
 
 export interface RecipeDef {
   id: string;
@@ -62,12 +62,6 @@ export function baseMaterials(def: EquipmentDef): Array<{ item: ItemDefId; quant
   return base.map((m) => ({ ...m, quantity: Math.max(m.quantity, Math.round(m.quantity * k)) }));
 }
 
-/** Quantité du composant principal pour « Forger les affixes » : `AFFIX_FARM_MINUTES` de chasse ciblée. */
-export function affixMaterialQuantity(item: ItemDefId): number {
-  const src = componentSource(item);
-  return src ? Math.max(2, Math.round((src.perHour * AFFIX_FARM_MINUTES) / 60)) : 2;
-}
-
 function recipesFor(def: EquipmentDef): RecipeDef[] {
   const materials = baseMaterials(def);
   const currency = Math.max(1, Math.round(def.value / 4));
@@ -86,6 +80,15 @@ function recipesFor(def: EquipmentDef): RecipeDef[] {
 }
 
 /**
+ * Quantité d'un composant de potion : celle de Ragnarok, ramenée au taux de chute de sa zone
+ * (`COMPONENT_RATE_BY_ZONE`) pour que préparer une potion demande le même temps de chasse qu'avant.
+ */
+function potionQuantity(item: ItemDefId, quantity: number): number {
+  const zone = COMPONENT_ZONE[item];
+  return zone ? Math.max(1, Math.round(quantity * COMPONENT_RATE_BY_ZONE[zone])) : quantity;
+}
+
+/**
  * Potions de l'Alchimiste (2.19, Prepare Potion de Ragnarok) : composants de monstres de la zone où la potion
  * devient utile, un peu de monnaie ; Préparation débloque les recettes par paliers.
  */
@@ -93,7 +96,7 @@ function potion(item: ItemDefId, level: number, difficulty: number, currency: nu
   return {
     id: item,
     item,
-    materials: materials.map(([m, quantity]) => ({ item: m, quantity })),
+    materials: materials.map(([m, quantity]) => ({ item: m, quantity: potionQuantity(m, quantity) })),
     currency,
     minLevel: 1,
     slotted: false,
