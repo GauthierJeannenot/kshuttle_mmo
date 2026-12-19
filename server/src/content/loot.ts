@@ -12,6 +12,7 @@
 import type { ItemDefId, MonsterTypeId } from "../../../shared/protocol.ts";
 import { COMPONENT_RATE_BY_ZONE, COMPONENT_ZONE, ITEMS, tierZone, type EquipmentDef } from "./items.ts";
 import { MONSTER_TYPES_BY_ID } from "./monsters.ts";
+import { WORLD_LOOT_ZONE } from "./monsters-world.ts";
 
 export interface LootEntry {
   /** Objet précis ; absent avec `slottedFromZone`. */
@@ -63,6 +64,21 @@ const RO_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
     { item: "root_dew", chance: 0.12 },
     { item: "star_shard", chance: 0.005 },
     { item: "soul_moss_wight", chance: SOUL_CHANCE },
+    { slottedFromZone: 1, chance: SLOTTED_CHANCE },
+  ],
+  // Modèles : Fabre (Fluff 65 %, Clover 10 %), Lunatic (Clover 65 %). Plumes, herbes, pommes et carottes non reprises.
+  root_grub: [
+    { item: "bedrock_stone", chance: STONE_CHANCE },
+    { item: "grub_fluff", chance: 0.65 },
+    { item: "moon_clover", chance: 0.1 },
+    { item: "star_shard", chance: 0.005 },
+    { item: "soul_root_grub", chance: SOUL_CHANCE },
+    { slottedFromZone: 1, chance: SLOTTED_CHANCE },
+  ],
+  mani_hare: [
+    { item: "moon_clover", chance: 0.65 },
+    { item: "star_shard", chance: 0.005 },
+    { item: "soul_mani_hare", chance: SOUL_CHANCE },
     { slottedFromZone: 1, chance: SLOTTED_CHANCE },
   ],
   rime_boar: [
@@ -142,6 +158,51 @@ const RO_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
 };
 
 // ---------------------------------------------------------------------------
+// Monde 1-30 calqué sur Ragnarok (choix de Gauthier du 19/12/2026)
+// ---------------------------------------------------------------------------
+
+/** Pierres élémentaires, lâchées par les monstres de leur élément. */
+const ELEMENT_STONE: Partial<Record<string, ItemDefId>> = {
+  water: "rime_stone",
+  earth: "bedrock_stone",
+  fire: "ember_stone",
+  wind: "gale_stone",
+};
+const ELEMENT_STONES = new Set(Object.values(ELEMENT_STONE));
+
+/**
+ * Monstre existant dont un nouveau monstre reprend les composants : même région, race proche (Gauthier : « composants
+ * de la région + âme », pour ne pas toucher aux recettes). Région 1 : Járnviðr et égouts, 2 : Hrímheiðr, 3 : Niðafjöll.
+ */
+function lootTemplate(zone: 1 | 2 | 3, race: string, element: string): MonsterTypeId {
+  if (zone === 1) {
+    if (race === "plant" || race === "formless") return "moss_wight";
+    if (race === "insect") return "root_grub";
+    return element === "earth" || element === "neutral" ? "rime_boar" : "iron_wolf";
+  }
+  if (zone === 2) {
+    if (race === "plant" || race === "fish") return "myrljos";
+    if (race === "insect") return "hrimkind";
+    if (race === "brute" && element !== "earth") return "hrimkind";
+    return "cairn_haugbui";
+  }
+  if (race === "demihuman" || race === "undead") return "fallen_dvergr";
+  return race === "brute" && element === "earth" ? "cave_troll" : "abyss_wyrmling";
+}
+
+for (const [id, zone] of Object.entries(WORLD_LOOT_ZONE)) {
+  const type = MONSTER_TYPES_BY_ID.get(id);
+  if (!type) throw new Error(`monstre du monde inconnu : ${id}`);
+  const template = lootTemplate(zone, type.race, type.element);
+  const stone = ELEMENT_STONE[type.element];
+  RO_LOOT_TABLES[id] = [
+    ...(stone ? [{ item: stone, chance: STONE_CHANCE }] : []),
+    ...RO_LOOT_TABLES[template]!.filter((e) => !(e.item && (ELEMENT_STONES.has(e.item) || e.item.startsWith("soul_")))).map((e) => ({ ...e })),
+    { item: `soul_${id}`, chance: SOUL_CHANCE },
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Temps de chasse de référence (choix de Gauthier du 19/12/2026)
 // ---------------------------------------------------------------------------
 
@@ -152,6 +213,8 @@ const RO_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
  */
 export const REFERENCE_KILLS_PER_HOUR: Partial<Record<MonsterTypeId, { zone: 1 | 2 | 3; kills: number }>> = {
   moss_wight: { zone: 1, kills: 1670 },
+  root_grub: { zone: 1, kills: 840 },
+  mani_hare: { zone: 1, kills: 960 },
   rime_boar: { zone: 1, kills: 500 },
   iron_wolf: { zone: 1, kills: 520 },
   myrljos: { zone: 2, kills: 430 },
@@ -181,12 +244,16 @@ function chanceForHours(monster: MonsterTypeId, hours: number, fallback: number)
 const BASE_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = Object.fromEntries(
   (Object.entries(RO_LOOT_TABLES) as Array<[MonsterTypeId, LootEntry[]]>).map(([monster, entries]) => {
     const ordinary = REFERENCE_KILLS_PER_HOUR[monster] !== undefined;
+    const type = MONSTER_TYPES_BY_ID.get(monster);
+    const bossKind = !type || type.mvp || type.escort;
     return [
       monster,
       entries.map((e): LootEntry => {
         const zone = e.item ? COMPONENT_ZONE[e.item] : undefined;
         if (zone) return { ...e, roChance: e.chance, chance: e.chance * COMPONENT_RATE_BY_ZONE[zone] };
         if (ordinary && e.item?.startsWith("soul_")) return { ...e, roChance: e.chance, chance: chanceForHours(monster, SOUL_FARM_HOURS, e.chance) };
+        // Monstre pas encore mesuré au bot : taux de Ragnarok, mais pièces du haut réservées aux boss comme partout.
+        if (!ordinary && !bossKind && e.slottedFromZone !== undefined) return { ...e, slottedMaxLevel: BOSS_ONLY_SLOTTED_MIN_LEVEL - 1 };
         if (ordinary && e.slottedFromZone !== undefined) {
           return {
             ...e,

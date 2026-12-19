@@ -96,6 +96,28 @@ export interface BotOptions {
   observe?: (ev: GameEvent, playerId: EntityId) => void;
   /** Appelé après chaque pas de simulation (mesures détaillées). */
   onTick?: (world: World, playerId: EntityId) => void;
+  /**
+   * Parcours de chasse (monde calqué sur Ragnarok, 19/12/2026) : carte où chasser selon le niveau. À chaque niveau
+   * gagné, le bot change de carte si le parcours le dit (il y arrive au point d'apparition). Remplace `zone`.
+   */
+  route?: (level: number) => ZoneId;
+}
+
+/**
+ * Parcours d'un joueur de Ragnarok dans le monde 1-30 (cartes modèles entre parenthèses) : Poring et Lunatic
+ * (prt_fild08), Savage Babe et Baby Desert Wolf (prt_fild09), Rocker (prt_fild07), grotte de Payon (pay_dun00), Horn
+ * et Stainer (mjolnir_09), Smokie et Bigfoot (pay_fild09), Anacondaq et Savage (moc_fild13), Orcs (gef_fild10). Le
+ * bot ne chasse que les monstres de son niveau ou plus faibles : chaque étape a ses cibles dès l'arrivée.
+ */
+export function ragnarokRoute(level: number): ZoneId {
+  if (level < 5) return "jarnvidr";
+  if (level < 10) return "jarnvidr_south";
+  if (level < 14) return "jarnvidr_deep";
+  if (level < 17) return "cairn_cave_1";
+  if (level < 20) return "hrimheidr_peaks";
+  if (level < 23) return "hrimheidr_east";
+  if (level < 26) return "nidafjoll";
+  return "nidafjoll_thurs";
 }
 
 /**
@@ -338,17 +360,23 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     s = (s * 1664525 + 1013904223) % 4294967296;
     return s / 4294967296;
   };
-  const zone = zoneFromDef(ZONES.find((z) => z.id === (opts.zone ?? "jarnvidr"))!);
-  // Le joueur seul évite le boss (réglage par défaut) : la mesure se fait sans lui, à aléa identique (contrat 2.13).
-  zone.boss = null;
-  const world = new World(zone, { rng });
+  const startLevel = opts.startLevel ?? 1;
+  const zoneFor = (id: ZoneId) => {
+    const z = zoneFromDef(ZONES.find((d) => d.id === id)!);
+    // Le joueur seul évite le boss (réglage par défaut) : la mesure se fait sans lui, à aléa identique (contrat 2.13).
+    z.boss = null;
+    return z;
+  };
+  let zone = zoneFor(opts.route ? opts.route(startLevel) : (opts.zone ?? "jarnvidr"));
+  let world = new World(zone, { rng });
+  /** Temps passé dans les cartes précédentes du parcours, en secondes. */
+  let timeBefore = 0;
   const ref = opts.reference;
   // Barre type : même personnage, son arbre de départ (vidé par `jobCharacter`) suit ensuite le plan.
   const data = jobCharacter(zone.info.id, zone.playerSpawn, ref?.job ?? role);
   const learn = (d: CharacterData) => (ref ? referenceLearn(d, ref) : botLearn(d));
   const bars = (d: CharacterData) => (ref ? referenceBars(d, ref) : botBars(d));
   const allocate = (d: CharacterData) => botAllocate(d, ref?.attributes);
-  const startLevel = opts.startLevel ?? 1;
   // Niveau de métier d'un vrai joueur parti du niveau 1 : l'XP de métier des monstres vaut environ JOB_XP_RATIO fois
   // leur XP de base, aux taux du serveur (une classe de départ arrive ainsi avec ses sorts, pas au métier 1).
   let baseXp = 0;
@@ -367,7 +395,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
   Object.assign(data.autoCombat.config, bars(data));
   for (const def of BOT_POTIONS) data.inventory.push(createItem(def, { quantity: 9999 }));
   fillCart(data);
-  const p = world.addPlayer({ characterId: 1, name: "Bot", data });
+  let p = world.addPlayer({ characterId: 1, name: "Bot", data });
   if (ref?.homun) world.homunCreate(p.id, ref.homun);
   world.setAutoEnabled(p.id, true);
   let currentTargets = "";
@@ -387,6 +415,22 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     // Répartition des points façon Ragnarok (voir `BOT_BUILDS`), par le message du joueur.
     if (lastLevel !== p.data.level) {
       lastLevel = p.data.level;
+      // Parcours : carte suivante (le personnage garde tout, il arrive au point d'apparition).
+      const next = opts.route?.(p.data.level);
+      if (next && next !== zone.info.id) {
+        const d = p.data;
+        timeBefore += world.time;
+        world.removePlayer(p.id);
+        zone = zoneFor(next);
+        world = new World(zone, { rng });
+        d.zone = zone.info.id;
+        d.pos = { ...zone.playerSpawn };
+        p = world.addPlayer({ characterId: 1, name: "Bot", data: d });
+        if (ref?.homun) world.homunCreate(p.id, ref.homun);
+        world.setAutoEnabled(p.id, true);
+        currentTargets = "";
+        world.setAutoConfig(p.id, { ...bars(p.data), targets: targetsForLevel(p.data.level, zone.info.id), potionBelowPct: BOT_POTION_BELOW_PCT, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [], bosses: "avoid" });
+      }
       const copy = structuredClone(p.data);
       for (const [a, n] of Object.entries(allocate(copy)) as Array<[Attribute, number]>) world.raiseAttribute(p.id, a, n);
       if (pendingGear.length > 0) {
@@ -406,7 +450,7 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
     opts.onTick?.(world, p.id);
     for (const ev of world.drainEvents()) {
       opts.observe?.(ev, p.id);
-      if (ev.kind === "level_up") run.levelTimes.set(ev.level, world.time);
+      if (ev.kind === "level_up") run.levelTimes.set(ev.level, timeBefore + world.time);
       // Niveau de métier : le bot dépense son point aussitôt et remet son ordre à jour.
       if (ev.kind === "job_level_up" && ev.target === p.id) {
         const copy = structuredClone(p.data);

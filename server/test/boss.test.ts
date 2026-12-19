@@ -50,7 +50,7 @@ function setup(rng: () => number = () => 0.5) {
 
 describe("boss de zone", () => {
   it("chaque zone de chasse a son boss MVP, recalé au niveau 30, avec ses serviteurs", () => {
-    const expected: Record<string, [string, string]> = { jarnvidr: ["eldklo", "Eddga"], hrimheidr: ["hati", "Hatii"], nidafjoll: ["brokkr", "Orc Hero"] };
+    const expected: Record<string, [string, string]> = { jarnvidr_deep: ["eldklo", "Eddga"], hrimheidr_peaks: ["hati", "Hatii"], nidafjoll_thurs: ["brokkr", "Orc Hero"] };
     for (const [zoneId, [id, model]] of Object.entries(expected)) {
       const def = ZONES.find((z) => z.id === zoneId)!;
       assert.equal(def.boss, id);
@@ -62,7 +62,7 @@ describe("boss de zone", () => {
       assert.ok(LOOT_TABLES[id] && MVP_LOOT_TABLES[id], `${id} : tables de butin`);
       assert.equal(LOOT_TABLES[escort.id], undefined, "un serviteur ne lâche rien");
       const z = zoneFromDef(def);
-      assert.deepEqual(z.info.monsterTypes.filter((m) => m.mvp || m.escort).map((m) => m.id), [id, escort.id]);
+      assert.deepEqual(z.info.monsterTypes.filter((m) => m.mvp || m.id === escort.id).map((m) => m.id), [id, escort.id]);
     }
     assert.ok(LOOT_TABLES.eldklo!.some((e) => e.item === "boss_core_z1" && e.chance === BOSS_CORE_CHANCE));
   });

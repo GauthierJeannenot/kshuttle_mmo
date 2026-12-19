@@ -643,7 +643,7 @@ export class World {
       for (const p of this.players.values()) this.refreshStats(p);
     });
     if (options.spawnMonsters ?? true) {
-      for (const spawn of zone.monsterSpawns) this.addMonster(spawn.type, spawn.pos);
+      for (const spawn of zone.monsterSpawns) this.runSpawnSkills(this.addMonster(spawn.type, spawn.pos));
       if (zone.boss) this.spawnBoss(zone.boss);
     }
   }
@@ -4303,6 +4303,11 @@ export class World {
       this.rift?.alive.delete(m.id);
     }
 
+    // Rare : ses serviteurs disparaissent avec lui (Ragnarok : les esclaves meurent avec leur maître).
+    for (const o of this.escortsOf(m)) {
+      this.events.push({ t: "event", kind: "death", target: o.id });
+      this.monsters.delete(o.id);
+    }
     const owner = m.taggedBy ? this.players.get(m.taggedBy) : undefined;
     m.taggedBy = null;
     for (const p of this.players.values()) {
@@ -5202,6 +5207,14 @@ export class World {
     m.nextAttackAt = this.time;
     this.events.push({ t: "event", kind: "respawn", target: m.id });
     if (m.type.mvp) this.onBossSpawn(m);
+    else this.runSpawnSkills(m);
+  }
+
+  /** Compétences d'apparition d'un monstre ordinaire (rares de Ragnarok : escorte d'apparition). */
+  private runSpawnSkills(m: Monster): void {
+    for (const skill of m.type.skills) {
+      if (skill.states.includes("spawn")) this.applyMonsterSkill(m, skill, null);
+    }
   }
 
   /** Vitesse de déplacement, accélération et ralentissements compris (tuiles/s). */
@@ -5579,7 +5592,13 @@ export class World {
       : physicalAttack(
           attacker,
           defender,
-          { ratioPct: skill?.ratioPct ?? 100, basic: skill === null, multiplierPct: elementPct, flee: fleeUnderPressure(defender.flee, attackers) },
+          {
+            ratioPct: skill?.ratioPct ?? 100,
+            basic: skill === null,
+            multiplierPct: elementPct,
+            flee: fleeUnderPressure(defender.flee, attackers),
+            ...(skill?.ignoreDef ? { ignoreDef: true } : {}),
+          },
           this.rng,
         );
     if (out.result === "miss") {
@@ -5622,6 +5641,14 @@ export class World {
     // Effets d'état (contrat 2.12) : le coup réveille et dégèle ; la compétence peut infliger un état ;
     // les âmes du joueur frappé peuvent en infliger un au monstre.
     if (amount > 0) this.breakOnDamage(victim);
+    // Saignée (NPC_BLOODDRAIN) : le monstre récupère une part des dégâts infligés.
+    if (skill?.drainPct && amount > 0 && m.hp > 0) {
+      const healed = Math.min(m.maxHp - m.hp, Math.floor((amount * skill.drainPct) / 100));
+      if (healed > 0) {
+        m.hp += healed;
+        this.events.push({ t: "event", kind: "heal", target: m.id, source: m.id, amount: healed, skill: "mob_blood_drain" });
+      }
+    }
     if (skill?.ailment && victim.hp > 0) this.applyAilment(victim, skill.ailment.id, skill.ailment.chancePct, null, m);
     if (melee && victim.hp > 0) this.soulInflict(victim, m, "hit_taken");
     // Bouclier de Svalinn : renvoie une part des dégâts de mêlée.

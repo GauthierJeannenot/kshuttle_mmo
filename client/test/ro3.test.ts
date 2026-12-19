@@ -42,7 +42,7 @@ describe("faille", () => {
   it("bandeau : vague et minutes ici, zone ailleurs", () => {
     expect(riftLines(null, "test", 0)).toEqual([]);
     expect(riftLines(RIFT_STATE, "test", 0)[0]!.text).toBe("Faille · vague 1/3 · 10 min");
-    expect(riftLines({ ...RIFT_STATE, zone: "jarnvidr" }, "test", 0)[0]!.text).toBe("Faille ouverte à Járnviðr · 10 min");
+    expect(riftLines({ ...RIFT_STATE, zone: "jarnvidr" }, "test", 0)[0]!.text).toBe("Faille ouverte à Járnviðr, Lisière · 10 min");
   });
 
   it("récompenses : avis avec XP et objets", () => {

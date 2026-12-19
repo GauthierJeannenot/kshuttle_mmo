@@ -55,6 +55,8 @@ const CYCLE_BY_SOUL_RARITY: Record<string, number> = { rare: 150, epic: 250 };
 /** Métal donné au premier palier : Alliage pour les monstres « armes », Renfort d'armure sinon. */
 const METAL: Record<MonsterTypeId, ItemDefId> = {
   moss_wight: ARMOR_PLATE,
+  root_grub: ARMOR_PLATE,
+  mani_hare: ARMOR_PLATE,
   rime_boar: ARMOR_PLATE,
   iron_wolf: ALLOY,
   myrljos: ALLOY,
@@ -68,6 +70,8 @@ const METAL: Record<MonsterTypeId, ItemDefId> = {
 /** Monnaie de chasse du troisième palier, par type de monstre. */
 const HUNT_CURRENCY: Record<MonsterTypeId, number> = {
   moss_wight: 4,
+  root_grub: 4,
+  mani_hare: 5,
   rime_boar: 6,
   iron_wolf: 10,
   myrljos: 12,
@@ -91,7 +95,7 @@ function huntFor(monsterType: MonsterTypeId, level: number): HuntDef {
     monsterType,
     cycle,
     tiers: [
-      { at: 0.25, reward: { kind: "item", item: METAL[monsterType] ?? ARMOR_PLATE, quantity: 1 } },
+      { at: 0.25, reward: { kind: "item", item: METAL[monsterType] ?? (soul.location === "weapon" ? ALLOY : ARMOR_PLATE), quantity: 1 } },
       { at: 0.5, reward: { kind: "currency", amount: 35 * level } },
       { at: 0.75, reward: { kind: "huntCurrency", amount: HUNT_CURRENCY[monsterType] ?? level } },
       { at: 1, reward: { kind: "item", item: soul.id, quantity: 1 } },
