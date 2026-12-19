@@ -8,6 +8,7 @@
 
 import { FORGE_ELEMENT_STONES, type ItemDefId } from "../../../shared/protocol.ts";
 import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
+import { AFFIX_FARM_MINUTES, componentSource, farmMinutes, weaponFarmMinutes } from "./loot.ts";
 
 export interface RecipeDef {
   id: string;
@@ -58,9 +59,21 @@ export function itemFamily(def: EquipmentDef): Family {
  */
 export const RECIPE_MATERIAL_FACTOR = 3;
 
-/** Composants d'une recette ordinaire pour cet objet. */
+/**
+ * Composants d'une recette ordinaire pour cet objet. Armes (Gauthier, 19/12/2026) : les proportions du palier,
+ * multipliées pour que la chasse des composants dure `weaponFarmMinutes` ; armures et accessoires : ×3.
+ */
 export function baseMaterials(def: EquipmentDef): Array<{ item: ItemDefId; quantity: number }> {
-  return MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity: quantity * RECIPE_MATERIAL_FACTOR }));
+  const base = MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity }));
+  if (!def.weapon) return base.map((m) => ({ ...m, quantity: m.quantity * RECIPE_MATERIAL_FACTOR }));
+  const k = weaponFarmMinutes(def) / farmMinutes(base);
+  return base.map((m) => ({ ...m, quantity: Math.max(m.quantity, Math.round(m.quantity * k)) }));
+}
+
+/** Quantité du composant principal pour « Forger les affixes » : `AFFIX_FARM_MINUTES` de chasse ciblée. */
+export function affixMaterialQuantity(item: ItemDefId): number {
+  const src = componentSource(item);
+  return src ? Math.max(2, Math.round((src.perHour * AFFIX_FARM_MINUTES) / 60)) : 2;
 }
 
 function recipesFor(def: EquipmentDef): RecipeDef[] {
