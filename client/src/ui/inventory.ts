@@ -5,6 +5,7 @@
  */
 import type { EquipSlot, ItemInstance, SelfState } from "../../../shared/protocol";
 import {
+  canOffhand,
   jobCanWear,
   canForgeAffixes,
   countOwned,
@@ -25,7 +26,8 @@ import { el } from "./dom";
 import { FloatingWindow, Memo } from "./window";
 
 export interface InventoryActions {
-  equip(uid: string): void;
+  /** `offhand` : en main gauche (2.23, `DUAL_WIELD`). */
+  equip(uid: string, offhand?: boolean): void;
   unequip(slot: EquipSlot): void;
   useItem(uid: string): void;
   /** Lance une potion de renfort sur le joueur sélectionné (2.19). */
@@ -90,6 +92,8 @@ export class InventoryWindow {
       out.push(b);
     };
     const e = item.equip;
+    // Deux armes (2.23) : une arme de main gauche s'équipe à part, avec une arme à une main en main droite.
+    if (e && canOffhand(item, me)) btn("Main gauche", "Équiper en main gauche (emplacement du bouclier) : chaque main frappe à l'attaque normale.", false, () => this.actions.equip(item.uid, true));
     if (e) {
       const next = nextRefine(item);
       if (next) {

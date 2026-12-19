@@ -27,7 +27,7 @@ import { zoneFromMap } from "../src/zone.ts";
 const MAP = ["########", "#P.....#", "########"];
 const zone = zoneFromMap("t", "Test", MAP, {});
 
-function setup(rng: () => number, build: "valkyrie" | "hunter" = "valkyrie") {
+function setup(rng: () => number, build: "guardian" | "valkyrie" | "hunter" = "guardian") {
   const world = new World(zone, { rng, spawnMonsters: false });
   const data = newCharacterData("t", zone.playerSpawn, build);
   data.currency = 100_000;

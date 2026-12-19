@@ -51,15 +51,15 @@ describe("évolutions : décisions du 18/12/2026", () => {
     for (const m of [a, b, c]) assert.equal(m.aggroTarget, p.id);
   });
 
-  it("une seule Rage de Módi, à la hache à deux mains comme à la masse ; la Vigueur de Thor est rendue", () => {
+  it("Rage de Módi = Two-Hand Quicken : épée à deux mains seulement (Ragnarok strict, 19/12) ; la Vigueur de Thor est rendue", () => {
     assert.equal(SKILLS_BY_ID.get("thor_vigor"), undefined);
-    for (const weapon of ["rime_axe", "cairn_flail"]) {
+    const { world, p } = setup("thunder", { modi_rage: 1 }, "black_iron_greatsword");
+    assert.equal(world.useSkill(p.id, "modi_rage", null), "ok");
+    assert.ok(p.buffs.some((b) => b.skill === "modi_rage" && b.stat === "aspdPct"));
+    for (const weapon of ["rime_axe", "cairn_flail", "ash_blade"]) {
       const { world, p } = setup("thunder", { modi_rage: 1 }, weapon);
-      assert.equal(world.useSkill(p.id, "modi_rage", null), "ok", weapon);
-      assert.ok(p.buffs.some((b) => b.skill === "modi_rage" && b.stat === "aspdPct"));
+      assert.equal(world.useSkill(p.id, "modi_rage", null), "wrong_weapon", weapon);
     }
-    const { world, p } = setup("thunder", { modi_rage: 1 }, "ash_blade");
-    assert.equal(world.useSkill(p.id, "modi_rage", null), "wrong_weapon");
     // Un Fils du tonnerre sauvegardé avec l'ancienne compétence garde le reste de son arbre.
     const jobs = { guardian: { level: MAX_JOB_LEVEL, xp: 0 }, thunder: { level: MAX_JOB_LEVEL, xp: 0 } };
     const skills = parseSkills({ base: { twohand_mastery: 1, blade_mastery: 1 }, evolution: { modi_rage: 10, thor_vigor: 10 } }, "thunder", jobs);

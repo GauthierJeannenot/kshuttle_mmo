@@ -302,8 +302,9 @@ export class GameSession {
 
   // --- Objets et attributs --------------------------------------------------------
 
-  equip(item: ItemUid): boolean {
-    return this.send({ t: "equip", item });
+  /** `offhand` (2.23) : en main gauche, pour la Lame d'ombre (`DUAL_WIELD`). */
+  equip(item: ItemUid, offhand = false): boolean {
+    return this.send({ t: "equip", item, ...(offhand ? { offhand: true as const } : {}) });
   }
 
   unequip(slot: EquipSlot): boolean {

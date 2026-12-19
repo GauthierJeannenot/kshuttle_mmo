@@ -24,8 +24,10 @@ const PARTY_RADIUS = 7;
 type Effects = SkillSource["effects"];
 
 const BOW: WeaponType[] = ["bow"];
+/** Lances à une et deux mains (Spear Mastery, Pierce, Brandish Spear… de Ragnarok). */
+const SPEARS: WeaponType[] = ["spear_1h", "spear_2h"];
 /** Armes de mêlée (tout sauf l'arc et l'instrument ; bâton et livre frappent au corps à corps comme dans Ragnarok). */
-const MELEE_WEAPONS: WeaponType[] = ["sword_1h", "spear_1h", "mace", "axe_1h", "axe_2h", "staff", "dagger", "katar", "book"];
+const MELEE_WEAPONS: WeaponType[] = ["sword_1h", "sword_2h", "spear_1h", "spear_2h", "mace", "axe_1h", "axe_2h", "staff", "dagger", "katar", "book", "knuckle"];
 const UNDEAD_DEMON: Race[] = ["undead", "demon"];
 
 /** Maîtrise d'arme : +`perLevel` ATK par niveau avec ces armes. */
@@ -84,6 +86,8 @@ function song(id: string, name: string, requires: Record<string, number>, effect
     song: true,
     range: 0,
     area: { radius: SONG_RADIUS, center: "self" },
+    // Ragnarok : les chants du Barde exigent un instrument en main (2.23, Ragnarok strict).
+    needs: { weapons: ["instrument"] },
     cooldownMs: 5000,
     afterCastMs: 1000,
     effects,
@@ -159,8 +163,9 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   },
 
   // ===== Gardien (classe de départ) ===========================================
-  mastery("blade_mastery", "Maîtrise de la lame", "guardian", 4, ["sword_1h"]), // Sword Mastery
-  mastery("twohand_mastery", "Maîtrise à deux mains", "guardian", 4, ["axe_2h"], { blade_mastery: 1 }), // Two-Hand Sword Mastery
+  // Armes des compétences reprises de Ragnarok à la lettre (choix de Gauthier du 19/12/2026, contrat 2.23).
+  mastery("blade_mastery", "Maîtrise de la lame", "guardian", 4, ["dagger", "sword_1h"]), // Sword Mastery
+  mastery("twohand_mastery", "Maîtrise à deux mains", "guardian", 4, ["sword_2h"], { blade_mastery: 1 }), // Two-Hand Sword Mastery
   passive("bear_breath", "Souffle de l'ours", "guardian", 10, (lv) => [{ kind: "regen", flat: 5 * lv, maxHpPermil: 2 * lv }]), // Increase HP Recovery
   {
     // Bash
@@ -224,7 +229,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     { kind: "stat", stat: "maxHp", amount: 200 * lv },
     { kind: "elementResist", element: "holy", pct: 5 * lv },
   ]), // Faith
-  mastery("spear_mastery", "Maîtrise de la lance", "bulwark", 4, ["spear_1h"]), // Spear Mastery
+  mastery("spear_mastery", "Maîtrise de la lance", "bulwark", 4, SPEARS), // Spear Mastery
   {
     // Auto Guard
     id: "oak_wall",
@@ -368,12 +373,12 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     requires: { spear_mastery: 10 },
     range: 0,
     cooldownMs: 1000,
-    needs: { weapons: ["spear_1h"] },
-    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 20 + lv, durationMs: 30_000 * lv, weapons: ["spear_1h"] }],
+    needs: { weapons: ["spear_2h"] },
+    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 20 + lv, durationMs: 30_000 * lv, weapons: ["spear_2h"] }],
   },
 
   // ===== Fils du tonnerre (évolution du gardien, Chevalier) ===================
-  mastery("hammer_mastery", "Maîtrise du marteau", "thunder", 4, ["mace", "axe_2h"]), // Spear Mastery (masse et hache ici)
+  mastery("hammer_mastery", "Maîtrise de la lance", "thunder", 4, SPEARS), // Spear Mastery
   {
     // Pierce
     id: "thunder_hammer",
@@ -382,6 +387,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     maxLevel: 10,
     target: "enemy",
     requires: { hammer_mastery: 1 },
+    needs: { weapons: SPEARS },
     damage: "physical",
     cooldownMs: 2000,
     effects: (lv) => [{ kind: "damage", type: "physical", pct: 100 + 10 * lv, hitsBySize: { small: 1, medium: 2, large: 3 }, hitPct: 5 * lv }],
@@ -394,6 +400,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     maxLevel: 10,
     target: "enemy",
     requires: { thunder_hammer: 5 },
+    needs: { weapons: SPEARS },
     damage: "physical",
     range: 2.5,
     area: { radius: 1, center: "target" },
@@ -408,6 +415,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     maxLevel: 5,
     target: "enemy",
     requires: { thunder_hammer: 3 },
+    needs: { weapons: SPEARS },
     damage: "physical",
     range: (lv) => 2 + lv,
     cooldownMs: 3000,
@@ -422,6 +430,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     maxLevel: 10,
     target: "enemy",
     requires: { magni_thrust: 3 },
+    needs: { weapons: SPEARS },
     damage: "physical",
     range: 2,
     area: { radius: 2, center: "self" },
@@ -430,8 +439,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "damage", type: "physical", pct: 100 + 20 * lv }],
   },
   {
-    // Two-Hand Quicken et One-Hand Quicken réunies (choix de Gauthier du 18/12/2026) : une seule compétence pour la
-    // hache à deux mains et la masse, les 10 points de l'ancienne Vigueur de Thor sont rendus.
+    // Two-Hand Quicken (épée à deux mains seulement, Ragnarok strict du 19/12/2026).
     id: "modi_rage",
     name: "Rage de Módi",
     tree: "thunder",
@@ -440,8 +448,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     requires: { twohand_mastery: 1 },
     range: 0,
     cooldownMs: 1000,
-    needs: { weapons: ["axe_2h", "mace"] },
-    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 30, durationMs: 30_000 * lv, weapons: ["axe_2h", "mace"] }],
+    needs: { weapons: ["sword_2h"] },
+    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 30, durationMs: 30_000 * lv, weapons: ["sword_2h"] }],
   },
   {
     // Auto Counter
@@ -1197,7 +1205,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   },
 
   // ===== Valkyrie (évolution du soutien, Moine) ===============================
-  mastery("valkyrie_grip", "Poigne de valkyrie", "valkyrie", 3, ["sword_1h", "spear_1h"], { draugr_bane: 10, frigg_ward: 10 }), // Iron Fists
+  mastery("valkyrie_grip", "Poigne de valkyrie", "valkyrie", 3, ["knuckle"], { draugr_bane: 10, frigg_ward: 10 }), // Iron Fists
   {
     // Summon Spirit Sphere
     id: "swan_feathers",
@@ -1361,6 +1369,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     requires: { lyre_lesson: 1 },
     range: SONG_RADIUS,
     area: { radius: SONG_RADIUS, center: "self" },
+    needs: { weapons: ["instrument"] },
     cooldownMs: 10_000,
     afterCastMs: 1000,
     effects: (lv) => [{ kind: "dot", type: "fixed", flat: 10 * (30 + 10 * lv), durationMs: 30_000 }],
@@ -1553,8 +1562,9 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
 
   // ===== Ombrelame (évolution du voleur, Assassin) ============================
   mastery("katar_mastery", "Maîtrise du katar", "shadowblade", 3, ["katar"]), // Katar Mastery
-  // Righthand/Lefthand Mastery : un seul emplacement d'arme chez nous, la main gauche devient un second coup.
-  passive("dual_wield", "Ambidextrie", "shadowblade", 5, (lv) => [{ kind: "proc", chancePct: 100, weapons: ["dagger"], extraPct: 30 + 10 * lv }]),
+  // Righthand / Lefthand Mastery (2.23) : une vraie arme en main gauche (`DUAL_WIELD`), chaque main frappe.
+  passive("dual_wield", "Maîtrise de la main droite", "shadowblade", 5, (lv) => [{ kind: "hand", hand: "right", pct: 50 + 10 * lv }]), // Righthand Mastery
+  passive("left_hand", "Maîtrise de la main gauche", "shadowblade", 5, (lv) => [{ kind: "hand", hand: "left", pct: 30 + 10 * lv }], { dual_wield: 2 }), // Lefthand Mastery
   {
     // Cloaking
     id: "cloaking",

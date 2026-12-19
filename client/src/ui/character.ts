@@ -41,7 +41,7 @@ export function derivedRows(me: SelfState): Array<[string, string, string]> {
   const d = me.derived;
   return [
     ["PV max", String(d.maxHp), "PV de base du métier × (1 + VIT / 100), plus les bonus."],
-    ["ATK", `${d.atk} + ${d.weaponAtk}`, "ATK de statut (FOR, DEX, CHA) + ATK de l'arme."],
+    ["ATK", `${d.atk} + ${d.weaponAtk}${d.offhandAtk !== undefined ? ` / ${d.offhandAtk}` : ""}`, d.offhandAtk !== undefined ? "ATK de statut (FOR, DEX, CHA) + ATK de l'arme de la main droite / de la main gauche." : "ATK de statut (FOR, DEX, CHA) + ATK de l'arme."],
     ["MATK", `${d.matkMin} ~ ${d.matkMax}`, "Dégâts magiques et soins, selon INT."],
     ["DEF", `${d.def} + ${d.defSoft}`, "DEF dure (% de réduction, équipement) + DEF douce (VIT), soustraite."],
     ["MDEF", `${d.mdef} + ${d.mdefSoft}`, "MDEF dure (%) + MDEF douce (INT, VIT)."],
