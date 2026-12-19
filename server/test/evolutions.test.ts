@@ -91,7 +91,7 @@ describe("évolutions : décisions du 18/12/2026", () => {
   });
 
   it("auto-combat : la Lame d'ombre se cache entre deux combats, pas en plein combat", () => {
-    const { world, p, monsters } = setup("shadowblade", { cloaking: 1, hide: 2 }, "fang_katar");
+    const { world, p, monsters } = setup("shadowblade", { cloaking: 1, hide: 2 }, "barrow_katar");
     p.data.autoCombat.config.skillOrder = ["cloaking"];
     for (const m of monsters) m.pos = { x: 9.5, y: 3.5 };
     world.setAutoEnabled(p.id, true);

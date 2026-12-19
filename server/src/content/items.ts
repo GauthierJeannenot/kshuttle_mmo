@@ -254,8 +254,10 @@ export const ITEMS: ItemDef[] = [
   weapon("bog_cutter", "Coutelas des tourbières", "dagger", 1, 6, 30, 63), // Cutter [3]
   weapon("rime_dirk", "Dague de givre", "dagger", 2, 12, 47, 975), // Stiletto [2]
   weapon("black_iron_dirk", "Dague de fer noir", "dagger", 3, 24, 70, 2300), // Gladius [2]
-  // Niveau requis ramené de 27 à 20 (choix du 18/12/2026) : le katar est l'arme de référence de la Lame d'ombre dès son évolution.
-  weapon("fang_katar", "Katar à crocs", "katar", 2, 20, 125, 2550), // Jur [2]
+  // Katar d'entrée (choix de Gauthier du 19/12/2026) : l'arme de référence de la Lame d'ombre dès son évolution
+  // (Ragnarok n'a pas de katar sous le niveau 33 ; chiffres sous ceux du Jur).
+  weapon("barrow_katar", "Katar des tertres", "katar", 2, 20, 105, 1600),
+  weapon("fang_katar", "Katar à crocs", "katar", 2, 27, 125, 2550), // Jur [2]
   weapon("wyrm_katar", "Katar de wyrm", "katar", 2, 30, 148, 2050), // Katar [1]
   weapon("maple_fiddle", "Vièle d'érable", "instrument", 2, 1, 50, 150), // Violin [3]
   weapon("frost_mandolin", "Mandoline de givre", "instrument", 2, 14, 80, 1300), // Mandolin [2]

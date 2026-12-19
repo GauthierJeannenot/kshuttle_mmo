@@ -70,7 +70,7 @@ export const TIER3_GEAR: GearTier = tier({
   caster: ["cairn_staff", "barrow_targe", "volva_diadem", "rime_glasses", "seidr_robe", "rime_scarf", "rime_boots", "will_o_charm", "frigg_rosary"],
   dagger: ["rime_dirk", "barrow_targe", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
   // Katar à deux mains : pas de bouclier (avant le 18/12/2026, cette famille portait par erreur une dague et un bouclier).
-  katar: ["fang_katar", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
+  katar: ["barrow_katar", "fang_katar", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
   axe: ["cairn_hatchet", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
 });
 

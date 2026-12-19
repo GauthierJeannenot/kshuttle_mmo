@@ -164,7 +164,7 @@ export const REFERENCE_BUILDS: ReferenceBuild[] = [
     ],
     skillOrder: ["cloaking", "fenrir_fangs", "shadow_bite", "viper_bite"],
     supportOrder: [],
-    gear: ["fang_katar", ...ARMOR_LIGHT],
+    gear: ["barrow_katar", "fang_katar", ...ARMOR_LIGHT],
   },
   {
     id: "vargr_a",
