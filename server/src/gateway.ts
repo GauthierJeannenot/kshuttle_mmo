@@ -644,7 +644,7 @@ export class GameServer {
         w.setAutoConfig(player.id, msg.config);
         return;
       case "equip":
-        reply("equip", w.equipItem(player.id, msg.item));
+        reply("equip", w.equipItem(player.id, msg.item, msg.offhand === true));
         return;
       case "unequip":
         reply("unequip", w.unequipItem(player.id, msg.slot));

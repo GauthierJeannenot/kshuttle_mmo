@@ -129,7 +129,7 @@ describe("objets et équipement", () => {
   });
 
   it("équiper modifie les stats ; l'objet remplacé revient dans l'inventaire ; déséquiper le range", () => {
-    const c = fresh("valkyrie");
+    const c = fresh("guardian");
     c.equipment.weapon = undefined;
     const base = computeStats(c);
     const a = createItem("ash_blade");
@@ -164,7 +164,7 @@ describe("objets et équipement", () => {
   });
 
   it("niveau requis : not_unlocked", () => {
-    const c = fresh("valkyrie");
+    const c = fresh("guardian");
     const sword = createItem("black_iron_blade");
     addItems(c, [sword]);
     assert.equal(equip(c, sword.uid), "not_unlocked");

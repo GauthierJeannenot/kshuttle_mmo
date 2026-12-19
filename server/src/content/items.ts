@@ -196,22 +196,40 @@ function gear(
   return { id, name, kind: "equipment", locations, jobs, minLevel, tier, bonus, def: def || undefined, slots, value };
 }
 
+/**
+ * Taux de chute des composants de forge par zone (Gauthier, 19/12/2026 : taux en baisse par palier, pour que les
+ * recettes restent autour de 10 à 40 unités au lieu de centaines). Multiplie la chance de la table de butin.
+ */
+export const COMPONENT_RATE_BY_ZONE: Record<1 | 2 | 3, number> = { 1: 0.25, 2: 0.2, 3: 0.15 };
+
+/** Zone d'origine de chaque composant de forge (celle du monstre qui le lâche). */
+export const COMPONENT_ZONE: Partial<Record<ItemDefId, 1 | 2 | 3>> = {};
+
+/**
+ * Composant de forge : `roValue` est la valeur de référence (prix Ragnarok ÷ 20) au taux de chute de Ragnarok ;
+ * elle est divisée par le taux de sa zone pour que le recyclage rapporte autant de ◉ par heure qu'avant.
+ */
+function component(id: ItemDefId, name: string, rarity: Rarity, roValue: number, zone: 1 | 2 | 3): MaterialDef {
+  COMPONENT_ZONE[id] = zone;
+  return { id, name, kind: "material", rarity, value: Math.round(roValue / COMPONENT_RATE_BY_ZONE[zone]) };
+}
+
 export const ITEMS: ItemDef[] = [
   // --- Composants de forge (butin des monstres) ---------------------------
-  { id: "glowmoss_tuft", name: "Touffe de mousse-lueur", kind: "material", rarity: "common", value: 2 },
-  { id: "root_dew", name: "Rosée des racines", kind: "material", rarity: "uncommon", value: 10 },
-  { id: "rime_tusk", name: "Défense givrée", kind: "material", rarity: "common", value: 2 },
-  { id: "frosted_hide", name: "Cuir givré", kind: "material", rarity: "common", value: 2 },
-  { id: "iron_fang", name: "Croc de fer", kind: "material", rarity: "common", value: 3 },
-  { id: "dusk_pelt", name: "Fourrure crépusculaire", kind: "material", rarity: "uncommon", value: 12 },
-  { id: "bog_glimmer", name: "Lueur de tourbière", kind: "material", rarity: "common", value: 4 },
-  { id: "cairn_stone", name: "Pierre de cairn", kind: "material", rarity: "common", value: 4 },
-  { id: "barrow_dust", name: "Poussière de tertre", kind: "material", rarity: "uncommon", value: 20 },
-  { id: "rime_shard", name: "Éclat de givre éternel", kind: "material", rarity: "common", value: 5 },
-  { id: "black_iron", name: "Fer noir", kind: "material", rarity: "common", value: 6 },
-  { id: "troll_hide", name: "Peau de troll", kind: "material", rarity: "common", value: 6 },
-  { id: "wyrm_scale", name: "Écaille de wyrm", kind: "material", rarity: "common", value: 7 },
-  { id: "ember_heart", name: "Cœur de braise", kind: "material", rarity: "uncommon", value: 30 },
+  component("glowmoss_tuft", "Touffe de mousse-lueur", "common", 2, 1),
+  component("root_dew", "Rosée des racines", "uncommon", 10, 1),
+  component("rime_tusk", "Défense givrée", "common", 2, 1),
+  component("frosted_hide", "Cuir givré", "common", 2, 1),
+  component("iron_fang", "Croc de fer", "common", 3, 1),
+  component("dusk_pelt", "Fourrure crépusculaire", "uncommon", 12, 1),
+  component("bog_glimmer", "Lueur de tourbière", "common", 4, 2),
+  component("cairn_stone", "Pierre de cairn", "common", 4, 2),
+  component("barrow_dust", "Poussière de tertre", "uncommon", 20, 2),
+  component("rime_shard", "Éclat de givre éternel", "common", 5, 2),
+  component("black_iron", "Fer noir", "common", 6, 3),
+  component("troll_hide", "Peau de troll", "common", 6, 3),
+  component("wyrm_scale", "Écaille de wyrm", "common", 7, 3),
+  component("ember_heart", "Cœur de braise", "uncommon", 30, 3),
   // Pierres élémentaires de la forge (modèles : Flame Heart, Mystic Frozen, Great Nature, Rough Wind).
   { id: "ember_stone", name: "Pierre de Muspell", kind: "material", rarity: "rare", value: 150 },
   { id: "rime_stone", name: "Pierre de Niflheim", kind: "material", rarity: "rare", value: 150 },
@@ -270,6 +288,16 @@ export const ITEMS: ItemDef[] = [
   weapon("hand_axe", "Hache de main", "axe_1h", 1, 1, 38, 25), // Axe [3]
   weapon("cairn_hatchet", "Hachette des cairns", "axe_1h", 2, 12, 75, 1200), // Orcish Axe [2]
   weapon("dvergr_cleaver", "Couperet de dvergr", "axe_1h", 3, 24, 90, 2000), // Cleaver [1]
+  // Contrat 2.23 : épées et lances à deux mains, gantelets (chiffres de Ragnarok pre-renewal, prix ÷ 20).
+  weapon("ash_greatsword", "Grande lame de frêne", "sword_2h", 1, 1, 60, 100), // Katana [3]
+  weapon("barrow_greatsword", "Espadon du tertre", "sword_2h", 2, 18, 115, 1125), // Bastard Sword [2]
+  weapon("black_iron_greatsword", "Espadon de fer noir", "sword_2h", 3, 27, 160, 3000), // Two-Handed Sword [1]
+  weapon("rime_guisarme", "Guisarme de givre", "spear_2h", 2, 14, 84, 650), // Guisarme [2]
+  weapon("moor_partisan", "Pertuisane de la lande", "spear_2h", 2, 18, 124, 1350), // Partizan [2]
+  weapon("dvergr_halberd", "Hallebarde de dvergr", "spear_2h", 3, 27, 165, 2700), // Halberd [1]
+  weapon("wolf_claws", "Griffes de loup", "knuckle", 1, 1, 30, 400), // Waghnakh [3]
+  weapon("iron_knuckles", "Poings de fer", "knuckle", 2, 12, 65, 1600), // Hora [2]
+  weapon("troll_fists", "Poings de troll", "knuckle", 3, 24, 115, 2650), // Fist [1]
 
   // --- Armures (DEF dure, MDEF, bonus ; emplacements de la version rare) ------
   gear("linen_tunic", "Tunique de lin", ["armor"], 1, 1, ALL, 1, 0), // Cotton Shirt

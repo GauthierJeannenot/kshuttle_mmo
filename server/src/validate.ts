@@ -317,7 +317,8 @@ export function parseClientMessage(raw: string): ParseResult {
 
     case "equip": {
       if (!isId(data.item)) return fail("item invalide");
-      return { ok: true, msg: { t: "equip", item: data.item } };
+      if (data.offhand !== undefined && data.offhand !== true) return fail("offhand invalide");
+      return { ok: true, msg: { t: "equip", item: data.item, ...(data.offhand === true ? { offhand: true as const } : {}) } };
     }
 
     case "unequip": {

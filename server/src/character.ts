@@ -28,7 +28,7 @@ import type {
   Vec2,
   VendingSale,
 } from "../../shared/protocol.ts";
-import { AUTO_SKILL_SLOTS, BONUS_HOUR, BUILD_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, jobXpToNext, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
+import { AUTO_SKILL_SLOTS, BONUS_HOUR, BUILD_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, DUAL_WIELD, EQUIP_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, jobXpToNext, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
@@ -37,6 +37,7 @@ import { requirementsMet, SKILLS_BY_ID, spentPoints, treeOf, treePoints, type Pa
 import {
   baseAttributes,
   computePlayerStats,
+  weaponFits,
   jobBonus,
   raiseAttribute as raise,
   unspentPoints,
@@ -295,15 +296,19 @@ export function computeStats(
 ): PlayerStats {
   const bonus: StatBonus = {};
   let weaponAtk = 0;
+  let offhandAtk = 0;
+  const offhand = offhandWeapon(c);
   for (const item of wornItems(c)) {
     const total = item.equip?.total;
     if (!total) continue;
     if (item.equip?.weapon) {
       const { atk, ...rest } = total;
-      weaponAtk += atk ?? 0;
       // Classement des forgerons (2.16) : arme d'un forgeron classé.
       const crafter = item.equip.weapon.crafter;
-      if (crafter && rankedSmiths.has(crafter)) weaponAtk += FORGE_RANKING.atkBonus;
+      const itemAtk = (atk ?? 0) + (crafter && rankedSmiths.has(crafter) ? FORGE_RANKING.atkBonus : 0);
+      // Arme de la main gauche (2.23) : ATK à part, elle frappe à son propre coup.
+      if (item === offhand) offhandAtk += itemAtk;
+      else weaponAtk += itemAtk;
       addBonus(bonus, rest);
     } else {
       addBonus(bonus, total);
@@ -312,7 +317,7 @@ export function computeStats(
   addBonus(bonus, jobBonus(c.job, jobLevel(c, c.job)));
   const weaponType = c.equipment.weapon?.equip?.weapon?.type;
   for (const p of passivesOf(c)) {
-    if (p.kind === "stat" && (!p.weapons || (weaponType && p.weapons.includes(weaponType)))) addBonus(bonus, { [p.stat]: p.amount });
+    if (p.kind === "stat" && weaponFits(p.weapons, weaponType)) addBonus(bonus, { [p.stat]: p.amount });
   }
   addBonus(bonus, extra);
   return computePlayerStats({
@@ -322,13 +327,20 @@ export function computeStats(
     bonus,
     weapon: c.equipment.weapon?.equip?.weapon?.type,
     weaponAtk,
+    ...(offhand ? { offhand: offhand.equip!.weapon!.type, offhandAtk } : {}),
     modifiers,
   });
 }
 
+/** Arme portée en main gauche (2.23, `DUAL_WIELD`), dans l'emplacement du bouclier. */
+export function offhandWeapon(c: Pick<CharacterData, "equipment">): ItemInstance | undefined {
+  const item = c.equipment.shield;
+  return item?.equip?.weapon ? item : undefined;
+}
+
 /** Niveau d'arme portée (1 par défaut) et ATK aléatoire de sur-raffinage (0 à `max` par niveau au-delà du sûr). */
-export function weaponRefineInfo(c: Pick<CharacterData, "equipment">): { level: number; overLevels: number; overMax: number } {
-  const item = c.equipment.weapon;
+export function weaponRefineInfo(c: Pick<CharacterData, "equipment">, hand: "right" | "left" = "right"): { level: number; overLevels: number; overMax: number } {
+  const item = hand === "left" ? offhandWeapon(c) : c.equipment.weapon;
   const def = item ? equipmentDef(item.def) : undefined;
   if (!item || !def?.weapon) return { level: 1, overLevels: 0, overMax: 0 };
   const over = overRefine(def, item.equip?.refine ?? 0);
@@ -598,7 +610,7 @@ export function canWear(c: Pick<CharacterData, "job" | "level">, item: ItemInsta
  * Équipe dans la classe active un objet de l'inventaire ou de la garde-robe (porté par une autre classe).
  * Les objets déjà portés aux emplacements visés (et le bouclier, pour une arme à deux mains) sont rangés (`stow`).
  */
-export function equip(c: CharacterData, uid: string): EquipResult {
+export function equip(c: CharacterData, uid: string, offhand = false): EquipResult {
   let source = c.inventory;
   let idx = source.findIndex((i) => i.uid === uid);
   if (idx < 0) {
@@ -607,12 +619,14 @@ export function equip(c: CharacterData, uid: string): EquipResult {
   }
   const item = source[idx];
   if (!item || item.kind !== "equipment") return "invalid_item";
-  const slots = targetSlots(c, item);
+  const slots = offhand ? (["shield"] as EquipSlot[]) : targetSlots(c, item);
   if (!slots) return "invalid_item";
   const allowed = canWear(c, item);
   if (allowed !== "ok") return allowed;
+  // Main gauche (2.23) : une arme de `DUAL_WIELD`, avec une arme à une main en main droite.
+  if (offhand && (!slotFits(item, "shield", c.job) || !c.equipment.weapon)) return "invalid_item";
   const type = item.equip?.weapon?.type;
-  const twoHanded = !!type && TWO_HANDED.includes(type);
+  const twoHanded = !offhand && !!type && TWO_HANDED.includes(type);
   if (slots.includes("shield") && twoHandedWeapon(c)) return "invalid_item";
   const displacedSlots: EquipSlot[] = twoHanded ? [...slots, "shield"] : slots;
   const displaced: ItemInstance[] = [];
@@ -638,9 +652,15 @@ export function equip(c: CharacterData, uid: string): EquipResult {
 export function unequip(c: CharacterData, slot: EquipSlot): EquipResult {
   const item = c.equipment[slot];
   if (!item) return "invalid_item";
-  if (wornByInactive(c, item.uid).length === 0 && c.inventory.length >= inventorySlotsOf(c)) return "inventory_full";
-  for (const s of EQUIP_SLOTS) if (c.equipment[s]?.uid === item.uid) delete c.equipment[s];
-  stow(c, item);
+  // Sans arme en main droite, l'arme de la main gauche part aussi (2.23).
+  const left = slot === "weapon" ? offhandWeapon(c) : undefined;
+  const leaving = left ? [item, left] : [item];
+  const toInventory = leaving.filter((i) => wornByInactive(c, i.uid).length === 0).length;
+  if (toInventory > inventorySlotsOf(c) - c.inventory.length) return "inventory_full";
+  for (const it of leaving) {
+    for (const s of EQUIP_SLOTS) if (c.equipment[s]?.uid === it.uid) delete c.equipment[s];
+    stow(c, it);
+  }
   return "ok";
 }
 
@@ -695,7 +715,7 @@ function loadBuild(c: CharacterData, slot: number, pool: Map<string, ItemInstanc
   for (const s of EQUIP_SLOTS) {
     const uid = preset.equipment[s];
     const item = uid ? pool.get(uid) : undefined;
-    if (!item || !slotFits(item, s) || canWear(c, item) !== "ok") continue;
+    if (!item || !slotFits(item, s, c.job) || canWear(c, item) !== "ok") continue;
     c.equipment[s] = item;
   }
   for (const item of Object.values(c.equipment)) if (item) pool.delete(item.uid);
@@ -747,7 +767,7 @@ export function evolve(c: CharacterData, job: Evolution): EvolveResult {
     for (const s of EQUIP_SLOTS) {
       const uid = preset.equipment[s];
       const item = uid ? pool.get(uid) : undefined;
-      if (!item || !slotFits(item, s) || canWear(c, item) !== "ok") delete preset.equipment[s];
+      if (!item || !slotFits(item, s, c.job) || canWear(c, item) !== "ok") delete preset.equipment[s];
     }
   }
   loadBuild(c, c.build, pool);
@@ -857,8 +877,11 @@ export function activeBase(c: Pick<CharacterData, "job">): BaseClass {
 }
 
 /** L'objet peut-il occuper cet emplacement ? */
-export function slotFits(item: ItemInstance, slot: EquipSlot): boolean {
+export function slotFits(item: ItemInstance, slot: EquipSlot, job?: Job): boolean {
   const locs = item.equip?.locations ?? [];
+  // Arme en main gauche (2.23) : emplacement du bouclier, pour les classes et armes de `DUAL_WIELD`.
+  const type = item.equip?.weapon?.type;
+  if (slot === "shield" && type) return !!job && DUAL_WIELD.jobs.includes(job) && DUAL_WIELD.weapons.includes(type);
   if (slot === "accessory_1" || slot === "accessory_2") return locs.includes("accessory");
   return locs.includes(slot);
 }
@@ -871,14 +894,15 @@ export function dropUnwearable(c: CharacterData): number {
   let n = 0;
   for (const item of wornItems(c)) {
     const slots = EQUIP_SLOTS.filter((s) => c.equipment[s]?.uid === item.uid);
-    if (canWear(c, item) === "ok" && slots.every((s) => slotFits(item, s))) continue;
+    if (canWear(c, item) === "ok" && slots.every((s) => slotFits(item, s, c.job))) continue;
     for (const s of slots) delete c.equipment[s];
     n++;
     if (wornByInactive(c, item.uid).length > 0) c.wardrobe.push(item);
     else if (c.inventory.length < inventorySlotsOf(c)) c.inventory.push(item);
     else c.storage.push(item);
   }
-  if (c.equipment.shield && twoHandedWeapon(c)) {
+  // Bouclier ou arme de main gauche avec une arme à deux mains, ou arme de main gauche sans arme en main droite.
+  if (c.equipment.shield && (twoHandedWeapon(c) || (offhandWeapon(c) && !c.equipment.weapon))) {
     const shield = c.equipment.shield;
     delete c.equipment.shield;
     n++;

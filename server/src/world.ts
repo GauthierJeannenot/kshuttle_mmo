@@ -112,6 +112,7 @@ import {
   destroyOwnedItem,
   equipState,
   weaponRefineInfo,
+  offhandWeapon,
   wornItems,
   normalizeBars,
   newItemUid,
@@ -191,7 +192,7 @@ import {
   type Defender,
   type PhysicalAttacker,
 } from "./combat/damage.ts";
-import type { PlayerStats, StatBonus, StatModifier } from "./combat/stats.ts";
+import { weaponFits, type PlayerStats, type StatBonus, type StatModifier } from "./combat/stats.ts";
 import type { WeaponType } from "../../shared/protocol.ts";
 import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
@@ -346,6 +347,8 @@ interface PassiveSet {
   craftPct: { weapon: number; armor: number; potion: number };
   skillBoost: Map<SkillId, { pct: number; hitPct: number }>;
   lowHp: Array<Extract<PassiveEffect, { kind: "lowHp" }>>;
+  /** Deux armes (2.23) : dégâts de chaque main à l'attaque normale, en %. */
+  hand: { right: number; left: number };
 }
 
 /** État actif (contrat 2.12) : fin et prochaine perte de PV (temps de simulation, s), responsable. */
@@ -609,6 +612,8 @@ export class World {
    * tirages du combat (les simulations d'équilibrage à graine fixe restent identiques). Graine fixe si `rng` l'est.
    */
   private readonly weaponDropRng: () => number;
+  /** Écart entre les taux de butin réglés et ceux de Ragnarok (19/12/2026), sur un flux à part : voir `rollLoot`. */
+  private readonly lootRng: () => number;
   private readonly now: () => number;
   private nextMonsterId = 1;
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
@@ -623,7 +628,12 @@ export class World {
     if (options.rng) {
       let seed = 0x9e3779b9;
       this.weaponDropRng = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0), seed / 4294967296);
-    } else this.weaponDropRng = Math.random;
+      let lootSeed = 0x85ebca6b;
+      this.lootRng = () => ((lootSeed = (Math.imul(lootSeed, 1664525) + 1013904223) >>> 0), lootSeed / 4294967296);
+    } else {
+      this.weaponDropRng = Math.random;
+      this.lootRng = Math.random;
+    }
     this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
     this.log = options.log ?? (() => {});
@@ -1252,10 +1262,10 @@ export class World {
     return "ok";
   }
 
-  equipItem(playerId: EntityId, uid: string): SkillResult {
+  equipItem(playerId: EntityId, uid: string, offhand = false): SkillResult {
     const p = this.players.get(playerId);
     if (!p) return "invalid_item";
-    const result = equip(p.data, uid);
+    const result = equip(p.data, uid, offhand);
     if (result !== "ok") return result;
     this.refreshStats(p);
     p.inventoryDirty = true;
@@ -2503,7 +2513,7 @@ export class World {
     const weapon = p.data.equipment.weapon?.equip?.weapon?.type;
     const buffs: StatBonus = {};
     for (const b of p.buffs) {
-      if (!b.stat || (b.weapons && (!weapon || !b.weapons.includes(weapon)))) continue;
+      if (!b.stat || !weaponFits(b.weapons, weapon)) continue;
       // Insensible aux ralentissements (âme) : les renforts négatifs de vitesse ne comptent pas.
       if (p.souls.slowImmune && b.amount < 0 && (b.stat === "aspdPct" || b.stat === "moveSpeedPct")) continue;
       addBonus(buffs, { [b.stat]: b.amount });
@@ -2609,7 +2619,7 @@ export class World {
   private needsMet(p: Player, skill: SkillDef, def: SkillLevelDef): SkillResult {
     const n = def.needs;
     const weapon = p.data.equipment.weapon?.equip?.weapon?.type;
-    if (n.weapons && (!weapon || !n.weapons.includes(weapon))) return "wrong_weapon";
+    if (n.weapons && !weaponFits(n.weapons, weapon)) return "wrong_weapon";
     if (n.shield && !p.data.equipment.shield) return "wrong_weapon";
     if (n.hidden && !this.isHidden(p)) return "conditions";
     if (n.spheres === "all" && p.spheres < 1) return "conditions";
@@ -2713,17 +2723,18 @@ export class World {
     p.selfDirty = true;
   }
 
-  /** Attaquant physique : un joueur, d'après ses stats. */
-  private playerAttacker(p: Player): PhysicalAttacker {
+  /** Attaquant physique : un joueur, d'après ses stats (`left` : son arme de main gauche, 2.23). */
+  private playerAttacker(p: Player, hand: "right" | "left" = "right"): PhysicalAttacker {
     const d = p.stats.derived;
     // Sur-raffinage (Ragnarok) : 0 à `overBonusMax` d'ATK d'arme en plus par niveau au-delà du sûr, à chaque coup.
-    const w = weaponRefineInfo(p.data);
+    const w = weaponRefineInfo(p.data, hand);
     let over = 0;
     for (let i = 0; i < w.overLevels; i++) over += roll(this.rng, 0, w.overMax);
+    const weaponAtk = hand === "left" ? (d.offhandAtk ?? 0) : d.weaponAtk;
     return {
       kind: "player",
       atk: d.atk,
-      weaponAtk: d.weaponAtk + (d.weaponAtk > 0 ? over : 0),
+      weaponAtk: weaponAtk + (weaponAtk > 0 ? over : 0),
       weaponLevel: w.level,
       ranged: p.stats.weapon === "bow",
       dex: p.stats.attributes.dex,
@@ -2776,10 +2787,11 @@ export class World {
   }
 
   /** Élément d'une frappe physique du joueur : renfort d'élément, sinon élément forgé de l'arme, sinon neutre. */
-  private weaponElement(p: Player): Element {
+  private weaponElement(p: Player, hand: "right" | "left" = "right"): Element {
     let endow: Buff | undefined;
     for (const b of p.buffs) if (b.flag === "endow" && b.until > this.time && (!endow || b.until > endow.until)) endow = b;
-    return endow?.element ?? p.data.equipment.weapon?.equip?.weapon?.element ?? "neutral";
+    const item = hand === "left" ? offhandWeapon(p.data) : p.data.equipment.weapon;
+    return endow?.element ?? item?.equip?.weapon?.element ?? "neutral";
   }
 
   /**
@@ -2798,9 +2810,10 @@ export class World {
   }
 
   /** Modificateur de taille d'une frappe physique de joueur (type d'arme contre taille du monstre), en %. */
-  private sizePctOn(m: Monster, p: Player): number {
+  private sizePctOn(m: Monster, p: Player, hand: "right" | "left" = "right"): number {
     if (this.hasFlag(p, "no_size_penalty")) return 100;
-    return SIZE_MODIFIER[p.stats.weapon ?? "fist"][m.type.size];
+    const type = hand === "left" ? (p.stats.offhand ?? "fist") : (p.stats.weapon ?? "fist");
+    return SIZE_MODIFIER[type][m.type.size];
   }
 
   /** Garde de monstre active : bloque une part des frappes physiques (comptées comme ratées). */
@@ -3224,7 +3237,7 @@ export class World {
    */
   private basicAttack(p: Player, m: Monster, opts: { forceCrit?: boolean } = {}): void {
     const weapon = p.data.equipment.weapon?.equip?.weapon?.type;
-    const fits = (ws?: WeaponType[]) => !ws || (!!weapon && ws.includes(weapon));
+    const fits = (ws?: WeaponType[]) => weaponFits(ws, weapon);
     let hits = 1;
     let pct = 100;
     let element: Element | undefined;
@@ -3245,7 +3258,11 @@ export class World {
         break;
       }
     }
-    for (let i = 0; i < hits && m.respawnAt === null && m.hp > 0; i++) this.basicHit(p, m, pct, element, opts.forceCrit && i === 0);
+    // Deux armes (2.23, Ragnarok) : la main droite frappe à `hand.right` %, puis la main gauche à `hand.left` %.
+    const dual = !!p.stats.offhand;
+    const rightPct = dual ? Math.floor((pct * p.passives.hand.right) / 100) : pct;
+    for (let i = 0; i < hits && m.respawnAt === null && m.hp > 0; i++) this.basicHit(p, m, rightPct, element, opts.forceCrit && i === 0);
+    if (dual && m.respawnAt === null && m.hp > 0) this.basicHit(p, m, p.passives.hand.left, element, false, "left");
     // Second coup (Ambidextrie) et autres déclenchements.
     for (const proc of p.passives.procs) {
       if (m.respawnAt !== null || m.hp <= 0) break;
@@ -3286,14 +3303,14 @@ export class World {
   }
 
   /** Un coup d'attaque normale (peut rater, être critique). */
-  private basicHit(p: Player, m: Monster, pct: number, element: Element | undefined, forceCrit = false): void {
-    const multiplier = this.elementPctOn(m, p, element ?? this.weaponElement(p));
+  private basicHit(p: Player, m: Monster, pct: number, element: Element | undefined, forceCrit = false, hand: "right" | "left" = "right"): void {
+    const multiplier = this.elementPctOn(m, p, element ?? this.weaponElement(p, hand));
     const out = this.guardBlocks(m)
       ? ({ result: "miss", perfect: false } as const)
       : physicalAttack(
-          this.playerAttacker(p),
+          this.playerAttacker(p, hand),
           this.monsterDefender(m),
-          { ratioPct: pct, basic: true, forceCrit, sizePct: this.sizePctOn(m, p), multiplierPct: multiplier },
+          { ratioPct: pct, basic: true, forceCrit, sizePct: this.sizePctOn(m, p, hand), multiplierPct: multiplier },
           this.rng,
         );
     if (out.result === "miss") {
@@ -4688,25 +4705,50 @@ export class World {
 
   /**
    * Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss). `bonus` (heure de bonus, 2.25) multiplie
-   * les chances des composants et des âmes (pas de l'équipement), plafonnées à 100 %.
+   * les chances des composants et des âmes (pas de l'équipement), plafonnées à 100 % : un échec peut devenir un
+   * succès sur `lootRng`, sans décaler le flux du combat.
+   *
+   * Une entrée réglée le 19/12/2026 (`roChance`) consomme sur le flux du combat les mêmes tirages qu'avec sa chance de
+   * Ragnarok (tirage, puis quantité ou objet si ce tirage passait) : à taux baissé, le même tirage décide avec la chance
+   * réglée ; à taux relevé, un échec devient un succès sur `lootRng`. Changer ces taux ne décale donc pas le combat des
+   * simulations d'équilibrage à graine fixe.
    */
   rollLoot(type: MonsterTypeId, mvp = false, bonus = 1): ItemInstance[] {
     const out: ItemInstance[] = [];
     for (const entry of (mvp ? MVP_LOOT_TABLES : LOOT_TABLES)[type] ?? []) {
-      const kind = entry.item ? ITEMS_BY_ID.get(entry.item)?.kind : undefined;
-      const chance = bonus !== 1 && !entry.slotted && (kind === "material" || kind === "soul") ? Math.min(1, entry.chance * bonus) : entry.chance;
-      if ((entry.weaponDrop ? this.weaponDropRng : this.rng)() >= chance) continue;
+      let rng = entry.weaponDrop ? this.weaponDropRng : this.rng;
+      const base = entry.roChance ?? entry.chance;
+      const roll = rng();
+      const mainHit = roll < base;
+      let hit = mainHit;
+      if (entry.roChance !== undefined) {
+        if (entry.chance <= base) hit = roll < entry.chance;
+        else if (!mainHit) {
+          hit = this.lootRng() < (entry.chance - base) / (1 - base);
+          // Succès ajouté : ses tirages (quantité, objet) passent par le flux à part.
+          rng = this.lootRng;
+        }
+      }
+      if (!hit && bonus > 1 && !entry.slotted && entry.chance < 1) {
+        const kind = entry.item ? ITEMS_BY_ID.get(entry.item)?.kind : undefined;
+        if ((kind === "material" || kind === "soul") && this.lootRng() < (Math.min(1, entry.chance * bonus) - entry.chance) / (1 - entry.chance)) {
+          hit = true;
+          if (!mainHit) rng = this.lootRng;
+        }
+      }
+      if (!mainHit && !hit) continue;
       if (entry.slottedFromZone !== undefined) {
-        const pool = slottedEquipmentOfZone(entry.slottedFromZone);
-        const def = pool[Math.floor(this.rng() * pool.length)];
-        if (def) out.push(createItem(def.id, { slotted: true }));
+        const max = entry.slottedMaxLevel;
+        const pool = slottedEquipmentOfZone(entry.slottedFromZone).filter((d) => max === undefined || d.minLevel <= max);
+        const def = pool[Math.floor(rng() * pool.length)];
+        if (def && hit) out.push(createItem(def.id, { slotted: true }));
         continue;
       }
       if (!entry.item) continue;
       const min = entry.min ?? 1;
       const max = entry.max ?? min;
-      const quantity = min + Math.floor(this.rng() * (max - min + 1));
-      out.push(createItem(entry.item, { quantity, slotted: entry.slotted ?? false }));
+      const quantity = min + Math.floor(rng() * (max - min + 1));
+      if (hit) out.push(createItem(entry.item, { quantity, slotted: entry.slotted ?? false }));
     }
     return out;
   }
@@ -5625,6 +5667,7 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
     craftPct: { weapon: 0, armor: 0, potion: 0 },
     skillBoost: new Map(),
     lowHp: [],
+    hand: { right: 50, left: 30 },
   };
   const add = (into: Partial<Record<string, number>>, keys: readonly string[], v: number) => {
     for (const k of keys) into[k] = (into[k] ?? 0) + v;
@@ -5689,6 +5732,9 @@ function passiveSet(all: PassiveEffect[]): PassiveSet {
         break;
       case "lowHp":
         out.lowHp.push(e);
+        break;
+      case "hand":
+        out.hand[e.hand] = Math.max(out.hand[e.hand], e.pct);
         break;
       case "stat":
       case "cart":
