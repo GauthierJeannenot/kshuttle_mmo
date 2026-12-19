@@ -23,7 +23,7 @@ import {
   type StatusAilment,
 } from "../../shared/protocol.ts";
 import { ITEMS_BY_ID, equipmentDef, type EquipmentDef, type SoulDef } from "./content/items.ts";
-import { baseMaterials, type RecipeDef } from "./content/recipes.ts";
+import { affixMaterialQuantity, baseMaterials, type RecipeDef } from "./content/recipes.ts";
 
 export type Rng = () => number;
 
@@ -89,11 +89,11 @@ export function totalBonus(def: EquipmentDef, state: EquipState): Partial<Record
   return total;
 }
 
-/** Composant principal de l'objet et coût de « Forger un affixe » : `20 × palier²` ◉ et 2 du premier composant. */
+/** Coût de « Forger les affixes » : `20 × palier²` ◉ et une heure de chasse du premier composant de la recette. */
 export function affixCost(def: EquipmentDef): EquipInfo["affixCost"] {
   const main = baseMaterials(def)[0]!;
   const mainDef = ITEMS_BY_ID.get(main.item);
-  return { currency: 20 * def.tier * def.tier, materials: [{ item: main.item, name: mainDef?.name ?? main.item, quantity: 2 }] };
+  return { currency: 20 * def.tier * def.tier, materials: [{ item: main.item, name: mainDef?.name ?? main.item, quantity: affixMaterialQuantity(main.item) }] };
 }
 
 /** Rareté d'un équipement : celle de son meilleur affixe. */

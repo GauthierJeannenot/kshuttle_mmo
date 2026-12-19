@@ -8,6 +8,7 @@
 
 import { FORGE_ELEMENT_STONES, type ItemDefId } from "../../../shared/protocol.ts";
 import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
+import { AFFIX_FARM_MINUTES, componentSource, farmMinutes, craftFarmMinutes } from "./loot.ts";
 
 export interface RecipeDef {
   id: string;
@@ -52,15 +53,19 @@ export function itemFamily(def: EquipmentDef): Family {
 }
 
 /**
- * Multiplicateur des composants (choix de Gauthier du 18/12/2026) : mesuré au bot, un archer réunissait les
- * composants de son équipement en 10 à 15 min alors qu'une zone dure 1 à 2 h ; ×3 le ramène à environ la moitié
- * du temps passé dans la zone. Les taux de butin ne changent pas ; les composants de boss non plus.
+ * Composants d'une recette ordinaire pour cet objet (Gauthier, 19/12/2026) : les proportions de sa famille et de
+ * son palier, multipliées pour que leur chasse dure `craftFarmMinutes` (remplace le ×3 du 18/12).
  */
-export const RECIPE_MATERIAL_FACTOR = 3;
-
-/** Composants d'une recette ordinaire pour cet objet. */
 export function baseMaterials(def: EquipmentDef): Array<{ item: ItemDefId; quantity: number }> {
-  return MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity: quantity * RECIPE_MATERIAL_FACTOR }));
+  const base = MATERIALS[itemFamily(def)][def.tier].map(([item, quantity]) => ({ item, quantity }));
+  const k = craftFarmMinutes(def) / farmMinutes(base);
+  return base.map((m) => ({ ...m, quantity: Math.max(m.quantity, Math.round(m.quantity * k)) }));
+}
+
+/** Quantité du composant principal pour « Forger les affixes » : `AFFIX_FARM_MINUTES` de chasse ciblée. */
+export function affixMaterialQuantity(item: ItemDefId): number {
+  const src = componentSource(item);
+  return src ? Math.max(2, Math.round((src.perHour * AFFIX_FARM_MINUTES) / 60)) : 2;
 }
 
 function recipesFor(def: EquipmentDef): RecipeDef[] {

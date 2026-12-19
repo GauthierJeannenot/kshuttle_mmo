@@ -423,11 +423,14 @@ export function runBot(role: Job, minutes: number, seedOrOptions: number | BotOp
       if (ev.kind === "death" && ev.target !== p.id) run.kills++;
     }
     for (const o of world.drainOutbox()) if ("items" in o.msg) run.loot += o.msg.items.length;
-    // Équipe tout objet trouvé qui vaut mieux que l'objet porté (simplification).
+    // Équipe tout objet trouvé qui vaut mieux que l'objet porté (simplification) ; une arme seulement si elle est
+    // du même type que l'arme portée, car les compétences du bot en dépendent (armes en butin, 19/12/2026).
     for (const item of [...p.data.inventory]) {
       const loc = item.equip?.locations[0];
       const slot = loc === "accessory" ? "accessory_1" : loc;
-      if (item.kind === "equipment" && slot && itemScore(item) > itemScore(p.data.equipment[slot])) world.equipItem(p.id, item.uid);
+      const worn = slot ? p.data.equipment[slot] : undefined;
+      if (item.equip?.weapon && worn?.equip?.weapon && item.equip.weapon.type !== worn.equip.weapon.type) continue;
+      if (item.kind === "equipment" && slot && itemScore(item) > itemScore(worn)) world.equipItem(p.id, item.uid);
     }
     if (p.data.level >= stopAt && run.levelTimes.has(stopAt)) break;
   }
