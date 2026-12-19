@@ -170,6 +170,7 @@ import {
   type SkillEffect,
   type SkillLevelDef,
   jobTempo,
+  JOB_ATTACK_TEMPO,
 } from "./content/skills.ts";
 import {
   fleeUnderPressure,
@@ -2631,7 +2632,7 @@ export class World {
     if (!proc) {
       // Attaque normale : recharge = délai d'ASPD, sans délai après lancer.
       if (skill.basic) {
-        p.cooldowns.set(skill.id, this.time + p.stats.derived.attackDelayMs / 1000);
+        p.cooldowns.set(skill.id, this.time + (p.stats.derived.attackDelayMs * (JOB_ATTACK_TEMPO[p.data.job] ?? 1)) / 1000);
       } else {
         p.cooldowns.set(skill.id, this.time + (def.cooldownMs * jobTempo(p.data.job, skill)) / 1000);
         const delay = (def.afterCastMs * (100 - p.stats.derived.delayPct)) / 100;
@@ -2909,7 +2910,8 @@ export class World {
     if (e.stat) buff.stat = e.stat;
     if (e.flag) buff.flag = e.flag;
     if (e.element) buff.element = e.element;
-    if (e.weapons) buff.weapons = e.weapons;
+    const weapons = a !== p && e.partyWeapons ? e.partyWeapons : e.weapons;
+    if (weapons) buff.weapons = weapons;
     if (skill.song) buff.song = true;
     a.buffs.push(buff);
     if (e.flag === "poison_react") a.poisonReactLeft = amount;
@@ -4399,10 +4401,10 @@ export class World {
   /**
    * Cible d'une compétence de soutien pour l'auto-combat, ou `null` s'il n'y a rien d'utile à faire maintenant.
    * Soins sous le seuil ; renforts en combat s'ils manquent (sur soi, ou un membre du groupe pour les renforts
-   * d'allié) ; plumes qui manquent ; compagnon absent ; relève d'un membre mort ; cachette seulement si une autre
-   * compétence de l'ordre en a besoin.
+   * d'allié) ; plumes qui manquent ; compagnon absent ; relève d'un membre mort ; cachette en combat si une autre
+   * compétence de l'ordre en a besoin, et entre deux combats pour une cachette où l'on bouge (Pas d'ombre).
    */
-  private supportTarget(p: Player, skill: SkillDef, def: SkillLevelDef, order: SkillDef[], inCombat: boolean): Player | null {
+  private supportTarget(p: Player, skill: SkillDef, def: SkillLevelDef, order: SkillDef[], inCombat: boolean, target: Monster | null = null): Player | null {
     const kinds = new Set(def.effects.map((e) => e.kind));
     const range = this.rangeOf(p, skill, this.levelOf(p, skill));
     const party = (this.partyOf(p.id) ?? [p.id]).map((id) => this.players.get(id)).filter((a): a is Player => !!a);
@@ -4417,15 +4419,26 @@ export class World {
     }
     if (kinds.has("spheres")) {
       const max = def.effects.find((e) => e.kind === "spheres")!;
-      return max.kind === "spheres" && p.spheres < max.max ? p : null;
+      // En combat, seulement quand il n'en reste plus (chaque plume coûte une incantation) ; entre deux combats, jusqu'au plein.
+      return max.kind === "spheres" && p.spheres < max.max && (!inCombat || p.spheres === 0) ? p : null;
     }
     if (kinds.has("summon")) {
       const e = def.effects.find((x) => x.kind === "summon")!;
       return e.kind === "summon" && ![...this.companions.values()].some((c) => c.owner === p.id && c.type === e.companion) ? p : null;
     }
     if (kinds.has("hide")) {
-      const wanted = order.some((s) => s !== skill && s.levels[Math.max(0, this.levelOf(p, s) - 1)]!.needs.hidden && this.skillReady(p, s));
-      return wanted && inCombat && !this.isHidden(p) ? p : null;
+      if (this.isHidden(p)) return null;
+      // Pas d'ombre (on bouge caché) : entre deux combats, pour approcher la cible à couvert et ouvrir caché (choix de
+      // Gauthier du 18/12/2026). Fondu dans l'ombre (immobile) : au contact, pour l'Embuscade.
+      const moving = def.effects.some((e) => e.kind === "hide" && e.move);
+      if (moving) return !inCombat && ![...this.monsters.values()].some((m) => m.respawnAt === null && m.aggroTarget === p.id) ? p : null;
+      // Immobile une fois caché : seulement si la cible est déjà à portée de la compétence qui l'exige (Embuscade).
+      const wanted = order.some((s) => {
+        const lv = this.levelOf(p, s);
+        if (s === skill || lv === 0 || !s.levels[lv - 1]!.needs.hidden || !this.skillReady(p, s)) return false;
+        return !target || distance(p.pos, target.pos) <= this.rangeOf(p, s, lv);
+      });
+      return wanted && inCombat ? p : null;
     }
     if (kinds.has("devotion")) return party.find((a) => a !== p && a.respawnAt === null && near(a) && !a.devotion) ?? null;
     if (kinds.has("cure")) {
@@ -4527,7 +4540,7 @@ export class World {
         if (this.castSkill(p, skill, target) === "ok") return;
         continue;
       }
-      const ally = this.supportTarget(p, skill, def, order, inCombat);
+      const ally = this.supportTarget(p, skill, def, order, inCombat, target);
       if (ally && this.castSkill(p, skill, ally) === "ok") return;
       // Personne à soigner : un soin direct sert d'attaque contre un mort-vivant à portée.
       if (!ally && target && this.healHurts(def, target) && distance(p.pos, target.pos) <= this.rangeOf(p, skill, level)) {
@@ -4537,6 +4550,11 @@ export class World {
 
     // Aucune compétence lancée : s'approcher de la cible jusqu'à la plus courte portée offensive de l'ordre.
     if (!target || p.data.autoCombat.config.hunt.mode === "in_place" && !p.data.quests.auto) return;
+    // Caché sans pouvoir bouger (Fondu dans l'ombre) et la cible hors de portée : l'auto sort de l'ombre pour la rejoindre.
+    if (this.isHidden(p) && !p.hiddenMove && distance(p.pos, target.pos) > this.autoReach(p, order)) {
+      p.hiddenUntil = 0;
+      p.selfDirty = true;
+    }
     if (this.hasFlag(p, "immobile") || this.hasAilment(p, "root") || (this.isHidden(p) && !p.hiddenMove)) return;
     const reach = this.autoReach(p, order);
     const engage = Math.max(0.5, reach - config.auto.rangeMargin);

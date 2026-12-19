@@ -24,6 +24,8 @@ const PARTY_RADIUS = 7;
 type Effects = SkillSource["effects"];
 
 const BOW: WeaponType[] = ["bow"];
+/** Armes de mêlée (tout sauf l'arc et l'instrument ; bâton et livre frappent au corps à corps comme dans Ragnarok). */
+const MELEE_WEAPONS: WeaponType[] = ["sword_1h", "spear_1h", "mace", "axe_1h", "axe_2h", "staff", "dagger", "katar", "book"];
 const UNDEAD_DEMON: Race[] = ["undead", "demon"];
 
 /** Maîtrise d'arme : +`perLevel` ATK par niveau avec ces armes. */
@@ -172,13 +174,15 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "damage", type: "physical", pct: 100 + 30 * lv, hitPct: 5 * lv }],
   },
   {
-    // Provoke
+    // Provoke, en zone chez nous (choix de Gauthier du 18/12/2026) : le gardien et ses évolutions provoquent le
+    // paquet autour de la cible, le Rempart y gagne son rôle de tank de groupe.
     id: "tyr_challenge",
     name: "Défi de Týr",
     tree: "guardian",
     maxLevel: 10,
     target: "enemy",
     range: SPELL_RANGE,
+    area: { radius: 3, center: "target" },
     cooldownMs: 8000,
     effects: (lv) => [
       { kind: "debuff", stat: "defense", pct: 5 + 5 * lv, durationMs: 30_000, chancePct: 50 + 3 * lv },
@@ -426,7 +430,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "damage", type: "physical", pct: 100 + 20 * lv }],
   },
   {
-    // Two-Hand Quicken
+    // Two-Hand Quicken et One-Hand Quicken réunies (choix de Gauthier du 18/12/2026) : une seule compétence pour la
+    // hache à deux mains et la masse, les 10 points de l'ancienne Vigueur de Thor sont rendus.
     id: "modi_rage",
     name: "Rage de Módi",
     tree: "thunder",
@@ -435,8 +440,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     requires: { twohand_mastery: 1 },
     range: 0,
     cooldownMs: 1000,
-    needs: { weapons: ["axe_2h"] },
-    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 30, durationMs: 30_000 * lv, weapons: ["axe_2h"] }],
+    needs: { weapons: ["axe_2h", "mace"] },
+    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 30, durationMs: 30_000 * lv, weapons: ["axe_2h", "mace"] }],
   },
   {
     // Auto Counter
@@ -478,20 +483,6 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     cooldownMs: 5000,
     effects: () => [{ kind: "charge" }, { kind: "damage", type: "physical", formula: "charge" }],
   },
-  {
-    // One-Hand Quicken (sans lien d'âme)
-    id: "thor_vigor",
-    name: "Vigueur de Thor",
-    tree: "thunder",
-    maxLevel: 10,
-    target: "self",
-    requires: { modi_rage: 10 },
-    range: 0,
-    cooldownMs: 1000,
-    needs: { weapons: ["mace"] },
-    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 30, durationMs: 30_000 * lv, weapons: ["mace"] }],
-  },
-
   // ===== Archer (classe de départ) ============================================
   passive("owl_eye", "Œil de la chouette", "archer", 10, (lv) => [{ kind: "stat", stat: "dex", amount: lv }]), // Owl's Eye
   passive(
@@ -1436,7 +1427,9 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     "Galdr spontané",
     "vitki",
     10,
-    (lv) => [{ kind: "proc", chancePct: 5 + lv, cast: ["kenaz_rune", "hagalaz_rune", "thurisaz_rune"], maxLevel: Math.ceil(lv / 2) }],
+    // Choix de Gauthier du 18/12/2026 : le Vitki est un mage de combat. 3 % par niveau (30 % au niveau 10, Ragnarok
+    // plafonne bien plus bas) et la rune part à son niveau appris (Ragnarok : niveau de Hindsight / 2).
+    (lv) => [{ kind: "proc", chancePct: 3 * lv, cast: ["kenaz_rune", "hagalaz_rune", "thurisaz_rune"] }],
     { book_mastery: 4 },
   ), // Hindsight (Auto Spell)
   endow("fire_endow", "Arme de Kenaz", "fire", { kenaz_rune: 1, book_mastery: 5 }), // Endow Blaze
@@ -1691,7 +1684,8 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   // ===== Vargr (évolution du voleur, Malandrin) ===============================
   mastery("outlaw_blade", "Lame du hors-la-loi", "vargr", 4, ["dagger", "sword_1h"]), // Sword Mastery
   doubleStrafe("outlaw_shot", "Tir du hors-la-loi", "vargr"), // Double Strafe
-  passive("quick_hands", "Mains lestes", "vargr", 10, (lv) => [{ kind: "proc", chancePct: 5 + lv, steal: true }], { pilfer: 1 }), // Gank (Snatcher)
+  // Build pilleur du Vargr (choix de Gauthier du 18/12/2026) : vol d'objets et de pièces renforcé par rapport à Ragnarok.
+  passive("quick_hands", "Mains lestes", "vargr", 10, (lv) => [{ kind: "proc", chancePct: 5 + 2 * lv, steal: true }], { pilfer: 1 }), // Gank (Snatcher)
   {
     // Mug
     id: "purse_snatch",
@@ -1702,7 +1696,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     requires: { quick_hands: 4 },
     cooldownMs: 2000,
     afterCastMs: 1000,
-    effects: (lv) => [{ kind: "mug", chancePct: 10 + 5 * lv, perLevel: lv }],
+    effects: (lv) => [{ kind: "mug", chancePct: 20 + 6 * lv, perLevel: 2 * lv }],
   },
   {
     // Back Stab
@@ -1736,15 +1730,16 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     ],
   },
   {
-    // Divest Weapon
+    // Divest Weapon ; build affaiblisseur du Vargr (choix de Gauthier du 18/12/2026) : plus sûr et en zone.
     id: "disarm",
     name: "Désarmement",
     tree: "vargr",
     maxLevel: 5,
     target: "enemy",
+    area: { radius: 2, center: "target" },
     cooldownMs: 3000,
     afterCastMs: 1000,
-    effects: (lv) => [{ kind: "debuff", stat: "attack", pct: 25, durationMs: 60_000 + 15_000 * lv, chancePct: 5 + 5 * lv }],
+    effects: (lv) => [{ kind: "debuff", stat: "attack", pct: 25, durationMs: 60_000 + 15_000 * lv, chancePct: 20 + 10 * lv }],
   },
   {
     // Divest Armor
@@ -1754,9 +1749,10 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     maxLevel: 5,
     target: "enemy",
     requires: { disarm: 3 },
+    area: { radius: 2, center: "target" },
     cooldownMs: 3000,
     afterCastMs: 1000,
-    effects: (lv) => [{ kind: "debuff", stat: "defense", pct: 40, durationMs: 60_000 + 15_000 * lv, chancePct: 5 + 5 * lv }],
+    effects: (lv) => [{ kind: "debuff", stat: "defense", pct: 40, durationMs: 60_000 + 15_000 * lv, chancePct: 20 + 10 * lv }],
   },
   passive("haggle", "Marchandage forcé", "vargr", 5, (lv) => [{ kind: "shopPct", pct: 5 + 4 * lv }]), // Haggle
   // Plagiarism : adaptée (nos monstres n'ont que des attaques), voir la description.
@@ -1876,7 +1872,19 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     area: { radius: PARTY_RADIUS, center: "self" },
     cooldownMs: 3000,
     needs: { weapons: ["axe_1h", "axe_2h", "mace"] },
-    effects: (lv) => [{ kind: "buff", stat: "aspdPct", amount: 15, partyAmount: 25, durationMs: 30_000 * lv, weapons: ["axe_1h", "axe_2h", "mace"] }],
+    // Choix de Gauthier du 18/12/2026 : le groupe en profite avec toutes les armes de mêlée (Ragnarok : haches et
+    // masses seulement), pas à l'arc ni à l'instrument.
+    effects: (lv) => [
+      {
+        kind: "buff",
+        stat: "aspdPct",
+        amount: 15,
+        partyAmount: 25,
+        durationMs: 30_000 * lv,
+        weapons: ["axe_1h", "axe_2h", "mace"],
+        partyWeapons: MELEE_WEAPONS,
+      },
+    ],
   },
   {
     // Weapon Perfection

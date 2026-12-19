@@ -44,6 +44,7 @@ export const TIER1_GEAR: GearTier = tier({
   bow: ["ash_bow", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   caster: ["seidr_wand", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   dagger: ["birch_knife", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
+  // Paliers 1 et 2 : aucun katar n'existe à ces niveaux, la famille garde la dague (seule la Lame d'ombre, évolution, la porte).
   katar: ["birch_knife", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
   axe: ["hand_axe", "linden_shield", "moss_hood", "linen_tunic", "wool_hood", "bark_sandals", "ash_rune_charm"],
 });
@@ -68,7 +69,8 @@ export const TIER3_GEAR: GearTier = tier({
   bow: ["moor_greatbow", "archer_band", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "bog_gloves", "raven_brooch"],
   caster: ["cairn_staff", "barrow_targe", "volva_diadem", "rime_glasses", "seidr_robe", "rime_scarf", "rime_boots", "will_o_charm", "frigg_rosary"],
   dagger: ["rime_dirk", "barrow_targe", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
-  katar: ["rime_dirk", "barrow_targe", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
+  // Katar à deux mains : pas de bouclier (avant le 18/12/2026, cette famille portait par erreur une dague et un bouclier).
+  katar: ["fang_katar", "barrow_helm", "rime_glasses", "moor_jerkin", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "raven_brooch"],
   axe: ["cairn_hatchet", "barrow_targe", "barrow_helm", "rime_glasses", "frostweave_mail", "hrimheidr_cloak", "moor_boots", "wolfjaw_ring", "hrimheidr_necklace"],
 });
 
