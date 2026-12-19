@@ -95,8 +95,8 @@ const HUNTING_MAPS: HuntingMap[] = [
     population: [["fjord_crab", 15], ["fjord_louse", 13], ["myrljos", 8], ["ran_jelly", 4], ["aegir_conch", 4], ["murk_jelly", 3]] },
 
   // --- Niðafjöll, les Monts sombres : Orcs, Goblins, désert de Morroc ------------
-  { id: "nidafjoll", name: "Niðafjöll, les Éboulis", levels: [15, 27], model: "moc_fild13 + prt_fild10", style: "mountain", size: [114, 120],
-    population: [["abyss_wyrmling", 15], ["cave_troll", 15], ["muspell_wolf", 6], ["rock_snake", 6], ["hrimkind", 5]] },
+  { id: "nidafjoll", name: "Niðafjöll, les Éboulis", levels: [15, 27], model: "moc_fild13 + prt_fild10 (sans Desert Wolf, choix de Gauthier pour le Skald)", style: "mountain", size: [114, 120],
+    population: [["abyss_wyrmling", 15], ["cave_troll", 15], ["rock_snake", 6], ["hrimkind", 5]] },
   { id: "nidafjoll_thurs", name: "Niðafjöll, le Camp des thurses", levels: [24, 31], model: "gef_fild02 + gef_fild10", style: "mountain", size: [120, 120],
     population: [["thurs_matron", 15], ["thurs_warrior", 15], ["cave_troll", 5]], boss: "brokkr" },
   { id: "nidafjoll_nisse", name: "Niðafjöll, le Vallon des nisses", levels: [25, 28], model: "gef_fild11", style: "forest", size: [120, 120],

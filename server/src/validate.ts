@@ -36,6 +36,7 @@ import {
   type EquipSlot,
   type StatusAilment,
   type Vec2,
+  FLY_WING_AUTO,
 } from "../../shared/protocol.ts";
 import { EQUIP_SLOTS } from "./character.ts";
 
@@ -80,6 +81,8 @@ const SHAPES: Record<ClientMessage["t"], { required: string[]; optional: string[
   forge_affix: { required: ["t", "item"], optional: [] },
   insert_soul: { required: ["t", "soul", "item"], optional: [] },
   salvage: { required: ["t", "item", "quantity"], optional: [] },
+  bonus_toggle: { required: ["t", "enabled"], optional: [] },
+  apply_reference_build: { required: ["t", "id"], optional: [] },
   party_invite: { required: ["t", "name"], optional: [] },
   party_answer: { required: ["t", "from", "accept"], optional: [] },
   party_leave: { required: ["t"], optional: [] },
@@ -159,7 +162,7 @@ export function normalizeName(raw: string): string | null {
 
 function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   if (!isPlainObject(v)) return fail("config doit être un objet");
-  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments", "bosses"], ["buffPotions"]);
+  const keyError = checkKeys(v, ["skillOrder", "supportOrder", "targets", "potionBelowPct", "restBelowPct", "hunt", "cureAilments", "bosses"], ["buffPotions", "retaliate", "flyWingAfterSec", "joinRifts"]);
   if (keyError) return fail(`config : ${keyError}`);
 
   const order = v.skillOrder;
@@ -197,6 +200,12 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
   const bosses = v.bosses;
   if (bosses !== "avoid" && bosses !== "focus") return fail('config.bosses : "avoid" ou "focus"');
   if (v.buffPotions !== undefined && typeof v.buffPotions !== "boolean") return fail("config.buffPotions : booléen");
+  if (v.retaliate !== undefined && typeof v.retaliate !== "boolean") return fail("config.retaliate : booléen");
+  if (v.joinRifts !== undefined && typeof v.joinRifts !== "boolean") return fail("config.joinRifts : booléen");
+  const fly = v.flyWingAfterSec;
+  if (fly !== undefined && fly !== null && (!Number.isInteger(fly) || (fly as number) < FLY_WING_AUTO.min || (fly as number) > FLY_WING_AUTO.max)) {
+    return fail(`config.flyWingAfterSec : entier de ${FLY_WING_AUTO.min} à ${FLY_WING_AUTO.max}, ou null`);
+  }
   return {
     skillOrder: [...(order as string[])],
     supportOrder: [...(support as string[])],
@@ -207,6 +216,9 @@ function parseAutoConfig(v: unknown): AutoCombatConfig | Fail {
     cureAilments: [...(cure as StatusAilment[])],
     bosses,
     ...(v.buffPotions ? { buffPotions: true } : {}),
+    ...(v.retaliate === false ? { retaliate: false } : {}),
+    ...(typeof fly === "number" ? { flyWingAfterSec: fly } : {}),
+    ...(v.joinRifts === false ? { joinRifts: false } : {}),
   };
 }
 
@@ -415,6 +427,14 @@ export function parseClientMessage(raw: string): ParseResult {
       if (!isId(data.soul) || !isId(data.item)) return fail("soul et item : identifiants attendus");
       return { ok: true, msg: { t: "insert_soul", soul: data.soul, item: data.item } };
     }
+
+    case "bonus_toggle":
+      if (typeof data.enabled !== "boolean") return fail("enabled doit être un booléen");
+      return { ok: true, msg: { t: "bonus_toggle", enabled: data.enabled } };
+
+    case "apply_reference_build":
+      if (!isId(data.id)) return fail("id invalide");
+      return { ok: true, msg: { t: "apply_reference_build", id: data.id } };
 
     case "salvage": {
       if (!isId(data.item)) return fail("item invalide");

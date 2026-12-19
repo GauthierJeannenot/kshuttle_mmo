@@ -382,6 +382,7 @@ describe("attribution, XP et butin", () => {
 
   it("l'XP baisse sur un monstre trop faible", () => {
     const { world, p, wight } = setup();
+    p.data.autoCombat.config.retaliate = false; // pas de riposte (2.24) : seule la compétence lancée à la main frappe
     // Niveau 5 contre un monstre de niveau 1 : 60 % de son XP.
     world.grantXp(p, xpToNext(1) + xpToNext(2) + xpToNext(3) + xpToNext(4));
     const xp = p.data.xp;

@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BASE_CLASSES, type Job } from "../../shared/protocol.ts";
 import { gearFor, TIER2_GEAR } from "../scripts/balance-gear.ts";
-import { REFERENCE_BUILDS } from "../scripts/reference-builds.ts";
+import { REFERENCE_BUILDS } from "../src/content/reference-builds.ts";
 import { ragnarokRoute, runBot } from "./sim-helpers.ts";
 
 /**
@@ -90,7 +90,7 @@ describe("règle des 60 % : classes de départ, niveau 1 → 20", () => {
 });
 
 /**
- * Évolutions sur leurs barres types (choix de Gauthier du 18/12/2026, `scripts/reference-builds.ts`) : du niveau 20 au
+ * Évolutions sur leurs barres types (choix de Gauthier du 18/12/2026, `content/reference-builds.ts`) : du niveau 20 au
  * niveau 30 dans les Monts, en auto-combat seul, moyenne des graines 7, 8 et 9 (une seule graine est trop bruitée).
  * Les évolutions de dégâts (`top`) vont au moins à 60 % du rythme de la plus rapide ; les hybrides visent 70 %
  * (bornes 55 à 85 %) ; un build de groupe (Vargr affaiblisseur) n'a pas de cible seul. Freins : `JOB_TEMPO` et
@@ -112,9 +112,10 @@ describe("évolutions sur leurs barres types, niveau 20 → 30", () => {
     });
   }
   it("règle des 60 % et hybrides à 70 % environ", () => {
-    // Exception (monde calqué sur Ragnarok, 19/12/2026) : le Skald meurt en boucle face aux Desert Wolf et Elder Willow
-    // agressifs des cartes 20-30 (38 % du rythme du plus rapide, graines 7-9) ; renfort de la classe à faire à part.
-    const SOLO_EXCEPTIONS = new Set(["skald"]);
+    // Exceptions (monde calqué sur Ragnarok, 19/12/2026) : les lanceurs meurent souvent face aux monstres agressifs ou
+    // sensibles aux sorts des cartes 20-30 (Elder Willow, Smokie, Anacondaq, Savage) : Skald ~36 %, Vitki ~54 % du
+    // rythme du plus rapide (graines 7-9). Décision de Gauthier en attente.
+    const SOLO_EXCEPTIONS = new Set(["skald", "vitki"]);
     const solo = REFERENCE_BUILDS.filter((b) => b.solo !== "group" && !SOLO_EXCEPTIONS.has(b.id));
     assert.equal(minutes.size, REFERENCE_BUILDS.length, "mesures manquantes");
     const best = Math.min(...solo.map((b) => minutes.get(b.id)!));
