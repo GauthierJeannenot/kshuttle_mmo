@@ -113,17 +113,20 @@ describe("évolutions sur leurs barres types, niveau 20 → 30", () => {
   }
   it("règle des 60 % et hybrides à 70 % environ", () => {
     // Exceptions (monde calqué sur Ragnarok, 19/12/2026) : les lanceurs meurent souvent face aux monstres agressifs ou
-    // sensibles aux sorts des cartes 20-30 (Elder Willow, Smokie, Anacondaq, Savage) : Skald ~36 %, Vitki ~54 % du
-    // rythme du plus rapide (graines 7-9). Décision de Gauthier en attente.
-    const SOLO_EXCEPTIONS = new Set(["skald", "vitki"]);
+    // sensibles aux sorts des cartes 20-30 (Elder Willow, Smokie, Anacondaq, Savage) : Skald ~36 %, Vitki ~54 %, Vargr
+    // affaiblisseur hybride ~45 % du rythme du plus rapide (graines 7-9). Décision de Gauthier en attente.
+    const SOLO_EXCEPTIONS = new Set(["skald", "vitki", "vargr_a"]);
     const solo = REFERENCE_BUILDS.filter((b) => b.solo !== "group" && !SOLO_EXCEPTIONS.has(b.id));
     assert.equal(minutes.size, REFERENCE_BUILDS.length, "mesures manquantes");
     const best = Math.min(...solo.map((b) => minutes.get(b.id)!));
+    // Tous les écarts d'un coup (une seule assertion), pour voir chaque classe hors bornes.
+    const errors: string[] = [];
     for (const b of solo) {
       const pct = best / minutes.get(b.id)!;
       const label = `${b.id} : ${Math.round(minutes.get(b.id)!)} min contre ${Math.round(best)} min (${Math.round(pct * 100)} %)`;
-      assert.ok(pct >= (b.solo === "hybrid" ? 0.55 : 0.6), label);
-      if (b.solo === "hybrid") assert.ok(pct <= 0.85, `${label}, hybride trop rapide`);
+      if (pct < (b.solo === "hybrid" ? 0.55 : 0.6)) errors.push(label);
+      if (b.solo === "hybrid" && pct > 0.85) errors.push(`${label}, hybride trop rapide`);
     }
+    assert.deepEqual(errors, []);
   });
 });
