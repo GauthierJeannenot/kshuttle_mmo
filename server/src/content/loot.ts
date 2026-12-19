@@ -65,6 +65,21 @@ const RO_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
     { item: "soul_moss_wight", chance: SOUL_CHANCE },
     { slottedFromZone: 1, chance: SLOTTED_CHANCE },
   ],
+  // Modèles : Fabre (Fluff 65 %, Clover 10 %), Lunatic (Clover 65 %). Plumes, herbes, pommes et carottes non reprises.
+  root_grub: [
+    { item: "bedrock_stone", chance: STONE_CHANCE },
+    { item: "grub_fluff", chance: 0.65 },
+    { item: "moon_clover", chance: 0.1 },
+    { item: "star_shard", chance: 0.005 },
+    { item: "soul_root_grub", chance: SOUL_CHANCE },
+    { slottedFromZone: 1, chance: SLOTTED_CHANCE },
+  ],
+  mani_hare: [
+    { item: "moon_clover", chance: 0.65 },
+    { item: "star_shard", chance: 0.005 },
+    { item: "soul_mani_hare", chance: SOUL_CHANCE },
+    { slottedFromZone: 1, chance: SLOTTED_CHANCE },
+  ],
   rime_boar: [
     { item: "bedrock_stone", chance: STONE_CHANCE },
     { item: "rime_tusk", chance: 0.6, min: 1, max: 2 },
@@ -152,6 +167,8 @@ const RO_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
  */
 export const REFERENCE_KILLS_PER_HOUR: Partial<Record<MonsterTypeId, { zone: 1 | 2 | 3; kills: number }>> = {
   moss_wight: { zone: 1, kills: 1670 },
+  root_grub: { zone: 1, kills: 840 },
+  mani_hare: { zone: 1, kills: 960 },
   rime_boar: { zone: 1, kills: 500 },
   iron_wolf: { zone: 1, kills: 520 },
   myrljos: { zone: 2, kills: 430 },

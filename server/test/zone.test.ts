@@ -42,15 +42,15 @@ describe("zones et contenu", () => {
     }
   });
 
-  it("Járnviðr : niveaux 1 à 10, trois types de monstres de niveaux croissants", () => {
+  it("Járnviðr : niveaux 1 à 10, cinq types de monstres de niveaux croissants", () => {
     const def = ZONES.find((z) => z.id === "jarnvidr")!;
     assert.deepEqual(def.levels, [1, 10]);
     const z = zoneFromDef(def);
     const types = [...new Set(z.monsterSpawns.map((s) => s.type))];
-    assert.equal(types.length, 3);
+    assert.equal(types.length, 5);
     const levels = types.map((t) => MONSTER_TYPES_BY_ID.get(t)!.level).sort((a, b) => a - b);
     for (const l of levels) assert.ok(l >= 1 && l <= 10);
-    assert.ok(levels[0]! < levels[1]! && levels[1]! < levels[2]!);
+    for (let i = 1; i < levels.length; i++) assert.ok(levels[i - 1]! < levels[i]!);
   });
 
   it("chaque monstre a une table de butin : composants de forge, éclat d'étoile, une âme à 0,01 %, équipement à emplacements très rare, armes de son niveau", () => {

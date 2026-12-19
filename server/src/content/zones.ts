@@ -32,25 +32,25 @@ export interface ZoneDef {
 
 /**
  * Járnviðr, le Bois de Fer (niveaux 1 à 10).
- * Lisière au nord-ouest (vættelins), clairières givrées au centre (grisgivres),
+ * Lisière au nord (vættelins, larves des racines et lièvres de Máni), clairières givrées au centre (grisgivres),
  * et, passé la rivière, le cœur du bois où rôdent les louves.
  */
 const JARNVIDR: ZoneDef = {
   id: "jarnvidr",
   name: "Járnviðr, le Bois de Fer",
   levels: [1, 10],
-  spawns: { w: "moss_wight", b: "rime_boar", f: "iron_wolf" },
+  spawns: { w: "moss_wight", g: "root_grub", h: "mani_hare", b: "rime_boar", f: "iron_wolf" },
   boss: "eldklo",
   gates: { "1": { to: "hrimheidr", arrival: "1" }, "2": { to: "town", arrival: "1" } },
   map: [
     "###22#######################################",
-    "#......TT..........TTT.....................#",
+    "#......TT..........TTT.........h...........#",
     "#..P.......w.........T.....w.......TT......#",
-    "#.......T.......w..........................#",
+    "#.......T.......w.......g..............g...#",
     "#....w..........TT.....T.......w...........#",
-    "#.........TT.................TT............#",
+    "#..g......TT......h..........TT.......h....#",
     "#..TT........w.........w...........T.......#",
-    "#..TT.....................TT...........w...#",
+    "#..TT.....h...............TT...g.......w...#",
     "#.......w.......T..........................#",
     "#######.......#####.....T......TTT.........#",
     "#.....#.....................TT.............#",

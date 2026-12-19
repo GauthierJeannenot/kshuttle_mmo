@@ -318,6 +318,8 @@ export const ITEM_KIND_LABELS: Record<ItemInstance["kind"], string> = {
  */
 export const MONSTER_NAMES: Record<string, string> = {
   moss_wight: "Vættelin des mousses",
+  root_grub: "Larve des racines",
+  mani_hare: "Lièvre de Máni",
   rime_boar: "Grisgivre",
   iron_wolf: "Louve de Járnviðr",
   myrljos: "Mýrljós",
@@ -331,6 +333,8 @@ export const MONSTER_NAMES: Record<string, string> = {
 /** Niveaux des monstres connus : ordre des quêtes suivies (du plus faible au plus fort, comme le serveur). */
 export const MONSTER_LEVELS: Record<string, number> = {
   moss_wight: 2,
+  root_grub: 3,
+  mani_hare: 4,
   rime_boar: 5,
   iron_wolf: 8,
   myrljos: 12,
