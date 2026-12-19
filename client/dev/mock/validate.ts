@@ -73,6 +73,7 @@ const SHAPES: Record<string, { shape: Record<string, Check>; optional?: string[]
   unequip: { shape: { t: isStr, slot: SLOT } },
   raise_attribute: { shape: { t: isStr, attribute: ATTRIBUTE, amount: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 98 } },
   sit: { shape: { t: isStr, sitting: isBool } },
+  bonus_toggle: { shape: { t: isStr, enabled: isBool } },
   set_build: { shape: { t: isStr, build: (v) => isNum(v) && Number.isInteger(v) && (v as number) >= 0 && (v as number) < BUILD_SLOTS } },
   reset_attributes: { shape: { t: isStr } },
   evolve: { shape: { t: isStr, job: oneOf(...EVOLUTIONS) } },

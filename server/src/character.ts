@@ -6,6 +6,7 @@
  */
 
 import type { HomunData } from "./homunculus.ts";
+import type { StoredDaily } from "./daily.ts";
 import { randomUUID } from "node:crypto";
 import type {
   Attribute,
@@ -27,7 +28,7 @@ import type {
   Vec2,
   VendingSale,
 } from "../../shared/protocol.ts";
-import { AUTO_SKILL_SLOTS, BUILD_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, jobXpToNext, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
+import { AUTO_SKILL_SLOTS, BONUS_HOUR, BUILD_SLOTS, FORGE_RANKING, BASIC_ATTACK, CURABLE_AILMENTS, baseClassOf, EQUIP_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, jobXpToNext, MAX_JOB_LEVEL, SUPPORT_SKILL_SLOTS, TWO_HANDED } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { consumableDescription, equipmentDef, isStackable, ITEMS_BY_ID } from "./content/items.ts";
 import { jobCanWear, equipmentInstance, equipState, freshState, overRefine, type EquipState } from "./equipment.ts";
@@ -91,6 +92,8 @@ export interface CharacterData {
   homun?: HomunData;
   /** Quêtes journalières du jour `day` (voir `quests.ts`). */
   quests: StoredQuests;
+  /** Heure de bonus et premier coup de boss du jour (contrat 2.25, voir `daily.ts`). */
+  daily: StoredDaily;
   /** Échoppe ouverte (contrat 2.17), absente = fermée. Sauvegardée pour les échoppes hors ligne. */
   vending?: StoredVending;
 }
@@ -222,6 +225,7 @@ export function newCharacterData(zone: string, pos: Vec2, job: BaseClass): Chara
     cart: [],
     forgePoints: 0,
     quests: { day: "", list: [], taken: false, auto: false },
+    daily: { day: "", bonusMs: BONUS_HOUR.durationMs, bonusActive: false, firstHits: [] },
   };
   data.hp = computeStats(data).derived.maxHp;
   return data;

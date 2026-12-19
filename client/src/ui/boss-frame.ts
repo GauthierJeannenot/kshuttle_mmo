@@ -1,5 +1,9 @@
-/** Bandeau du boss de zone (contrat 2.13) : barre de PV quand il est en vue, tombe et réapparition quand il est mort. */
-import type { BossStatus, EntityState, MonsterTypeId } from "../../../shared/protocol";
+/**
+ * Bandeau du boss de zone (contrat 2.13) : barre de PV quand il est en vue, tombe et réapparition quand il est mort.
+ * Faille ouverte (2.25) : une ligne de plus, sa zone, sa vague et le temps restant.
+ */
+import { RIFT, type BossStatus, type EntityState, type MonsterTypeId, type RiftState, type ZoneId } from "../../../shared/protocol";
+import { ZONE_SHORT_NAMES } from "../game/labels";
 import type { MonsterTypeInfo } from "../game/state";
 import { el } from "./dom";
 import { Memo } from "./window";
@@ -45,6 +49,22 @@ export function bossLines(
       title: `Vaincu à ${clock(b.tomb.diedAt)}\nGroupe vainqueur : ${b.tomb.party.join(", ")}\nMVP : ${b.tomb.mvp}`,
     };
   });
+}
+
+/** Ligne de la faille ouverte (2.25), ou rien. Fonction pure (testée). */
+export function riftLines(rift: RiftState | null, zone: ZoneId | undefined, serverNow: number): BossLine[] {
+  if (!rift) return [];
+  const where = ZONE_SHORT_NAMES[rift.zone] ?? rift.zone;
+  const left = Math.max(0, Math.ceil((rift.until - serverNow) / 60_000));
+  const here = rift.zone === zone;
+  return [
+    {
+      name: "Faille",
+      hp: null,
+      text: here ? `Faille · vague ${rift.wave}/${RIFT.waves} · ${left} min` : `Faille ouverte à ${where} · ${left} min`,
+      title: `Fermez-la avant la fin du temps : chaque participant reçoit ${RIFT.rewardComponents} composants de forge de la zone et l'XP de ${RIFT.rewardKillsXp} monstres.`,
+    },
+  ];
 }
 
 export class BossFrame {

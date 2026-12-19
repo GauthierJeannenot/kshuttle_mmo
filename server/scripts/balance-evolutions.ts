@@ -4,7 +4,7 @@
  * Cibles : `top` au moins 60 %, `hybrid` environ 70 %, `group` sans cible.
  * Usage : `npx tsx scripts/balance-evolutions.ts [graines, ex. 7,8,9] [build…]`.
  */
-import { REFERENCE_BUILDS } from "./reference-builds.ts";
+import { REFERENCE_BUILDS } from "../src/content/reference-builds.ts";
 import { runBot } from "../test/sim-helpers.ts";
 
 const seeds = (process.argv[2] ?? "7").split(",").map(Number);

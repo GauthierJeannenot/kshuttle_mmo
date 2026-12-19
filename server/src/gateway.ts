@@ -10,6 +10,7 @@ import {
   CLOSE_CODES,
   LIMITS,
   PROTOCOL_VERSION,
+  RIFT,
   SERVER_TICK_HZ,
   SNAPSHOT_HZ,
   type ClientMessage,
@@ -23,6 +24,7 @@ import { starterCharacterData } from "./character.ts";
 import { config } from "./config.ts";
 import { DEFAULT_JOB } from "./content/progression.ts";
 import { shopOffers } from "./content/shop.ts";
+import { referenceBuildInfos } from "./content/reference-builds.ts";
 import { skillInfos } from "./content/skills.ts";
 import { ForgeRanking } from "./forge-ranking.ts";
 import { homunSkillInfos } from "./homunculus.ts";
@@ -127,6 +129,8 @@ export class GameServer {
   private readonly allowGuests: boolean;
   private tickTimer: NodeJS.Timeout | null = null;
   private autosaveTimer: NodeJS.Timeout | null = null;
+  /** Ticks avant la prochaine faille (2.25), décomptés par `runTick`. */
+  private ticksToRift = Math.round((RIFT.firstDelayMs / 1000) * SERVER_TICK_HZ);
   /** Heure (performance.now) prévue du prochain tick. */
   private nextTickAt = 0;
   private running = false;
@@ -297,8 +301,31 @@ export class GameServer {
     this.scheduleTick();
   }
 
+  /**
+   * Failles (2.25) : toutes les `RIFT.intervalMs`, une faille s'ouvre dans une zone de chasse tirée au hasard, s'il n'y
+   * en a pas déjà une ouverte (sinon on réessaie au tick suivant).
+   */
+  private scheduleRift(): void {
+    if (--this.ticksToRift > 0) return;
+    if ([...this.worlds.values()].some((w) => w.riftState())) return;
+    const candidates = [...this.worlds.values()].filter((w) => w.canOpenRift());
+    this.ticksToRift = Math.round((RIFT.intervalMs / 1000) * SERVER_TICK_HZ);
+    const world = candidates[Math.floor(Math.random() * candidates.length)];
+    world?.openRift();
+  }
+
+  /** Faille ouverte sur le serveur (2.25), ou null. */
+  currentRift(): ReturnType<World["riftState"]> {
+    for (const w of this.worlds.values()) {
+      const rift = w.riftState();
+      if (rift) return rift;
+    }
+    return null;
+  }
+
   /** Un tick de simulation, suivi de la diffusion des événements et, si c'est le moment, d'un instantané. */
   runTick(): void {
+    this.scheduleRift();
     // Toutes les zones avancent au même pas : leurs compteurs de ticks restent égaux.
     for (const world of this.worlds.values()) {
       world.step();
@@ -559,6 +586,8 @@ export class GameServer {
       storage: player.data.storage,
       storageSize: config.player.storageSlots,
       homunSkills: homunSkillInfos(),
+      referenceBuilds: referenceBuildInfos(),
+      rift: this.currentRift(),
     });
     this.logger.info(`${record.name} (${player.id}) entre dans la zone ${world.zone.info.id}`);
   }
@@ -696,6 +725,12 @@ export class GameServer {
         return;
       case "salvage":
         reply("salvage", w.salvage(player.id, msg.item, msg.quantity));
+        return;
+      case "bonus_toggle":
+        reply("bonus_toggle", w.setBonus(player.id, msg.enabled));
+        return;
+      case "apply_reference_build":
+        reply("apply_reference_build", w.applyReferenceBuild(player.id, msg.id));
         return;
       case "quest_auto":
         reply("quest_auto", w.setQuestAuto(player.id, msg.enabled));

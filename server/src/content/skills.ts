@@ -704,7 +704,7 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
  * Tempo par classe (règle des 60 % pour les évolutions, choix de Gauthier du 18/12/2026) : multiplie la recharge et
  * l'incantation des compétences offensives lancées par cette classe. Au-dessus de 1 : classe freinée ; en dessous :
  * classe poussée. Classes de départ calées au bot (`scripts/balance-60.ts`) ; évolutions calées le 18/12/2026 sur leurs
- * barres types (`scripts/reference-builds.ts`, `scripts/balance-evolutions.ts`) : les évolutions de dégâts à 60 % au
+ * barres types (`content/reference-builds.ts`, `scripts/balance-evolutions.ts`) : les évolutions de dégâts à 60 % au
  * moins de la plus rapide, les hybrides vers 70 %.
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {

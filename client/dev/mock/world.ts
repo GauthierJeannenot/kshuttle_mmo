@@ -55,6 +55,7 @@ import {
   type Vec2,
   VENDING,
   type VendingSale,
+  BONUS_HOUR,
 } from "../../../shared/protocol";
 import { collides, isBlockedTile, normalize, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../../shared/simulation";
 import {
@@ -175,6 +176,9 @@ export interface Character extends Entity {
   /** Attributs du build actif (sans bonus). Points restants = `attributePointsAt(level)` − dépensés. */
   attributes: Record<Attribute, number>;
   seated: boolean;
+  /** Heure de bonus (2.25) : temps restant (ms) et allumée depuis (ms Unix), `null` = en pause. */
+  bonusMs: number;
+  bonusSince: number | null;
   /** Incantation en cours (temps simulé de fin). */
   cast: { skill: string; target: EntityId; until: number } | null;
   nextRegenAt: number;
@@ -303,6 +307,8 @@ export class MockWorld {
       huntCurrency: 0,
       attributes: baseAttributes(),
       seated: false,
+      bonusMs: BONUS_HOUR.durationMs,
+      bonusSince: null,
       cast: null,
       nextRegenAt: 0,
       auto: { enabled: bot, config: { skillOrder: [], supportOrder: [], targets: "all", potionBelowPct: 35, restBelowPct: 50, hunt: { mode: "zone" }, cureAilments: [...CURABLE_AILMENTS], bosses: "avoid" } },
@@ -435,6 +441,11 @@ export class MockWorld {
     return level >= MAX_LEVEL ? 0 : Math.round(25 * level ** 1.6);
   }
 
+  /** Temps de bonus restant (2.25), décompté depuis l'allumage. */
+  private bonusLeft(c: Character): number {
+    return Math.max(0, c.bonusMs - (c.bonusSince === null ? 0 : Date.now() - c.bonusSince));
+  }
+
   selfState(c: Character): SelfState {
     return {
       level: c.level,
@@ -460,6 +471,7 @@ export class MockWorld {
       unspentPoints: this.unspent(c),
       casting: c.cast ? { skill: c.cast.skill, target: c.cast.target, until: this.wallBase + c.cast.until } : null,
       sitting: c.seated,
+      bonus: { remainingMs: this.bonusLeft(c), active: c.bonusSince !== null && this.bonusLeft(c) > 0, resetAt: Date.now() + 86_400_000 },
       autoCombat: { enabled: c.auto.enabled, config: structuredClone(c.auto.config), target: c.auto.enabled ? c.autoTarget : null },
       equipment: structuredClone(c.equipment),
       // Équipement commun à tous les builds dans le factice : rien n'est porté ailleurs.
@@ -593,6 +605,11 @@ export class MockWorld {
         this.refreshMaxHp(c);
         break;
       }
+      case "bonus_toggle":
+        if (msg.enabled && this.bonusLeft(c) <= 0) return this.reject(c, msg.t, "conditions");
+        c.bonusMs = this.bonusLeft(c);
+        c.bonusSince = msg.enabled ? Date.now() : null;
+        break;
       case "sit":
         if (this.isDead(c)) return this.reject(c, msg.t, "dead");
         c.seated = msg.sitting;

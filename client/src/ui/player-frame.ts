@@ -1,5 +1,8 @@
-/** Cadre du joueur : nom, classe, niveau, PV, XP, XP de métier, monnaies, points à répartir, renforts, incantation, assis. */
-import type { EntityState, SelfState, SkillInfo } from "../../../shared/protocol";
+/**
+ * Cadre du joueur : nom, classe, niveau, PV, XP, XP de métier, monnaies, points à répartir, heure de bonus (2.25),
+ * renforts, incantation, assis.
+ */
+import { BONUS_HOUR, type EntityState, type SelfState, type SkillInfo } from "../../../shared/protocol";
 import { formatStat, JOB_LABELS } from "../game/labels";
 import { ELEMENT_NAMES } from "../game/monster-traits";
 import { el } from "./dom";
@@ -17,9 +20,11 @@ export class PlayerFrame {
   private readonly money: HTMLDivElement;
   private readonly points: HTMLButtonElement;
   private readonly buffs: HTMLDivElement;
+  private readonly bonus: HTMLButtonElement;
+  private bonusActive = false;
   private readonly memo = new Memo();
 
-  constructor(parent: HTMLElement, onOpenCharacter: () => void) {
+  constructor(parent: HTMLElement, onOpenCharacter: () => void, onToggleBonus: (enabled: boolean) => void = () => {}) {
     this.name = el("span", { className: "pf-name" });
     this.level = el("span", { className: "pf-level" });
     this.hpFill = el("div", { className: "bar-fill hp" });
@@ -32,6 +37,8 @@ export class PlayerFrame {
     this.buffs = el("div", { className: "pf-buffs" });
     this.points = el("button", { type: "button", className: "pf-points", title: "Répartir (C)" });
     this.points.addEventListener("click", onOpenCharacter);
+    this.bonus = el("button", { type: "button", className: "pf-bonus" });
+    this.bonus.addEventListener("click", () => onToggleBonus(!this.bonusActive));
     parent.appendChild(
       el(
         "div",
@@ -41,6 +48,7 @@ export class PlayerFrame {
         el("div", { className: "bar bar-xp", title: "Expérience" }, this.xpFill, this.xpText),
         el("div", { className: "bar bar-xp", title: "Expérience de métier (1 point de compétence par niveau de métier)" }, this.jobFill, this.jobText),
         this.money,
+        this.bonus,
         this.buffs,
       ),
     );
@@ -74,6 +82,23 @@ export class PlayerFrame {
         return el("span", { className: "buff hot", title }, `✚ ${what} · ${left} s`);
       }),
     );
+  }
+
+  /** Heure de bonus (2.25) : bouton marche/pause avec le temps restant du jour. Fonction de rendu seule. */
+  updateBonus(me: SelfState | null, remainingMs: number): void {
+    const active = !!me?.bonus.active && remainingMs > 0;
+    this.bonusActive = active;
+    this.bonus.hidden = !me;
+    const min = Math.floor(remainingMs / 60_000);
+    const sec = Math.floor((remainingMs % 60_000) / 1000);
+    const left = `${min}:${String(sec).padStart(2, "0")}`;
+    const text = remainingMs <= 0 ? "Bonus épuisé pour aujourd'hui" : active ? `⏸ Bonus ×${BONUS_HOUR.multiplier} · ${left}` : `▶ Bonus ×${BONUS_HOUR.multiplier} · ${left}`;
+    if (this.bonus.textContent !== text) this.bonus.textContent = text;
+    this.bonus.disabled = remainingMs <= 0;
+    this.bonus.classList.toggle("on", active);
+    this.bonus.title =
+      `Heure de bonus : ${BONUS_HOUR.durationMs / 60_000} min par jour (remise à zéro à ${BONUS_HOUR.resetHour} h), à allumer et mettre en pause quand vous voulez. ` +
+      "Allumée : XP de base et de métier des monstres doublées, chances des composants de forge et des âmes doublées.";
   }
 
   update(

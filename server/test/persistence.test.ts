@@ -120,6 +120,11 @@ describe("stockage PostgreSQL", { skip: url ? false : "TEST_DATABASE_URL non dé
       await store.save(record.id, c);
       assert.deepEqual((await store.findByToken(token))!.data.homun, c.homun);
 
+      // Compteurs journaliers (2.25, migration 14) : relus tels quels.
+      c.daily = { day: "2026-12-19", bonusMs: 1234, bonusActive: true, firstHits: ["eldklo"] };
+      await store.save(record.id, c);
+      assert.deepEqual((await store.findByToken(token))!.data.daily, c.daily);
+
       // Seconde sauvegarde : objets remplacés, pas dupliqués.
       c.inventory.pop();
       await store.save(record.id, c);

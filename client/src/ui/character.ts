@@ -3,7 +3,7 @@
  * (contrat 2.20 : une seule classe, évolution définitive par `evolve`), les trois builds (`set_build`), six
  * attributs du build actif avec leur coût croissant (`raise_attribute`, `reset_attributes`) et stats dérivées.
  */
-import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, BUILD_SLOTS, EVOLUTION_MIN_LEVEL, isEvolution, MAX_JOB_LEVEL, type Attribute, type BaseClass, type Evolution, type SelfState } from "../../../shared/protocol";
+import { ATTRIBUTE_MAX, ATTRIBUTES, attributeCost, BUILD_SLOTS, EVOLUTION_BASE, EVOLUTION_MIN_LEVEL, isEvolution, MAX_JOB_LEVEL, type Attribute, type BaseClass, type Evolution, type ReferenceBuildInfo, type SelfState } from "../../../shared/protocol";
 import { affordableSteps } from "../game/attributes";
 import { ATTRIBUTE_HINTS, ATTRIBUTE_LABELS, CLASS_EVOLUTIONS, JOB_HINTS, JOB_LABELS, jobTitle } from "../game/labels";
 import { el } from "./dom";
@@ -14,6 +14,13 @@ export interface CharacterActions {
   setBuild(build: number): void;
   resetAttributes(): void;
   evolve(job: Evolution): void;
+  /** Build conseillé (2.25). */
+  applyReferenceBuild(id: string): void;
+}
+
+/** Builds conseillés pour cette classe : ceux de son évolution, ou des deux évolutions de sa classe de départ (2.25). */
+export function referenceBuildsFor(builds: readonly ReferenceBuildInfo[], job: SelfState["job"]): ReferenceBuildInfo[] {
+  return builds.filter((b) => b.job === job || EVOLUTION_BASE[b.job] === job);
 }
 
 /**
@@ -64,9 +71,9 @@ export class CharacterWindow {
     this.win = new FloatingWindow(parent, "Personnage", "win-character");
   }
 
-  update(me: SelfState | null, name: string): void {
+  update(me: SelfState | null, name: string, referenceBuilds: readonly ReferenceBuildInfo[] = []): void {
     if (!this.win.visible || !me) return;
-    const sig = JSON.stringify([me.level, me.job, me.jobs, me.build, me.attributes, me.attributeBonus, me.derived, me.unspentPoints, me.inCombat, name]);
+    const sig = JSON.stringify([me.level, me.job, me.jobs, me.build, me.attributes, me.attributeBonus, me.derived, me.unspentPoints, me.inCombat, name, referenceBuilds.length]);
     if (!this.memo.changed(sig)) return;
 
     // Évolution (définitive) : les deux choix de la classe de départ, actifs au métier max et au niveau requis.
@@ -125,6 +132,26 @@ export class CharacterWindow {
     );
     reset.addEventListener("click", () => this.actions.resetAttributes());
 
+    // Build conseillé (2.25) : barres types de l'évolution, appliquées aux points libres du build actif.
+    const advised = referenceBuildsFor(referenceBuilds, me.job).map((b) => {
+      const btn = el(
+        "button",
+        {
+          type: "button",
+          className: "chip",
+          disabled: me.inCombat,
+          title: `${b.label}\n${
+            me.inCombat
+              ? "Impossible en combat"
+              : "Clic : dépenser les points libres de ce build (attributs et compétences) selon ce modèle et remplir la barre d'auto-combat. Rien n'est remis à zéro, tout reste modifiable."
+          }${isEvolution(me.job) ? "" : "\nAvant l'évolution, seule la partie de l'arbre de départ s'applique."}`,
+        },
+        `★ ${JOB_LABELS[b.job]}`,
+      );
+      btn.addEventListener("click", () => this.actions.applyReferenceBuild(b.id));
+      return btn;
+    });
+
     const rows = ATTRIBUTES.map((attr) => {
       const value = me.attributes[attr];
       const atMax = value >= ATTRIBUTE_MAX;
@@ -161,6 +188,8 @@ export class CharacterWindow {
       el("p", { className: "chips-label" }, "Builds :"),
       el("div", { className: "role-choice" }, ...builds, reset),
       me.inCombat ? el("p", { className: "hint" }, "Changement de build impossible en combat.") : "",
+      advised.length > 0 ? el("p", { className: "chips-label", title: "Barres types sur lesquelles le jeu est équilibré." }, "Build conseillé :") : "",
+      advised.length > 0 ? el("div", { className: "role-choice" }, ...advised) : "",
       el(
         "p",
         { className: me.unspentPoints > 0 ? "points-left" : "hint" },

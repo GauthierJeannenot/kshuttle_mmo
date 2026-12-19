@@ -31,6 +31,7 @@ import {
   type EquipSlot,
   type HuntProgress,
   type ItemInstance,
+  FLY_WING_AUTO,
 } from "../../shared/protocol.ts";
 import {
   createItem,
@@ -58,6 +59,7 @@ import { DEFAULT_JOB } from "./content/progression.ts";
 import { REMOVED_SKILLS, SKILLS_BY_ID, spentPoints, treeOf, treePoints } from "./content/skills.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
+import { parseDaily } from "./daily.ts";
 import type { ForgeRankingEntry } from "./forge-ranking.ts";
 
 export interface CharacterRecord {
@@ -258,6 +260,11 @@ export function parseAutoConfig(raw: Partial<AutoCombatConfig> | null): AutoComb
     cureAilments: parseCureAilments(raw.cureAilments, def.cureAilments),
     bosses: raw.bosses === "focus" ? "focus" : def.bosses,
     ...(raw.buffPotions === true ? { buffPotions: true } : {}),
+    ...(raw.retaliate === false ? { retaliate: false } : {}),
+    ...(Number.isInteger(raw.flyWingAfterSec) && raw.flyWingAfterSec! >= FLY_WING_AUTO.min && raw.flyWingAfterSec! <= FLY_WING_AUTO.max
+      ? { flyWingAfterSec: raw.flyWingAfterSec! }
+      : {}),
+    ...(raw.joinRifts === false ? { joinRifts: false } : {}),
   };
 }
 
@@ -413,10 +420,12 @@ interface CharacterRow {
   vending: unknown;
   /** Homoncule (2.21), NULL = aucun. */
   homun?: unknown;
+  /** Compteurs journaliers (2.25, migration 14), NULL = jour vide. */
+  daily?: unknown;
 }
 
 const CHARACTER_COLUMNS =
-  "id, name, zone, x, y, hp, level, xp, role, build, presets, active_build, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending, homun";
+  "id, name, zone, x, y, hp, level, xp, role, build, presets, active_build, jobs, skills, allocated, unspent_points, currency, hunt_currency, auto_enabled, auto_config, hunts, quests, forge_points, vending, homun, daily";
 
 /** Relit une échoppe sauvegardée ; ne garde que les lignes dont l'objet est encore dans l'inventaire. */
 export function parseVending(raw: unknown, inventory: readonly ItemInstance[]): StoredVending | undefined {
@@ -470,6 +479,7 @@ function rowToData(row: CharacterRow, itemRows: ItemRow[]): CharacterData {
     autoCombat: { enabled: row.auto_enabled, config: autoConfig },
     hunts: parseHunts(row.hunts),
     quests: parseQuests(row.quests),
+    daily: parseDaily(row.daily),
     forgePoints: Math.max(0, Number(row.forge_points) || 0),
     ...items,
   };
@@ -777,7 +787,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
       `UPDATE characters SET zone = $2, x = $3, y = $4, hp = $5, level = $6, xp = $7, role = $8,
          allocated = $9, unspent_points = $10, currency = $11, hunt_currency = $12,
          auto_enabled = $13, auto_config = $14, hunts = $15, quests = $16, build = $17, presets = $18,
-         jobs = $19, skills = $20, forge_points = $21, vending = $22, active_build = $23, homun = $24, updated_at = now()
+         jobs = $19, skills = $20, forge_points = $21, vending = $22, active_build = $23, homun = $24, daily = $25, updated_at = now()
        WHERE id = $1`,
       [
         id,
@@ -804,6 +814,7 @@ export class PgCharacterStore implements CharacterStore, AccountStore {
         data.vending ? JSON.stringify(data.vending) : null,
         data.build,
         data.homun ? JSON.stringify(data.homun) : null,
+        JSON.stringify(data.daily),
       ],
     );
     const rows = itemsToRows(data);

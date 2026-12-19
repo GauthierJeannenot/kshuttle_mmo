@@ -4,7 +4,7 @@
  * auto-combat). Clic droit sur le bouton auto ou sur la case de potion (H).
  * Chaque modification part aussitôt au serveur (`auto_config`).
  */
-import { AUTO_SKILL_SLOTS, CURABLE_AILMENTS, SUPPORT_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
+import { AUTO_SKILL_SLOTS, CURABLE_AILMENTS, FLY_WING_AUTO, SUPPORT_SKILL_SLOTS, type AutoCombatConfig, type HuntArea, type MonsterTypeId, type SkillInfo } from "../../../shared/protocol";
 import { cloneConfig, moveSkill, reorderSkill, skillOrderView, toggleSkillInOrder, toggleTargetType } from "../game/autocombat";
 import type { MonsterTypeInfo } from "../game/state";
 import { AILMENT_NAME } from "../game/labels";
@@ -230,6 +230,22 @@ export class AutoConfigWindow {
     };
     const tiles = el("input", { type: "number", min: "1", max: "30", value: String(hunt.mode === "radius" ? hunt.tiles : 10), disabled: hunt.mode !== "radius" });
     tiles.addEventListener("change", () => this.send((c) => (c.hunt = { mode: "radius", tiles: Math.min(30, Math.max(1, Math.round(Number(tiles.value) || 10))) })));
+    // Automatismes tirés de Ragnarok 3 (2.25) : riposte, failles, Plume de Huginn.
+    const retaliate = el("input", { type: "checkbox", checked: config.retaliate !== false });
+    retaliate.addEventListener("change", () => this.send((c) => (retaliate.checked ? delete c.retaliate : (c.retaliate = false))));
+    const rifts = el("input", { type: "checkbox", checked: config.joinRifts !== false });
+    rifts.addEventListener("change", () => this.send((c) => (rifts.checked ? delete c.joinRifts : (c.joinRifts = false))));
+    const flyOn = el("input", { type: "checkbox", checked: !!config.flyWingAfterSec, disabled: hunt.mode !== "zone" });
+    const flySec = el("input", {
+      type: "number",
+      min: String(FLY_WING_AUTO.min),
+      max: String(FLY_WING_AUTO.max),
+      value: String(config.flyWingAfterSec ?? FLY_WING_AUTO.default),
+      disabled: !config.flyWingAfterSec || hunt.mode !== "zone",
+    });
+    const flyValue = () => Math.min(FLY_WING_AUTO.max, Math.max(FLY_WING_AUTO.min, Math.round(Number(flySec.value) || FLY_WING_AUTO.default)));
+    flyOn.addEventListener("change", () => this.send((c) => (flyOn.checked ? (c.flyWingAfterSec = flyValue()) : delete c.flyWingAfterSec)));
+    flySec.addEventListener("change", () => this.send((c) => (c.flyWingAfterSec = flyValue())));
     const mkBoss = (mode: AutoCombatConfig["bosses"]) => {
       const r = el("input", { type: "radio", name: "auto-bosses", checked: config.bosses === mode });
       r.addEventListener("change", () => this.send((c) => (c.bosses = mode)));
@@ -249,6 +265,27 @@ export class AutoConfigWindow {
       el("p", { className: "chips-label" }, "Boss de zone"),
       el("label", { className: "radio", title: "L'auto-combat ignore le boss et ses serviteurs, sauf s'ils vous attaquent." }, mkBoss("avoid"), " Ne pas attaquer le boss"),
       el("label", { className: "radio", title: "Quand le boss est à portée, l'auto-combat n'attaque que lui. Il ne part pas le chercher." }, mkBoss("focus"), " N'attaquer que le boss quand il est à portée"),
+      el("p", { className: "chips-label" }, "Automatismes"),
+      el(
+        "label",
+        { className: "potion", title: "Quand un monstre vous attaque, en jeu manuel sans ordre en cours ou en auto « sur place », le personnage le frappe (et revient ensuite à sa place en mode sur place)." },
+        retaliate,
+        " Riposter quand un monstre m'attaque",
+      ),
+      el(
+        "label",
+        { className: "potion", title: "Quand une faille s'ouvre dans votre zone, l'auto-combat y va et vide ses vagues, puis reprend sa chasse." },
+        rifts,
+        " Rejoindre les failles",
+      ),
+      el(
+        "label",
+        { className: "potion", title: `Seulement en chasse « toute la zone » : sans monstre à ${FLY_WING_AUTO.sightTiles} tuiles depuis ce délai, utilise une Plume de Huginn du sac (boutique).` },
+        flyOn,
+        " Plume de Huginn après ",
+        flySec,
+        " s sans monstre proche",
+      ),
       el("p", { className: "hint" }, "Astuce : les puces au-dessus de la barre de compétences changent cette sélection en un clic. Survoler ou cliquer un monstre en fait la cible prioritaire."),
     );
   }

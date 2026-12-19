@@ -228,6 +228,13 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE characters ADD COLUMN homun JSONB;
     `,
   },
+  {
+    version: 14,
+    name: "compteurs journaliers : heure de bonus, premier coup de boss (contrat 2.25)",
+    sql: `
+      ALTER TABLE characters ADD COLUMN daily JSONB;
+    `,
+  },
 ];
 
 /** Applique les migrations manquantes, chacune dans sa transaction, sous un verrou consultatif. */

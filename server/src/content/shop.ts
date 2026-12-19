@@ -23,6 +23,8 @@ export const SHOP: ShopEntry[] = [
   { item: "sage_infusion", price: 2 },
   { item: "urd_water", price: 1 },
   { item: "eir_elixir", price: 25 },
+  // Plume de Huginn (2.25, Fly Wing, 60 zeny comme dans Ragnarok).
+  { item: "huginn_feather", price: 60 },
   // Aliments d'homoncule (2.21).
   { item: "honeycomb", price: 6 },
   { item: "clay_loaf", price: 6 },

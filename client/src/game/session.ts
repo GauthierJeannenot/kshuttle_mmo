@@ -380,6 +380,16 @@ export class GameSession {
     return this.send({ t: "salvage", item, quantity });
   }
 
+  /** Heure de bonus (2.25) : allumer ou mettre en pause. */
+  toggleBonus(enabled: boolean): boolean {
+    return this.send({ t: "bonus_toggle", enabled });
+  }
+
+  /** Build conseillé (2.25) : points libres et barres. */
+  applyReferenceBuild(id: string): boolean {
+    return this.send({ t: "apply_reference_build", id });
+  }
+
   /** Coffre : déposer ou reprendre `quantity` unités d'un objet (près du gardien, vérifié par le serveur). */
   storageDeposit(item: ItemUid, quantity: number): boolean {
     return this.send({ t: "storage_deposit", item, quantity });

@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BASE_CLASSES, type Job } from "../../shared/protocol.ts";
 import { gearFor, TIER2_GEAR } from "../scripts/balance-gear.ts";
-import { REFERENCE_BUILDS } from "../scripts/reference-builds.ts";
+import { REFERENCE_BUILDS } from "../src/content/reference-builds.ts";
 import { runBot } from "./sim-helpers.ts";
 
 describe("équilibrage du combat (stats de Ragnarok)", () => {
@@ -88,7 +88,7 @@ describe("règle des 60 % : classes de départ, niveau 1 → 20", () => {
 });
 
 /**
- * Évolutions sur leurs barres types (choix de Gauthier du 18/12/2026, `scripts/reference-builds.ts`) : du niveau 20 au
+ * Évolutions sur leurs barres types (choix de Gauthier du 18/12/2026, `content/reference-builds.ts`) : du niveau 20 au
  * niveau 30 dans les Monts, en auto-combat seul, moyenne des graines 7, 8 et 9 (une seule graine est trop bruitée).
  * Les évolutions de dégâts (`top`) vont au moins à 60 % du rythme de la plus rapide ; les hybrides visent 70 %
  * (bornes 55 à 85 %) ; un build de groupe (Vargr affaiblisseur) n'a pas de cible seul. Freins : `JOB_TEMPO` et
