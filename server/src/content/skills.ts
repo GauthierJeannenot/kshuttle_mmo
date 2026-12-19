@@ -718,9 +718,9 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
  * moins de la plus rapide, les hybrides vers 70 %.
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {
-  merchant: 0.4,
+  merchant: 0.3,
   thunder: 6.7,
-  bulwark: 7.2,
+  bulwark: 3.8,
   smith: 5.5,
   alchemist: 2.2,
   runecaster: 1.12,
