@@ -55,7 +55,7 @@ import { baseAttributes, unspentPoints, type Attributes } from "./combat/stats.t
 import { ITEMS_BY_ID } from "./content/items.ts";
 import type { EquipState } from "./equipment.ts";
 import { DEFAULT_JOB } from "./content/progression.ts";
-import { SKILLS_BY_ID, spentPoints, treeOf, treePoints } from "./content/skills.ts";
+import { REMOVED_SKILLS, SKILLS_BY_ID, spentPoints, treeOf, treePoints } from "./content/skills.ts";
 import { migrate } from "./migrations.ts";
 import { parseQuests } from "./quests.ts";
 import type { ForgeRankingEntry } from "./forge-ranking.ts";
@@ -303,7 +303,8 @@ export function parseJobs(raw: unknown): Partial<Record<Job, JobProgress>> {
 
 /**
  * Compétences relues pour la classe `job` : un arbre dont une compétence n'en fait plus partie, dépasse son
- * niveau maximal ou coûte plus que les points de l'arbre repart vide (points rendus).
+ * niveau maximal ou coûte plus que les points de l'arbre repart vide (points rendus). Une compétence retirée du
+ * jeu (`REMOVED_SKILLS`) est seulement oubliée.
  */
 export function parseSkills(raw: unknown, job: Job, jobs: Partial<Record<Job, JobProgress>>): SkillAllocation {
   const src = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<"base" | "evolution", unknown>>;
@@ -312,6 +313,8 @@ export function parseSkills(raw: unknown, job: Job, jobs: Partial<Record<Job, Jo
     if (!levels || typeof levels !== "object") return {};
     const out: Record<SkillId, number> = {};
     for (const [id, lv] of Object.entries(levels as Record<string, unknown>)) {
+      // Compétence retirée du jeu : seuls ses points sont rendus, le reste de l'arbre est gardé.
+      if (REMOVED_SKILLS.has(id)) continue;
       const def = SKILLS_BY_ID.get(id);
       if (!def || treeOf(def, job) !== name || !Number.isInteger(lv) || (lv as number) < 1 || (lv as number) > def.maxLevel) return {};
       out[id] = lv as number;

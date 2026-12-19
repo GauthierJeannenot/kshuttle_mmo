@@ -124,6 +124,8 @@ export interface BuffEffect {
   chancePct?: number;
   /** Montant différent pour les membres du groupe (Fièvre de la forge, Force de Brokkr). */
   partyAmount?: number;
+  /** Types d'arme qui en profitent chez les membres du groupe, à la place de `weapons` (Fièvre de la forge). */
+  partyWeapons?: WeaponType[];
 }
 
 export type SkillEffect =
@@ -419,8 +421,11 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} et ${items[items.length - 1]}`;
 }
 
+/** Types d'arme : il suffit d'en porter un (« l'épée ou la lance »). */
 function weapons(ws: WeaponType[]): string {
-  return list(ws.map((w) => WEAPON_LABEL[w]));
+  const items = ws.map((w) => WEAPON_LABEL[w]);
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} ou ${items[items.length - 1]}`;
 }
 
 /** « 15 % » pour les stats en pourcentage (et le critique, en dixièmes), sinon « 10 ». */
@@ -548,8 +553,9 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
           break;
       }
       const cond = e.weapons ? ` (avec ${weapons(e.weapons)})` : "";
+      const partyCond = e.partyWeapons ? `, avec une arme de mêlée` : "";
       const chance = e.chancePct !== undefined && e.chancePct < 100 ? `${e.chancePct} % de chance : ` : "";
-      const party = e.partyAmount !== undefined && e.stat ? ` Membres du groupe : ${statPhrase(e.stat, e.partyAmount)}.` : "";
+      const party = e.partyAmount !== undefined && e.stat ? ` Membres du groupe : ${statPhrase(e.stat, e.partyAmount)}${partyCond}.` : "";
       return `${chance}${capitalize(parts.join(", "))}${cond} ${allies} pendant ${seconds(e.durationMs)}.${party}`;
     }
     case "knockback":
@@ -693,21 +699,31 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
 /**
  * Tempo par classe (règle des 60 % pour les évolutions, choix de Gauthier du 18/12/2026) : multiplie la recharge et
  * l'incantation des compétences offensives lancées par cette classe. Au-dessus de 1 : classe freinée ; en dessous :
- * classe poussée. Chiffres calés au bot (`scripts/balance-60.ts`).
+ * classe poussée. Classes de départ calées au bot (`scripts/balance-60.ts`) ; évolutions calées le 18/12/2026 sur leurs
+ * barres types (`scripts/reference-builds.ts`, `scripts/balance-evolutions.ts`) : les évolutions de dégâts à 60 % au
+ * moins de la plus rapide, les hybrides vers 70 %.
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {
   merchant: 0.4,
-  thunder: 3.5,
-  bulwark: 2.2,
+  thunder: 6.7,
+  bulwark: 7.2,
   smith: 5.5,
-  alchemist: 5,
-  runecaster: 0.7,
-  vitki: 0.45,
-  skald: 0.12,
-  hunter: 0.8,
-  shadowblade: 1,
-  vargr: 1,
+  alchemist: 2.2,
+  runecaster: 1.12,
+  skald: 0.3,
+  hunter: 1.35,
+  shadowblade: 1.1,
+  vargr: 0.3,
   valkyrie: 0.8,
+};
+
+/**
+ * Frein de l'attaque normale par classe (18/12/2026) : multiplie le délai entre deux attaques normales, pour les
+ * classes dont les dégâts viennent surtout de l'attaque normale et de leurs renforts (que `JOB_TEMPO` ne touche pas).
+ */
+export const JOB_ATTACK_TEMPO: Partial<Record<Job, number>> = {
+  smith: 1.32,
+  volva: 1.4,
 };
 
 /** Tempo de `job` pour `skill` (1 hors compétence offensive ou classe sans réglage). */
@@ -802,6 +818,12 @@ function isSupportDef(skill: SkillDef): boolean {
 }
 
 export const SKILLS: SkillDef[] = SKILL_TREE_SOURCES.map(buildSkill);
+
+/**
+ * Compétences retirées du jeu : oubliées au chargement d'un personnage, leurs points rendus, sans vider le reste
+ * de l'arbre. Vigueur de Thor : réunie à la Rage de Módi le 18/12/2026.
+ */
+export const REMOVED_SKILLS: ReadonlySet<SkillId> = new Set(["thor_vigor"]);
 export const SKILLS_BY_ID: ReadonlyMap<SkillId, SkillDef> = new Map(SKILLS.map((s) => [s.id, s]));
 
 /** Informations publiques des compétences (envoyées dans `welcome`). */
