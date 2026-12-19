@@ -114,7 +114,8 @@ describe("règles pures", () => {
   it("recyclage : moitié de la valeur, arrondie à l'unité inférieure", () => {
     const blade = createItem("ash_blade");
     assert.equal(salvageValue(blade, 1), Math.floor(blade.value / 2));
-    assert.equal(salvageValue(createItem("glowmoss_tuft", { quantity: 10 }), 10), 10);
+    const moss = createItem("glowmoss_tuft", { quantity: 10 });
+    assert.equal(salvageValue(moss, 10), Math.floor((moss.value * 10) / 2));
   });
 });
 

@@ -579,6 +579,8 @@ export class World {
    * tirages du combat (les simulations d'équilibrage à graine fixe restent identiques). Graine fixe si `rng` l'est.
    */
   private readonly weaponDropRng: () => number;
+  /** Écart entre les taux de butin réglés et ceux de Ragnarok (19/12/2026), sur un flux à part : voir `rollLoot`. */
+  private readonly lootRng: () => number;
   private readonly now: () => number;
   private nextMonsterId = 1;
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
@@ -591,7 +593,12 @@ export class World {
     if (options.rng) {
       let seed = 0x9e3779b9;
       this.weaponDropRng = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0), seed / 4294967296);
-    } else this.weaponDropRng = Math.random;
+      let lootSeed = 0x85ebca6b;
+      this.lootRng = () => ((lootSeed = (Math.imul(lootSeed, 1664525) + 1013904223) >>> 0), lootSeed / 4294967296);
+    } else {
+      this.weaponDropRng = Math.random;
+      this.lootRng = Math.random;
+    }
     this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
     this.log = options.log ?? (() => {});
@@ -4354,22 +4361,43 @@ export class World {
     return out;
   }
 
-  /** Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss). */
+  /**
+   * Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss).
+   *
+   * Une entrée réglée le 19/12/2026 (`roChance`) consomme sur le flux du combat les mêmes tirages qu'avec sa chance de
+   * Ragnarok (tirage, puis quantité ou objet si ce tirage passait) : à taux baissé, le même tirage décide avec la chance
+   * réglée ; à taux relevé, un échec devient un succès sur `lootRng`. Changer ces taux ne décale donc pas le combat des
+   * simulations d'équilibrage à graine fixe.
+   */
   rollLoot(type: MonsterTypeId, mvp = false): ItemInstance[] {
     const out: ItemInstance[] = [];
     for (const entry of (mvp ? MVP_LOOT_TABLES : LOOT_TABLES)[type] ?? []) {
-      if ((entry.weaponDrop ? this.weaponDropRng : this.rng)() >= entry.chance) continue;
+      let rng = entry.weaponDrop ? this.weaponDropRng : this.rng;
+      const base = entry.roChance ?? entry.chance;
+      const roll = rng();
+      const mainHit = roll < base;
+      let hit = mainHit;
+      if (entry.roChance !== undefined) {
+        if (entry.chance <= base) hit = roll < entry.chance;
+        else if (!mainHit) {
+          hit = this.lootRng() < (entry.chance - base) / (1 - base);
+          // Succès ajouté : ses tirages (quantité, objet) passent par le flux à part.
+          rng = this.lootRng;
+        }
+      }
+      if (!mainHit && !hit) continue;
       if (entry.slottedFromZone !== undefined) {
-        const pool = slottedEquipmentOfZone(entry.slottedFromZone);
-        const def = pool[Math.floor(this.rng() * pool.length)];
-        if (def) out.push(createItem(def.id, { slotted: true }));
+        const max = entry.slottedMaxLevel;
+        const pool = slottedEquipmentOfZone(entry.slottedFromZone).filter((d) => max === undefined || d.minLevel <= max);
+        const def = pool[Math.floor(rng() * pool.length)];
+        if (def && hit) out.push(createItem(def.id, { slotted: true }));
         continue;
       }
       if (!entry.item) continue;
       const min = entry.min ?? 1;
       const max = entry.max ?? min;
-      const quantity = min + Math.floor(this.rng() * (max - min + 1));
-      out.push(createItem(entry.item, { quantity, slotted: entry.slotted ?? false }));
+      const quantity = min + Math.floor(rng() * (max - min + 1));
+      if (hit) out.push(createItem(entry.item, { quantity, slotted: entry.slotted ?? false }));
     }
     return out;
   }

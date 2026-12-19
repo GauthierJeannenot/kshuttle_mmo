@@ -260,9 +260,11 @@ describe("intégration : auto-combat", () => {
     // Petite zone : un vættelin à quelques tuiles du point d'apparition.
     const zone = zoneFromMap("arena", "Arène", ["##########", "#P.....w.#", "#........#", "##########"], { w: "moss_wight" });
     const store = new MemoryCharacterStore();
-    // Aléa fixe à 0,3 : le monstre lâche son butin ; un aléa plus bas ferait toujours rater le joueur
-    // (attributs à 1) et toucher le monstre (fiche brute de Ragnarok).
-    const server = new GameServer({ port: 0, store, logger: silentLogger, allowGuests: true, zone, rng: () => 0.3, manualTicks: true });
+    // Aléa alterné 0,3 / 0,1 : 0,3 laisse le joueur toucher (un aléa toujours bas le ferait toujours rater,
+    // attributs à 1), 0,1 fait tomber la mousse-lueur (17,5 % depuis les taux par palier du 19/12/2026).
+    let draw = 0;
+    const rng = (): number => (draw++ % 2 ? 0.1 : 0.3);
+    const server = new GameServer({ port: 0, store, logger: silentLogger, allowGuests: true, zone, rng, manualTicks: true });
     const p = await server.start();
     const c = await TestClient.connect(p);
     try {

@@ -10,7 +10,7 @@
  */
 
 import type { ItemDefId, MonsterTypeId } from "../../../shared/protocol.ts";
-import { ITEMS, tierZone, type EquipmentDef } from "./items.ts";
+import { COMPONENT_RATE_BY_ZONE, COMPONENT_ZONE, ITEMS, tierZone, type EquipmentDef } from "./items.ts";
 import { MONSTER_TYPES_BY_ID } from "./monsters.ts";
 
 export interface LootEntry {
@@ -25,23 +25,38 @@ export interface LootEntry {
   slotted?: boolean;
   /** Tirer la version à emplacements d'un équipement au hasard parmi ceux de cette zone (1 à 3). */
   slottedFromZone?: number;
+  /** Avec `slottedFromZone` : seulement les équipements de niveau requis inférieur ou égal (les plus hauts sont réservés aux boss). */
+  slottedMaxLevel?: number;
+  /**
+   * Chance de Ragnarok avant les réglages du 19/12/2026 (taux par palier, âmes et emplacements à temps égal). Le tirage
+   * garde celle-ci sur le flux de hasard du combat et applique l'écart sur un flux à part (voir `World.rollLoot`).
+   */
+  roChance?: number;
   /** Arme sans emplacement (`weaponDrops`) : tirée sur un flux de hasard à part (voir `World.weaponDropRng`). */
   weaponDrop?: true;
 }
 
-/** Chance d'une âme par victoire (carte de Ragnarok : 0,01 %). */
+/** Chance d'une âme par victoire (carte de Ragnarok : 0,01 %), sur le monstre le plus rapide à tuer ; voir `SOUL_FARM_HOURS`. */
 export const SOUL_CHANCE = 0.0001;
 /** Chance d'une pierre élémentaire, lâchée par les monstres de son élément (Ragnarok : 0,1 à 1 %). */
 export const STONE_CHANCE = 0.005;
-/** Chance d'un équipement à emplacements par victoire sur un monstre ordinaire / un boss. */
+/** Chance d'un équipement à emplacements par victoire sur un monstre ordinaire (le plus rapide à tuer, voir `SLOTTED_FARM_HOURS`) / un boss. */
 export const SLOTTED_CHANCE = 0.0001;
+/**
+ * Versions à emplacements réservées aux boss (Gauthier, 19/12/2026) : à partir de ce niveau requis, les monstres
+ * ordinaires ne les lâchent plus ; restent la table du boss de la zone et la forge avec son composant.
+ */
+export const BOSS_ONLY_SLOTTED_MIN_LEVEL = 27;
 export const BOSS_SLOTTED_CHANCE = 0.05;
 /** Composant de forge d'un boss : table normale / table MVP (contrat 2.13). */
 export const BOSS_CORE_CHANCE = 0.97;
 export const MVP_CORE_CHANCE = 0.5;
 
-/** Composants, âmes et équipements à emplacements ; les armes sans emplacement s'y ajoutent plus bas. */
-const BASE_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
+/**
+ * Tables aux taux de Ragnarok. Les taux réels (`BASE_LOOT_TABLES`) en dérivent : composants au taux de leur zone,
+ * âmes et équipements à emplacements à temps de chasse égal sur tous les monstres.
+ */
+const RO_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = {
   moss_wight: [
     { item: "rime_stone", chance: STONE_CHANCE },
     { item: "glowmoss_tuft", chance: 0.7, min: 1, max: 2 },
@@ -147,6 +162,45 @@ export const REFERENCE_KILLS_PER_HOUR: Partial<Record<MonsterTypeId, { zone: 1 |
   abyss_wyrmling: { zone: 3, kills: 210 },
 };
 
+/**
+ * Temps de chasse moyen pour voir tomber une âme précise, ou un équipement à emplacements de la zone, sur n'importe
+ * quel monstre ordinaire (Gauthier, 19/12/2026 : âmes et emplacements « horizontaux », même temps partout). Calé sur
+ * le monstre le plus rapide à tuer, qui garde le 0,01 % de Ragnarok ; les monstres plus lents ont un taux relevé.
+ */
+const FASTEST_KILLS_PER_HOUR = Math.max(...Object.values(REFERENCE_KILLS_PER_HOUR).map((r) => r?.kills ?? 0));
+export const SOUL_FARM_HOURS = 1 / (FASTEST_KILLS_PER_HOUR * SOUL_CHANCE);
+export const SLOTTED_FARM_HOURS = 1 / (FASTEST_KILLS_PER_HOUR * SLOTTED_CHANCE);
+
+/** Chance par victoire pour un temps de chasse moyen de `hours` sur ce monstre ; `fallback` s'il n'a pas de référence (boss). */
+function chanceForHours(monster: MonsterTypeId, hours: number, fallback: number): number {
+  const ref = REFERENCE_KILLS_PER_HOUR[monster];
+  return ref ? Math.round(1e7 / (ref.kills * hours)) / 1e7 : fallback;
+}
+
+/** Taux réels : composants au taux de leur zone, âmes et emplacements à temps égal, hauts emplacements aux boss. */
+const BASE_LOOT_TABLES: Record<MonsterTypeId, LootEntry[]> = Object.fromEntries(
+  (Object.entries(RO_LOOT_TABLES) as Array<[MonsterTypeId, LootEntry[]]>).map(([monster, entries]) => {
+    const ordinary = REFERENCE_KILLS_PER_HOUR[monster] !== undefined;
+    return [
+      monster,
+      entries.map((e): LootEntry => {
+        const zone = e.item ? COMPONENT_ZONE[e.item] : undefined;
+        if (zone) return { ...e, roChance: e.chance, chance: e.chance * COMPONENT_RATE_BY_ZONE[zone] };
+        if (ordinary && e.item?.startsWith("soul_")) return { ...e, roChance: e.chance, chance: chanceForHours(monster, SOUL_FARM_HOURS, e.chance) };
+        if (ordinary && e.slottedFromZone !== undefined) {
+          return {
+            ...e,
+            roChance: e.chance,
+            chance: chanceForHours(monster, SLOTTED_FARM_HOURS, e.chance),
+            slottedMaxLevel: BOSS_ONLY_SLOTTED_MIN_LEVEL - 1,
+          };
+        }
+        return e;
+      }),
+    ];
+  }),
+) as Record<MonsterTypeId, LootEntry[]>;
+
 /** Meilleure source d'un composant : le monstre qui en donne le plus par heure de chasse ciblée. */
 export function componentSource(item: ItemDefId): { monster: MonsterTypeId; perHour: number } | undefined {
   let best: { monster: MonsterTypeId; perHour: number } | undefined;
@@ -179,16 +233,37 @@ export function farmMinutes(materials: Array<{ item: ItemDefId; quantity: number
 }
 
 /**
- * Temps de chasse visé pour les composants d'un équipement fabriqué (Gauthier, 19/12) : de plus en plus long avec
- * le niveau requis et le prix de l'objet. 10 min + 1 min par 10 ◉ de valeur (Lame de frêne 10 min, Hache
- * d'abordage 37 min, armes de niveau 2 : 1 à 2,5 h, armes de niveau 3 : 3 à 4,5 h). Armures et accessoires idem.
+ * Temps de chasse visé pour les composants d'un équipement fabriqué, selon son niveau requis (Gauthier, 19/12/2026) :
+ * 10 min au niveau 1, 2 h au niveau 30, exponentiel entre les deux (×2 tous les ~8 niveaux ; niveau 10 ≈ 23 min,
+ * niveau 20 ≈ 50 min) ; la même formule servira aux zones 31-99. Le prix Ragnarok ne fait que nuancer (`priceFactor`).
+ * « Forger les affixes » demande les mêmes composants, donc le même temps (`affixCost`, equipment.ts).
  */
-export function craftFarmMinutes(def: EquipmentDef): number {
-  return 10 + def.value / 10;
+export const CRAFT_MINUTES_LEVEL_1 = 10;
+export const CRAFT_MINUTES_LEVEL_30 = 120;
+
+export function levelFarmMinutes(minLevel: number): number {
+  return CRAFT_MINUTES_LEVEL_1 * (CRAFT_MINUTES_LEVEL_30 / CRAFT_MINUTES_LEVEL_1) ** ((Math.max(1, minLevel) - 1) / 29);
 }
 
-/** Temps de chasse visé pour le composant de « Forger les affixes », à tous les paliers (Gauthier, 19/12). */
-export const AFFIX_FARM_MINUTES = 60;
+/** Écart de prix permis autour de la courbe du niveau : ±30 %. */
+export const PRICE_SPREAD = 0.3;
+
+/**
+ * Nuance de prix : valeur de l'objet comparée à la médiane des équipements de son palier, racine quatrième,
+ * bornée à 1 ± `PRICE_SPREAD` (une pièce 4 fois plus chère que la médiane ≈ +30 %).
+ */
+function priceFactor(def: EquipmentDef): number {
+  const values = ITEMS.filter((d): d is EquipmentDef => d.kind === "equipment" && d.tier === def.tier)
+    .map((d) => d.value)
+    .sort((a, b) => a - b);
+  const median = values[Math.floor(values.length / 2)] ?? def.value;
+  const f = (Math.max(1, def.value) / Math.max(1, median)) ** (Math.log(1 + PRICE_SPREAD) / Math.log(4));
+  return Math.min(1 + PRICE_SPREAD, Math.max(1 - PRICE_SPREAD, f));
+}
+
+export function craftFarmMinutes(def: EquipmentDef): number {
+  return levelFarmMinutes(def.minLevel) * priceFactor(def);
+}
 
 /** Voir une arme tomber demande environ ce multiple du temps de chasse de ses composants. */
 export const WEAPON_DROP_FARM_FACTOR = 2;

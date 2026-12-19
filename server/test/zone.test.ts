@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { collides } from "../../shared/simulation.ts";
 import { TILE } from "../../shared/protocol.ts";
 import { MONSTER_TYPES, MONSTER_TYPES_BY_ID } from "../src/content/monsters.ts";
-import { LOOT_TABLES } from "../src/content/loot.ts";
+import { BOSS_ONLY_SLOTTED_MIN_LEVEL, LOOT_TABLES, REFERENCE_KILLS_PER_HOUR, SLOTTED_FARM_HOURS, SOUL_FARM_HOURS } from "../src/content/loot.ts";
 import { ITEMS_BY_ID } from "../src/content/items.ts";
 import { ZONES } from "../src/content/zones.ts";
 import { findPath } from "../src/pathfinding.ts";
@@ -63,7 +63,11 @@ describe("zones et contenu", () => {
         assert.ok(e.chance > 0 && e.chance <= 1);
         if (!e.item) {
           assert.ok(e.slottedFromZone, "entrée sans objet : équipement à emplacements d'une zone");
-          assert.ok(e.chance <= 0.0001, "équipement à emplacements très rare");
+          // Même temps de chasse sur tous les monstres (19/12/2026) : 0,01 % sur le plus rapide à tuer, relevé ailleurs.
+          const ref = REFERENCE_KILLS_PER_HOUR[m.id];
+          if (ref) assert.ok(Math.abs(ref.kills * e.chance * SLOTTED_FARM_HOURS - 1) < 0.01, `${m.id} : emplacements en ${SLOTTED_FARM_HOURS} h`);
+          else assert.ok(e.chance <= 0.0001, "équipement à emplacements très rare");
+          assert.equal(e.slottedMaxLevel, BOSS_ONLY_SLOTTED_MIN_LEVEL - 1, "les pièces du haut sont réservées aux boss");
           kinds.add("slotted");
           continue;
         }
@@ -76,7 +80,12 @@ describe("zones et contenu", () => {
           continue;
         }
         kinds.add(def.kind);
-        if (def.kind === "soul") assert.equal(e.chance, 0.0001, "âmes au taux de Ragnarok");
+        if (def.kind === "soul") {
+          // Même temps de chasse sur tous les monstres (19/12/2026) : le 0,01 % de Ragnarok sur le plus rapide à tuer.
+          const ref = REFERENCE_KILLS_PER_HOUR[m.id];
+          if (ref) assert.ok(Math.abs(ref.kills * e.chance * SOUL_FARM_HOURS - 1) < 0.01, `${m.id} : âme en ${SOUL_FARM_HOURS} h`);
+          else assert.equal(e.chance, 0.0001, "âmes au taux de Ragnarok");
+        }
       }
       assert.deepEqual([...kinds].sort(), ["material", "slotted", "soul"]);
     }
