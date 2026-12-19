@@ -215,6 +215,8 @@ export const ITEMS: ItemDef[] = [
   // --- Composants de forge (butin des monstres) ---------------------------
   component("glowmoss_tuft", "Touffe de mousse-lueur", "common", 2, 1),
   component("root_dew", "Rosée des racines", "uncommon", 10, 1),
+  component("grub_fluff", "Duvet de larve", "common", 1, 1),
+  component("moon_clover", "Trèfle de lune", "common", 1, 1),
   component("rime_tusk", "Défense givrée", "common", 2, 1),
   component("frosted_hide", "Cuir givré", "common", 2, 1),
   component("iron_fang", "Croc de fer", "common", 3, 1),
@@ -361,6 +363,8 @@ export const ITEMS: ItemDef[] = [
 
   // --- Âmes (cartes de Ragnarok des monstres modèles) ------------------------
   soul("soul_moss_wight", "Âme de vættelin des mousses", "rare", "armor", { bonus: { luk: 2, perfectDodge: 10 } }, "Armure : CHA +2, esquive parfaite +1 %."), // Poring
+  soul("soul_root_grub", "Âme de larve des racines", "rare", "armor", { bonus: { vit: 1, maxHp: 100 } }, "Armure : VIT +1, PV max +100."), // Fabre
+  soul("soul_mani_hare", "Âme de lièvre de Máni", "rare", "armor", { bonus: { luk: 1, crit: 10, perfectDodge: 10 } }, "Armure : CHA +1, critique +1 %, esquive parfaite +1 %."), // Lunatic
   soul("soul_rime_boar", "Âme de grisgivre", "rare", "weapon", { inflict: { ailment: "stun", chancePct: 5, on: "attack" } }, "Arme : 5 % d'étourdir la cible en attaquant."), // Savage Babe
   soul("soul_iron_wolf", "Âme de louve de Járnviðr", "rare", "armor", { bonus: { int: 1 } }, "Armure : INT +1."), // Baby Desert Wolf
   soul("soul_myrljos", "Âme de mýrljós", "rare", "weapon", { damageVsRace: { demihuman: 20 } }, "Arme : +20 % de dégâts contre les humanoïdes."), // Hydra
