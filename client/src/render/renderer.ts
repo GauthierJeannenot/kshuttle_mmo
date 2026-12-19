@@ -42,6 +42,8 @@ export interface RenderView {
   isBoss?: (e: EntityState) => boolean;
   /** Tombes des boss morts (2.13). */
   tombs?: Vec2[];
+  /** Faille ouverte dans la zone (2.24). */
+  rift?: Vec2 | null;
   /** Dernière attaque lancée et dernier coup reçu par entité (animations). */
   cues?: (id: EntityId) => AnimCue | undefined;
 }
@@ -67,7 +69,7 @@ const COLORS = {
   companion: 0xb58a5a,
   /** Piège au sol du Chasseur (2.22). */
   trap: 0xd9a441,
-  /** Zone au sol (2.24), teinte par défaut ; voir `GROUND_COLORS`. */
+  /** Zone au sol (2.25), teinte par défaut ; voir `GROUND_COLORS`. */
   ground: 0x9fd3ff,
   /** Porte vers une autre zone. */
   gate: 0x7fb7d9,
@@ -106,7 +108,7 @@ interface EntityVisual {
   cart: THREE.Group | null;
 }
 
-/** Zones au sol (2.24) : Safety Wall bleu, Fire Wall rouge-orangé, Land Protector vert. */
+/** Zones au sol (2.25) : Safety Wall bleu, Fire Wall rouge-orangé, Land Protector vert. */
 const GROUND_COLORS: Record<GroundType, number> = {
   safety_wall: 0x7fc4ff,
   fire_wall: 0xff6a2b,
@@ -155,6 +157,11 @@ export class Renderer {
   private readonly hoverRing: THREE.Mesh;
   private readonly destination: THREE.Mesh;
   private readonly tombs: THREE.Mesh[] = [];
+  /** Porte de faille (2.24) : un anneau violet qui tourne. */
+  private readonly riftMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(0.9, 0.12, 8, 32),
+    new THREE.MeshBasicMaterial({ color: 0xb04cff, transparent: true, opacity: 0.85 }),
+  );
   private readonly tombGeometry = new THREE.BoxGeometry(0.35, 0.7, 0.12).translate(0, 0.35, 0);
   private readonly tombMaterial = new THREE.MeshLambertMaterial({ color: COLORS.tomb });
   private readonly raycaster = new THREE.Raycaster();
@@ -173,7 +180,7 @@ export class Renderer {
     companion: new THREE.BoxGeometry(0.4, 0.5, 0.4).translate(0, 0.25, 0),
     /** Piège (2.22) : disque plat posé au sol. */
     trap: new THREE.CylinderGeometry(0.3, 0.34, 0.06, 6).translate(0, 0.03, 0),
-    /** Zone au sol (2.24) : disque de rayon 1, mis à l'échelle du rayon de la zone. */
+    /** Zone au sol (2.25) : disque de rayon 1, mis à l'échelle du rayon de la zone. */
     ground: new THREE.CylinderGeometry(1, 1, 0.03, 24).translate(0, 0.015, 0),
     /** Arche : demi-anneau debout. */
     gate: new THREE.TorusGeometry(0.42, 0.09, 8, 20, Math.PI),
@@ -345,6 +352,7 @@ export class Renderer {
     }
 
     this.updateTombs(view.tombs ?? []);
+    this.updateRift(view.rift ?? null);
 
     const me = view.you ? view.entities.find((e) => e.id === view.you) : undefined;
     if (me) this.follow(me.pos);
@@ -364,7 +372,7 @@ export class Renderer {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const bodies: THREE.Object3D[] = [];
-    // Les pièges (2.22) et zones au sol (2.24) ne se sélectionnent pas.
+    // Les pièges (2.22) et zones au sol (2.25) ne se sélectionnent pas.
     for (const v of this.entities.values()) if (v.kind !== "trap" && v.kind !== "ground" && (!filter || filter(v.kind))) bodies.push(v.body);
     const hit = this.raycaster.intersectObjects(bodies, false)[0];
     return (hit?.object.userData.entityId as EntityId | undefined) ?? null;
@@ -413,7 +421,7 @@ export class Renderer {
     const mate = e.kind === "player" && e.id !== view.you && (view.isPartyMember?.(e.id) ?? false);
     const boss = view.isBoss?.(e) ?? false;
     v.group.scale.setScalar(boss ? 1.8 : 1);
-    // Zone au sol (2.24) : disque à son rayon, translucide, teinté selon le type.
+    // Zone au sol (2.25) : disque à son rayon, translucide, teinté selon le type.
     if (e.ground) v.body.scale.set(e.ground.radius, 1, e.ground.radius);
     const base = e.ground ? GROUND_COLORS[e.ground.type] : boss ? COLORS.boss : e.id === view.you ? COLORS.self : mate ? COLORS.partyMember : evading ? COLORS.evading : tagger !== null ? COLORS.taggedOther : COLORS[e.kind];
     v.material.color.setHex(dead ? COLORS.dead : base);
@@ -520,6 +528,15 @@ export class Renderer {
     v.group.remove(v.character.root);
     v.character.dispose();
     v.character = null;
+  }
+
+  /** Porte de faille dressée au point de la faille ; elle tourne lentement. */
+  private updateRift(pos: Vec2 | null): void {
+    if (!this.riftMesh.parent) this.scene.add(this.riftMesh);
+    this.riftMesh.visible = !!pos;
+    if (!pos) return;
+    this.riftMesh.position.set(pos.x, 1, pos.y);
+    this.riftMesh.rotation.y = (performance.now() / 1500) % (Math.PI * 2);
   }
 
   /** Une stèle par boss mort, au lieu de sa mort. */

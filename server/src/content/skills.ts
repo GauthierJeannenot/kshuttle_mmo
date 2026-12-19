@@ -102,7 +102,7 @@ export type BuffFlag =
   | "immobile"
   /** Prochaine incantation plus rapide (consommé). */
   | "next_cast"
-  /** Magic Rod (2.24) : annule la prochaine compétence à incantation d'un monstre qui vise le joueur (consommé). */
+  /** Magic Rod (2.25) : annule la prochaine compétence à incantation d'un monstre qui vise le joueur (consommé). */
   | "magic_rod"
   /** Ouvre la Lance de Gunnr. */
   | "fury"
@@ -184,7 +184,7 @@ export type SkillEffect =
    */
   | { kind: "spell_break"; drainPct: number }
   /**
-   * Zone au sol (2.24) : Safety Wall sous l'allié visé (bloque `hits` coups de mêlée), Fire Wall en mur de trois cases
+   * Zone au sol (2.25) : Safety Wall sous l'allié visé (bloque `hits` coups de mêlée), Fire Wall en mur de trois cases
    * entre le lanceur et le monstre visé (chaque case frappe à `pct` % de MATK en feu et repousse, `hits` fois),
    * Land Protector centré sur le lanceur. Durée `durationMs`, rayon `radius` (par case).
    */
@@ -747,7 +747,7 @@ export const PHYSICAL_COOLDOWN_PER_100_PCT = 1500;
  * Tempo par classe (règle des 60 % pour les évolutions, choix de Gauthier du 18/12/2026) : multiplie la recharge et
  * l'incantation des compétences offensives lancées par cette classe. Au-dessus de 1 : classe freinée ; en dessous :
  * classe poussée. Classes de départ calées au bot (`scripts/balance-60.ts`) ; évolutions calées le 18/12/2026 sur leurs
- * barres types (`scripts/reference-builds.ts`, `scripts/balance-evolutions.ts`) : les évolutions de dégâts à 60 % au
+ * barres types (`content/reference-builds.ts`, `scripts/balance-evolutions.ts`) : les évolutions de dégâts à 60 % au
  * moins de la plus rapide, les hybrides vers 70 %.
  */
 export const JOB_TEMPO: Partial<Record<Job, number>> = {

@@ -114,6 +114,9 @@ describe("comportements", () => {
   it("change de cible : un agressif suit son dernier agresseur, un passif garde le premier", () => {
     const { world, p, monsters } = arena("Pdb", { d: "fallen_dvergr", b: "rime_boar" });
     const p2 = world.addPlayer({ characterId: 2, name: "J2", data: jobData("t", p.pos, "bulwark", { shield_bash: 1, oak_wall: 1 }) });
+    // Pas de riposte (2.24) : seules les frappes à la main comptent.
+    p.data.autoCombat.config.retaliate = false;
+    p2.data.autoCombat.config.retaliate = false;
     const dvergr = monsters.find((m) => m.type.id === "fallen_dvergr")!;
     const boar = monsters.find((m) => m.type.id === "rime_boar")!;
     for (const m of [dvergr, boar]) {

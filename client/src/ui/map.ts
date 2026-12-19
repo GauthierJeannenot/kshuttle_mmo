@@ -75,7 +75,7 @@ class MapCanvas {
     const s = this.scale;
     const dot = Math.max(2, s * 0.45);
     for (const e of view.entities) {
-      // Zones au sol (2.24) : pas sur la carte.
+      // Zones au sol (2.25) : pas sur la carte.
       if (e.id === view.you || e.kind === "ground") continue;
       const p = worldToMap(e.pos, s);
       ctx.fillStyle = view.isDead(e.id)

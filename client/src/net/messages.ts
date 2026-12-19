@@ -27,6 +27,9 @@ const SERVER_TYPES = new Set<ServerMessage["t"]>([
   "boss_status",
   "mvp",
   "mvp_reward",
+  "rift",
+  "rift_reward",
+  "boss_bonus",
   "party_invite",
   "party_declined",
   "party",
@@ -191,6 +194,16 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       break;
     case "mvp_reward":
       if (typeof data.monsterType !== "string" || typeof data.xp !== "number") return null;
+      if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "rift":
+      if (typeof data.status !== "string" || !isObject(data.rift) || typeof data.rift.zone !== "string" || !isObject(data.rift.pos)) return null;
+      break;
+    case "rift_reward":
+      if (typeof data.xp !== "number" || !Array.isArray(data.items) || !data.items.every(isItem)) return null;
+      break;
+    case "boss_bonus":
+      if (typeof data.monsterType !== "string" || typeof data.kind !== "string" || typeof data.xp !== "number") return null;
       if (!Array.isArray(data.items) || !data.items.every(isItem)) return null;
       break;
     case "party_invite":

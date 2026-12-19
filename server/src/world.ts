@@ -67,6 +67,13 @@ import {
   type BossStatus,
   type ZoneInfo,
   TRAPS,
+  BONUS_HOUR,
+  BOSS_BONUS,
+  FLY_WING_AUTO,
+  FLY_WING_ITEM,
+  RIFT,
+  type RiftState,
+  SERVER_TICK_HZ,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import {
@@ -192,6 +199,8 @@ import { findPath } from "./pathfinding.ts";
 import { advanceQuests, currentQuest, QUEST_GIVER_ZONE, ensureQuests, nextQuestReset, questReward, questTarget, toDailyQuest } from "./quests.ts";
 import { distance, gateAt, gateToward, monsterZone, type Gate, type Zone } from "./zone.ts";
 import { normalizeText } from "./validate.ts";
+import { ensureDaily, nextDailyReset } from "./daily.ts";
+import { applyReferenceBuild, REFERENCE_BUILDS_BY_ID, referenceBuildFits } from "./content/reference-builds.ts";
 
 export type GameEvent = Extract<ServerMessage, { t: "event" }>;
 export type PrivateMessage = Extract<
@@ -207,6 +216,8 @@ export type PrivateMessage = Extract<
       | "affix_result"
       | "salvage_result"
       | "mvp_reward"
+      | "boss_bonus"
+      | "rift_reward"
       | "vend_shop"
       | "vend_sold"
       | "vend_closed";
@@ -214,7 +225,7 @@ export type PrivateMessage = Extract<
 >;
 /** Messages à toute la zone hors événements (contrat 2.13 : état des boss, victoire MVP). */
 export type ZoneMessage = Extract<ServerMessage, { t: "boss_status" | "mvp" }>;
-export type Announcement = Extract<ServerMessage, { t: "announce" }>;
+export type Announcement = Extract<ServerMessage, { t: "announce" | "rift" }>;
 
 /** Un joueur vient d'entrer dans une porte : la passerelle le fait changer de zone. */
 export interface ZoneTransfer {
@@ -276,7 +287,7 @@ interface Buff {
 }
 
 /** Compagnon invoqué (golem d'argile, plante carnivore) ; `until` en temps de simulation (s). */
-/** Zone au sol (2.24) : Safety Wall, case de Fire Wall, Land Protector ; `until` en temps de simulation (s). */
+/** Zone au sol (2.25) : Safety Wall, case de Fire Wall, Land Protector ; `until` en temps de simulation (s). */
 interface GroundZone {
   id: EntityId;
   owner: EntityId;
@@ -404,8 +415,12 @@ export interface Player {
   mimic: { ratioPct: number; hits: number; element?: Element } | null;
   /** Ripostes restantes de la Riposte venimeuse. */
   poisonReactLeft: number;
-  /** Centre de la zone de chasse en rayon (pris à l'allumage de l'auto-combat). */
+  /** Centre de la zone de chasse en rayon (pris à l'allumage de l'auto-combat) ; point d'ancrage du mode sur place. */
   huntCenter: Vec2;
+  /** Dernier tick d'une compétence lancée à la main (la riposte attend ensuite comme après un déplacement). */
+  manualSkillTick: number;
+  /** Auto-combat sans cible proche depuis ce temps de simulation (Plume de Huginn automatique, 2.24), null = cible. */
+  idleSince: number | null;
   /** Effets des âmes portées (recalculés par `refreshStats`). */
   souls: WornSoulEffects;
   /** Incantation en cours ; `until` en temps de simulation (s). */
@@ -526,6 +541,21 @@ export interface Monster {
   powerAspdPct: number;
   /** Boss mort : sa tombe (contrat 2.13). */
   tomb: { pos: Vec2; diedAt: number; party: string[]; mvp: string } | null;
+  /** Boss : premier joueur qui l'a touché depuis son apparition (récompense de premier coup, 2.24). */
+  firstHitBy: EntityId | null;
+  /** Sorti d'une faille (2.24) : ne réapparaît pas. */
+  rift: boolean;
+}
+
+/** Faille ouverte dans la zone (2.24). `until` en ms (horloge `now`). */
+interface Rift {
+  pos: Vec2;
+  wave: number;
+  until: number;
+  /** Monstres vivants de la vague en cours. */
+  alive: Set<EntityId>;
+  /** Joueurs qui ont porté au moins un coup à un monstre de la faille. */
+  participants: Set<EntityId>;
 }
 
 export type SkillResult = "ok" | RejectReason;
@@ -533,7 +563,7 @@ export type SkillResult = "ok" | RejectReason;
 /** Auto-combat (2.16) : une compétence payée en pièces n'est lancée que sur un monstre au-dessus de ce % de PV. */
 const AUTO_PAID_SKILL_MIN_HP_PCT = 30;
 
-/** Fire Wall (2.24) : une case frappe un même monstre au plus une fois par intervalle, en secondes. */
+/** Fire Wall (2.25) : une case frappe un même monstre au plus une fois par intervalle, en secondes. */
 const FIRE_WALL_HIT_S = 0.3;
 
 export interface PlayerSpawnInput {
@@ -612,6 +642,8 @@ export class World {
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
   partyOf: PartyResolver;
   private readonly log: (msg: string) => void;
+  /** Faille ouverte dans la zone (2.24), null = aucune. */
+  private rift: Rift | null = null;
 
   constructor(zone: Zone, options: WorldOptions = {}) {
     this.zone = zone;
@@ -683,6 +715,8 @@ export class World {
       ailments: new Map(),
       confusion: { nextRollAt: 0, dir: null },
       huntCenter: { ...pos },
+      manualSkillTick: -Infinity,
+      idleSince: null,
       souls: wornSoulEffects(wornItems(data)),
       casting: null,
       sitting: false,
@@ -723,6 +757,7 @@ export class World {
     // Échoppe ouverte (reconnexion, redémarrage) : le vendeur est toujours assis.
     if (data.vending) player.sitting = true;
     ensureQuests(data, this.now());
+    ensureDaily(data, this.now());
     this.players.set(player.id, player);
     return player;
   }
@@ -787,6 +822,8 @@ export class World {
       powerAtkPct: 0,
       powerAspdPct: 0,
       tomb: null,
+      firstHitBy: null,
+      rift: false,
     };
     this.monsters.set(monster.id, monster);
     return monster;
@@ -821,6 +858,7 @@ export class World {
   /** Apparition d'un boss : annonce de son état et compétences d'apparition (escorte). */
   private onBossSpawn(m: Monster): void {
     m.damageBy.clear();
+    m.firstHitBy = null;
     m.tomb = null;
     for (const skill of m.type.skills) {
       if (skill.states.includes("spawn")) this.applyMonsterSkill(m, skill, null);
@@ -955,6 +993,7 @@ export class World {
       questAuto: d.quests.auto,
       ...(d.vending ? { vending: this.vendingState(p) } : {}),
       ...(d.homun ? { homun: this.homunSelfState(p)! } : {}),
+      bonus: { remainingMs: Math.max(0, Math.round(d.daily.bonusMs)), active: d.daily.bonusActive, resetAt: nextDailyReset(nowMs) },
     };
   }
 
@@ -1049,6 +1088,7 @@ export class World {
     if (!skill.basic && !skillOrder.includes(skill.id) && !supportOrder.includes(skill.id)) return "not_on_bar";
     // Lancer une compétence soi-même, c'est reprendre la main.
     this.stopQuestAuto(p, `compétence ${skill.id}`);
+    p.manualSkillTick = this.tick;
     let target: Player | Monster | null;
     if (targetId === null) {
       // `enemy` sans cible : la cible de l'auto-combat, à défaut le monstre autorisé le plus proche à portée.
@@ -1166,6 +1206,38 @@ export class World {
     return "ok";
   }
 
+  /** Allume ou met en pause l'heure de bonus (2.24). */
+  setBonus(playerId: EntityId, enabled: boolean): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    if (p.respawnAt !== null) return "dead";
+    ensureDaily(p.data, this.now());
+    if (enabled && p.data.daily.bonusMs <= 0) return "conditions";
+    p.data.daily.bonusActive = enabled;
+    p.selfDirty = true;
+    return "ok";
+  }
+
+  /** Multiplicateur de l'heure de bonus pour ce joueur (2.24) : 1 sans bonus allumé. */
+  bonusMultiplier(p: Player): number {
+    const d = p.data.daily;
+    return d.bonusActive && d.bonusMs > 0 && !p.offline ? BONUS_HOUR.multiplier : 1;
+  }
+
+  /** Build conseillé (2.24) : points libres dépensés et barres remplies, sans rien remettre à zéro. */
+  applyReferenceBuild(playerId: EntityId, id: string): SkillResult {
+    const p = this.players.get(playerId);
+    if (!p) return "invalid_target";
+    const build = REFERENCE_BUILDS_BY_ID.get(id);
+    if (!build || !referenceBuildFits(build, p.data.job)) return "invalid_item";
+    if (p.respawnAt !== null) return "dead";
+    if (this.isInCombat(p)) return "in_combat";
+    applyReferenceBuild(p.data, build);
+    this.refreshStats(p);
+    p.selfDirty = true;
+    return "ok";
+  }
+
   /** Évolue, une fois pour toutes (classe de départ au métier maximal requis), puis comme `setBuild`. */
   evolveJob(playerId: EntityId, job: Evolution): SkillResult {
     const p = this.players.get(playerId);
@@ -1248,6 +1320,8 @@ export class World {
     if (this.incapacitated(p)) return "incapacitated";
     // Aliment d'homoncule (2.21) : donné à la main.
     if (def.homunFood) return this.feedHomun(p, uid) ? "ok" : "invalid_item";
+    // Plume de Huginn (2.24) : sans recharge de potion.
+    if (def.teleport) return this.flyWing(p, uid);
     // Potions de renfort et huiles (2.19) : sans recharge de potion.
     if (def.buff || def.oil) {
       consumeOne(p.data, uid);
@@ -1838,6 +1912,7 @@ export class World {
       }
       this.updateMonster(m, dt);
     }
+    this.updateRift();
     for (const c of [...this.companions.values()]) this.updateCompanion(c);
     for (const p of this.players.values()) this.updateHomun(p);
     this.updateTraps();
@@ -1973,6 +2048,7 @@ export class World {
         taggedBy: m.taggedBy,
         ...(m.hidden ? { hidden: true as const } : {}),
         ...(m.escortOf ? { escortOf: m.escortOf } : {}),
+        ...(m.rift ? { rift: true as const } : {}),
         ...(m.debuffs.length > 0
           ? { debuffs: m.debuffs.map((d) => ({ skill: d.skill, stat: d.stat, pct: d.pct, until: toServerTime(d.until) })) }
           : {}),
@@ -2060,6 +2136,18 @@ export class World {
 
     if (p.data.quests.auto) this.watchQuestAuto(p);
 
+    // Heure de bonus (2.24) : remise à zéro du jour vérifiée une fois par seconde ; décompte allumée et connecté.
+    if (this.tick % SERVER_TICK_HZ === 0 && ensureDaily(p.data, this.now())) p.selfDirty = true;
+    const daily = p.data.daily;
+    if (daily.bonusActive && !p.offline) {
+      daily.bonusMs -= dt * 1000;
+      if (daily.bonusMs <= 0) {
+        daily.bonusMs = 0;
+        daily.bonusActive = false;
+        p.selfDirty = true;
+      }
+    }
+
     if (p.respawnAt !== null) {
       if (this.time >= p.respawnAt) this.respawnPlayer(p);
       return;
@@ -2121,7 +2209,76 @@ export class World {
       this.questAutoAct(p, dt);
       return;
     }
-    if (p.data.autoCombat.enabled && this.tick >= p.manualUntilTick) this.autoAct(p, dt);
+    if (p.data.autoCombat.enabled && this.tick >= p.manualUntilTick) {
+      this.autoAct(p, dt);
+      return;
+    }
+    // Riposte en jeu manuel (2.24) : sans ordre en cours, le joueur frappe le monstre qui l'attaque.
+    if (
+      !p.data.autoCombat.enabled &&
+      p.data.autoCombat.config.retaliate !== false &&
+      this.tick >= p.manualUntilTick &&
+      this.tick - p.manualSkillTick > config.player.autoResumeTicks
+    ) {
+      const attacker = this.nearestAttacker(p);
+      if (attacker) this.autoAct(p, dt, attacker);
+      else if (p.autoTarget !== null) {
+        p.autoTarget = null;
+        p.autoPath = null;
+      }
+    }
+  }
+
+  /** Monstre vivant le plus proche qui attaque le joueur (hors boss et serviteurs), ou null. */
+  private nearestAttacker(p: Player): Monster | null {
+    let best: Monster | null = null;
+    for (const m of this.monsters.values()) {
+      if (!this.isAlive(m) || m.aggroTarget !== p.id || this.isBossKind(m)) continue;
+      if ((p.unreachable.get(m.id) ?? 0) > this.time) continue;
+      if (!best || distance(p.pos, m.pos) < distance(p.pos, best.pos)) best = m;
+    }
+    return best;
+  }
+
+  /**
+   * Plume de Huginn (2.24, Fly Wing) : téléporte au hasard dans la zone, hors ville. Les monstres qui le
+   * poursuivaient le perdent ; la zone de chasse en rayon (ou le point d'ancrage) se recentre sur l'arrivée.
+   */
+  private flyWing(p: Player, uid: string): SkillResult {
+    if (this.zone.monsterSpawns.length === 0) return "conditions";
+    if (this.hasFlag(p, "immobile") || this.hasAilment(p, "root")) return "conditions";
+    consumeOne(p.data, uid);
+    p.inventoryDirty = true;
+    this.cancelCast(p);
+    this.standUp(p);
+    p.pos = this.randomBossSpot();
+    p.moveToPath = null;
+    p.autoPath = null;
+    p.autoTarget = null;
+    p.huntCenter = { ...p.pos };
+    p.idleSince = null;
+    p.onGate = gateAt(this.zone, p.pos)?.id ?? null;
+    for (const m of this.monsters.values()) if (m.aggroTarget === p.id) this.loseTarget(m);
+    p.selfDirty = true;
+    return "ok";
+  }
+
+  /**
+   * Plume de Huginn automatique (2.24) : en chasse « toute la zone », sans cible à `FLY_WING_AUTO.sightTiles` tuiles
+   * depuis `flyWingAfterSec` s, utilise une plume de l'inventaire. Vrai si le joueur vient d'être téléporté.
+   */
+  private autoFlyWing(p: Player, target: Monster | null): boolean {
+    const cfg = p.data.autoCombat.config;
+    const near = !!target && (target.aggroTarget === p.id || distance(p.pos, target.pos) <= FLY_WING_AUTO.sightTiles);
+    if (near || p.resting || p.data.quests.auto || cfg.hunt.mode !== "zone" || !cfg.flyWingAfterSec) {
+      p.idleSince = null;
+      return false;
+    }
+    p.idleSince ??= this.time;
+    if (this.time - p.idleSince < cfg.flyWingAfterSec) return false;
+    p.idleSince = this.time;
+    const wing = p.data.inventory.find((i) => i.def === FLY_WING_ITEM);
+    return !!wing && this.flyWing(p, wing.uid) === "ok";
   }
 
   /** Coupe l'automatisation des quêtes (action active du joueur). */
@@ -4056,14 +4213,14 @@ export class World {
     }
   }
 
-  /** Le point est-il couvert par un Land Protector (2.24) ? */
+  /** Le point est-il couvert par un Land Protector (2.25) ? */
   private landProtected(pos: Vec2): boolean {
     for (const g of this.grounds.values()) if (g.type === "land_protector" && distance(g.pos, pos) <= g.radius) return true;
     return false;
   }
 
   /**
-   * Pose une zone au sol (2.24). Safety Wall sous l'allié visé ; Fire Wall en trois cases perpendiculaires à la ligne
+   * Pose une zone au sol (2.25). Safety Wall sous l'allié visé ; Fire Wall en trois cases perpendiculaires à la ligne
    * lanceur → monstre, à `TRAPS.distanceFromTarget` tuiles du monstre ; Land Protector sous le lanceur, qui efface les
    * pièges et zones au sol qu'il couvre. Rien ne se pose dans un Land Protector (sauf un autre Land Protector).
    * Au plus 3 Safety Wall, 3 Fire Wall et 1 Land Protector par joueur : la plus ancienne disparaît.
@@ -4103,7 +4260,7 @@ export class World {
     }
   }
 
-  /** Mur de protection sous le joueur (Safety Wall, 2.24) : consomme un coup s'il y en a un. */
+  /** Mur de protection sous le joueur (Safety Wall, 2.25) : consomme un coup s'il y en a un. */
   private safetyWallBlocks(p: Player): GroundZone | null {
     for (const g of this.grounds.values()) {
       if (g.type !== "safety_wall" || g.hitsLeft <= 0 || distance(g.pos, p.pos) > g.radius) continue;
@@ -4114,7 +4271,7 @@ export class World {
     return null;
   }
 
-  /** Zones au sol (2.24) : expiration, cases de Fire Wall qui frappent et repoussent les monstres qui les traversent. */
+  /** Zones au sol (2.25) : expiration, cases de Fire Wall qui frappent et repoussent les monstres qui les traversent. */
   private updateGrounds(): void {
     for (const g of [...this.grounds.values()]) {
       const owner = this.players.get(g.owner);
@@ -4138,7 +4295,7 @@ export class World {
     }
   }
 
-  /** Fire Wall utile en auto (2.24) : monstre qui arrive sur le joueur, sans mur de feu à soi déjà devant lui. */
+  /** Fire Wall utile en auto (2.25) : monstre qui arrive sur le joueur, sans mur de feu à soi déjà devant lui. */
   private fireWallUseful(p: Player, m: Monster): boolean {
     if (m.aggroTarget !== p.id || m.type.ai.immobile) return false;
     if (distance(p.pos, m.pos) <= TRAPS.distanceFromTarget + 0.5) return false;
@@ -4253,7 +4410,11 @@ export class World {
     if (amount > 0) this.breakOnDamage(m);
     const dealt = Math.min(amount, m.hp);
     m.hp -= dealt;
-    if (m.type.mvp && dealt > 0) m.damageBy.set(attacker.id, (m.damageBy.get(attacker.id) ?? 0) + dealt);
+    if (m.type.mvp && dealt > 0) {
+      m.damageBy.set(attacker.id, (m.damageBy.get(attacker.id) ?? 0) + dealt);
+      m.firstHitBy ??= attacker.id;
+    }
+    if (m.rift && this.rift) this.rift.participants.add(attacker.id);
     this.events.push({ t: "event", kind: "damage", target: m.id, source: via ?? attacker.id, amount: dealt, skill, ...(crit ? { crit: true as const } : {}) });
     if (m.hp <= 0) this.killMonster(m, attacker.id);
     return dealt;
@@ -4292,8 +4453,13 @@ export class World {
         this.events.push({ t: "event", kind: "death", target: o.id });
         this.monsters.delete(o.id);
       }
-      this.rewardBoss(m);
+      this.rewardBoss(m, source);
       return;
+    }
+    // Monstre de faille (2.24) : récompense normale, mais il ne réapparaît pas.
+    if (m.rift) {
+      this.monsters.delete(m.id);
+      this.rift?.alive.delete(m.id);
     }
 
     const owner = m.taggedBy ? this.players.get(m.taggedBy) : undefined;
@@ -4312,8 +4478,10 @@ export class World {
     const share = (m.type.xp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
     const jobShare = (m.type.jobXp * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
     for (const p of sharers) {
-      this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
-      this.grantJobXp(p, jobXpGain(jobShare * xpFactor(p.data.level, m.type.level)));
+      // Heure de bonus (2.24) : XP de base et de métier doublées pour qui l'a allumée.
+      const bonus = this.bonusMultiplier(p);
+      this.grantXp(p, Math.round(share * bonus * xpFactor(p.data.level, m.type.level)));
+      this.grantJobXp(p, jobXpGain(jobShare * bonus * xpFactor(p.data.level, m.type.level)));
       this.advanceHunt(p, m.type.id);
       // Quêtes journalières : celles du jour (données au besoin si minuit est passé).
       if (ensureQuests(p.data, this.now())) p.selfDirty = true;
@@ -4321,7 +4489,9 @@ export class World {
     }
     // Butin : chaque objet va à un membre proche tiré au sort.
     const byRecipient = new Map<Player, ItemInstance[]>();
-    const loot = this.rollLoot(m.type.id);
+    // Heure de bonus (2.24) : chances des composants et des âmes multipliées selon la part du groupe qui l'a allumée.
+    const lootBonus = sharers.reduce((sum, p) => sum + this.bonusMultiplier(p), 0) / n;
+    const loot = this.rollLoot(m.type.id, false, lootBonus);
     loot.push(...this.bonusLoot(m.type.id, sharers));
     for (const item of loot) {
       const p = n === 1 ? owner : sharers[Math.floor(this.rng() * n)]!;
@@ -4350,7 +4520,8 @@ export class World {
    * - la victoire compte (paliers de chasse, quêtes) pour tous ceux qui partagent l'XP.
    * Seuls comptent les joueurs présents dans la zone ; un membre qui n'a pas frappé doit être vivant et proche.
    */
-  private rewardBoss(m: Monster): void {
+  private rewardBoss(m: Monster, lastHit: EntityId): void {
+    this.rewardBossBonus(m, lastHit);
     const groups = new Map<string, { members: Player[]; damage: number }>();
     for (const [id, dmg] of m.damageBy) {
       const party = this.partyOf(id);
@@ -4378,8 +4549,9 @@ export class World {
       const share = (m.type.xp * part * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
       const jobShare = (m.type.jobXp * part * (1 + PARTY.xpBonusPerMember * (n - 1))) / n;
       for (const p of g.members) {
-        this.grantXp(p, Math.round(share * xpFactor(p.data.level, m.type.level)));
-        this.grantJobXp(p, jobXpGain(jobShare * xpFactor(p.data.level, m.type.level)));
+        const bonus = this.bonusMultiplier(p);
+        this.grantXp(p, Math.round(share * bonus * xpFactor(p.data.level, m.type.level)));
+        this.grantJobXp(p, jobXpGain(jobShare * bonus * xpFactor(p.data.level, m.type.level)));
         this.advanceHunt(p, m.type.id);
         if (ensureQuests(p.data, this.now())) p.selfDirty = true;
         if (advanceQuests(p.data, m.type.id)) p.selfDirty = true;
@@ -4531,14 +4703,176 @@ export class World {
   }
 
   /**
-   * Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss).
+   * Récompenses de boss en plus du MVP (2.24, `BOSS_BONUS`) : participation (au moins `participationPct` % des PV
+   * infligés), premier coup (une fois par jour et par joueur) et dernier coup. Joueurs présents dans la zone seulement.
+   */
+  private rewardBossBonus(m: Monster, lastHit: EntityId): void {
+    const mvpXp = (p: Player, pct: number) => Math.round((m.type.mvpXp * xpFactor(p.data.level, m.type.level) * pct) / 100);
+    const send = (p: Player, kind: "participation" | "first_hit" | "last_hit", xp: number, items: ItemInstance[]) => {
+      if (xp > 0) this.grantXp(p, xp);
+      const { received, lost } = addItems(p.data, items);
+      if (received.length > 0) p.inventoryDirty = true;
+      const msg: PrivateMessage = { t: "boss_bonus", monsterType: m.type.id, kind, xp, items: received };
+      if (lost.length > 0) msg.lost = lost;
+      this.outbox.push({ to: p.id, msg });
+    };
+    const threshold = (m.maxHp * BOSS_BONUS.participationPct) / 100;
+    for (const [id, dmg] of m.damageBy) {
+      const p = this.players.get(id);
+      if (p && dmg >= threshold) send(p, "participation", 0, this.zoneComponents(BOSS_BONUS.participationComponents));
+    }
+    const first = m.firstHitBy ? this.players.get(m.firstHitBy) : undefined;
+    if (first) {
+      ensureDaily(first.data, this.now());
+      if (!first.data.daily.firstHits.includes(m.type.id)) {
+        first.data.daily.firstHits.push(m.type.id);
+        send(first, "first_hit", mvpXp(first, BOSS_BONUS.firstHitXpPct), []);
+      }
+    }
+    const last = this.players.get(lastHit);
+    if (last) send(last, "last_hit", mvpXp(last, BOSS_BONUS.lastHitXpPct), []);
+  }
+
+  /** Composants de forge de la zone (2.24) : `count` unités tirées au hasard parmi ceux que lâchent ses monstres. */
+  zoneComponents(count: number): ItemInstance[] {
+    const pool = new Set<ItemDefId>();
+    for (const spawn of this.zone.monsterSpawns) {
+      for (const entry of LOOT_TABLES[spawn.type] ?? []) {
+        if (entry.item && ITEMS_BY_ID.get(entry.item)?.kind === "material") pool.add(entry.item);
+      }
+    }
+    const list = [...pool];
+    const out: ItemInstance[] = [];
+    for (let i = 0; i < count && list.length > 0; i++) out.push(createItem(list[Math.floor(this.rng() * list.length)]!, { quantity: 1 }));
+    return out;
+  }
+
+  // -------------------------------------------------------------------------
+  // Failles (contrat 2.24)
+  // -------------------------------------------------------------------------
+
+  /** Faille ouverte, telle qu'annoncée (`rift`), ou null. */
+  riftState(): RiftState | null {
+    if (!this.rift) return null;
+    return {
+      zone: this.zone.info.id,
+      pos: { x: round3(this.rift.pos.x), y: round3(this.rift.pos.y) },
+      wave: this.rift.wave,
+      remaining: this.rift.alive.size,
+      until: this.rift.until,
+    };
+  }
+
+  /** Zone de chasse (des monstres y apparaissent) : une faille peut s'y ouvrir. */
+  canOpenRift(): boolean {
+    return this.zone.monsterSpawns.length > 0 && !this.rift;
+  }
+
+  /** Ouvre une faille en un point au hasard de la zone (2.24), première vague comprise. */
+  openRift(): boolean {
+    if (!this.canOpenRift()) return false;
+    this.rift = { pos: this.randomBossSpot(), wave: 0, until: this.now() + RIFT.durationMs, alive: new Set(), participants: new Set() };
+    this.spawnRiftWave();
+    this.log(`faille ouverte (${this.zone.info.id}) en ${this.rift.pos.x.toFixed(1)}, ${this.rift.pos.y.toFixed(1)}`);
+    this.announcements.push({ t: "rift", status: "open", rift: this.riftState()! });
+    return true;
+  }
+
+  /** Vague suivante : `RIFT.perWave` monstres des types de la zone, autour de la faille. */
+  private spawnRiftWave(): void {
+    const rift = this.rift!;
+    rift.wave++;
+    const types = [...new Set(this.zone.monsterSpawns.map((s) => s.type))].filter((t) => !MONSTER_TYPES_BY_ID.get(t)?.mvp);
+    for (let i = 0; i < RIFT.perWave && types.length > 0; i++) {
+      const type = types[Math.floor(this.rng() * types.length)]!;
+      const m = this.addMonster(type, this.riftSpot(rift.pos));
+      m.rift = true;
+      rift.alive.add(m.id);
+    }
+  }
+
+  /** Point libre à `RIFT.radius` tuiles au plus de la faille (à défaut, la faille elle-même). */
+  private riftSpot(center: Vec2): Vec2 {
+    for (let i = 0; i < 50; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = this.rng() * RIFT.radius;
+      const pos = { x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r };
+      if (this.isValidPosition(pos) && findPath(this.zone.info, center, pos)) return pos;
+    }
+    return { ...center };
+  }
+
+  /** Vagues, fermeture (toutes vaincues) et temps écoulé. */
+  private updateRift(): void {
+    const rift = this.rift;
+    if (!rift) return;
+    if (rift.alive.size === 0) {
+      if (rift.wave < RIFT.waves) {
+        this.spawnRiftWave();
+        this.announcements.push({ t: "rift", status: "wave", rift: this.riftState()! });
+        return;
+      }
+      const state = this.riftState()!;
+      this.rift = null;
+      this.rewardRift(rift);
+      this.log(`faille fermée (${this.zone.info.id}), ${rift.participants.size} participant(s)`);
+      this.announcements.push({ t: "rift", status: "closed", rift: state });
+      return;
+    }
+    if (this.now() < rift.until) return;
+    for (const id of rift.alive) {
+      const m = this.monsters.get(id);
+      if (!m) continue;
+      this.clearMonsterState(m);
+      this.monsters.delete(id);
+      this.events.push({ t: "event", kind: "death", target: id });
+      for (const p of this.players.values()) {
+        if (p.focus === id) p.focus = null;
+        if (p.autoTarget === id) {
+          p.autoTarget = null;
+          p.autoPath = null;
+        }
+      }
+    }
+    rift.alive.clear();
+    const state = this.riftState() ?? { zone: this.zone.info.id, pos: rift.pos, wave: rift.wave, remaining: 0, until: rift.until };
+    this.rift = null;
+    this.log(`faille expirée (${this.zone.info.id})`);
+    this.announcements.push({ t: "rift", status: "expired", rift: { ...state, remaining: 0 } });
+  }
+
+  /** Faille fermée à temps : composants de la zone et XP de `RIFT.rewardKillsXp` victoires à chaque participant présent. */
+  private rewardRift(rift: Rift): void {
+    const types = [...new Set(this.zone.monsterSpawns.map((s) => s.type))]
+      .map((t) => MONSTER_TYPES_BY_ID.get(t))
+      .filter((t): t is MonsterType => !!t && !t.mvp);
+    if (types.length === 0) return;
+    const avgXp = types.reduce((sum, t) => sum + t.xp, 0) / types.length;
+    const avgLevel = types.reduce((sum, t) => sum + t.level, 0) / types.length;
+    for (const id of rift.participants) {
+      const p = this.players.get(id);
+      if (!p) continue;
+      const xp = Math.round(avgXp * RIFT.rewardKillsXp * xpFactor(p.data.level, Math.round(avgLevel)));
+      this.grantXp(p, xp);
+      const { received, lost } = addItems(p.data, this.zoneComponents(RIFT.rewardComponents));
+      if (received.length > 0) p.inventoryDirty = true;
+      const msg: PrivateMessage = { t: "rift_reward", xp, items: received };
+      if (lost.length > 0) msg.lost = lost;
+      this.outbox.push({ to: p.id, msg });
+    }
+  }
+
+  /**
+   * Tire le butin d'un type de monstre (`mvp` : la table MVP d'un boss). `bonus` (heure de bonus, 2.24) multiplie
+   * les chances des composants et des âmes (pas de l'équipement), plafonnées à 100 % : un échec peut devenir un
+   * succès sur `lootRng`, sans décaler le flux du combat.
    *
    * Une entrée réglée le 19/12/2026 (`roChance`) consomme sur le flux du combat les mêmes tirages qu'avec sa chance de
    * Ragnarok (tirage, puis quantité ou objet si ce tirage passait) : à taux baissé, le même tirage décide avec la chance
    * réglée ; à taux relevé, un échec devient un succès sur `lootRng`. Changer ces taux ne décale donc pas le combat des
    * simulations d'équilibrage à graine fixe.
    */
-  rollLoot(type: MonsterTypeId, mvp = false): ItemInstance[] {
+  rollLoot(type: MonsterTypeId, mvp = false, bonus = 1): ItemInstance[] {
     const out: ItemInstance[] = [];
     for (const entry of (mvp ? MVP_LOOT_TABLES : LOOT_TABLES)[type] ?? []) {
       let rng = entry.weaponDrop ? this.weaponDropRng : this.rng;
@@ -4552,6 +4886,13 @@ export class World {
           hit = this.lootRng() < (entry.chance - base) / (1 - base);
           // Succès ajouté : ses tirages (quantité, objet) passent par le flux à part.
           rng = this.lootRng;
+        }
+      }
+      if (!hit && bonus > 1 && !entry.slotted && entry.chance < 1) {
+        const kind = entry.item ? ITEMS_BY_ID.get(entry.item)?.kind : undefined;
+        if ((kind === "material" || kind === "soul") && this.lootRng() < (Math.min(1, entry.chance * bonus) - entry.chance) / (1 - entry.chance)) {
+          hit = true;
+          if (!mainHit) rng = this.lootRng;
         }
       }
       if (!mainHit && !hit) continue;
@@ -4604,6 +4945,19 @@ export class World {
   chooseTarget(p: Player): Monster | null {
     const focus = p.focus ? this.monsters.get(p.focus) : undefined;
     if (this.isAlive(focus)) return focus;
+
+    // Faille ouverte (2.24) : ses monstres d'abord, où qu'ils soient, sauf légitime défense.
+    if (this.rift && !p.data.quests.auto && p.data.autoCombat.config.joinRifts !== false) {
+      const attacker = this.nearestAttacker(p);
+      if (attacker) return attacker;
+      let best: Monster | null = null;
+      for (const id of this.rift.alive) {
+        const m = this.monsters.get(id);
+        if (!this.isAlive(m) || (p.unreachable.get(m.id) ?? 0) > this.time) continue;
+        if (!best || distance(p.pos, m.pos) < distance(p.pos, best.pos)) best = m;
+      }
+      if (best) return best;
+    }
 
     const reachableBoss = (m: Monster) => (p.unreachable.get(m.id) ?? 0) <= this.time;
     // Boss (contrat 2.13) : `focus` = un boss vivant à portée passe avant tout ; sinon boss et serviteurs sont évités.
@@ -4821,8 +5175,18 @@ export class World {
     });
   }
 
-  private autoAct(p: Player, dt: number): void {
+  /** `forced` : riposte en jeu manuel (2.24), sur ce monstre seul, sans repos ni liste de soutien. */
+  private autoAct(p: Player, dt: number, forced?: Monster): void {
     const order = this.autoSkillOrder(p);
+    if (forced) {
+      if (p.sitting) this.standUp(p);
+      if (p.autoTarget !== forced.id) {
+        p.autoTarget = forced.id;
+        p.autoPath = null;
+      }
+      this.fight(p, dt, order, forced, true);
+      return;
+    }
 
     // Repos (Ragnarok) : sous `restBelowPct` des PV et sans monstre engagé, s'asseoir jusqu'à tous les PV.
     const restPct = p.data.autoCombat.config.restBelowPct;
@@ -4849,6 +5213,7 @@ export class World {
       p.autoTarget = target?.id ?? null;
       p.autoPath = null;
     }
+    if (this.autoFlyWing(p, target)) return;
     const inCombat = !!target && (target.aggroTarget === p.id || (target.taggedBy !== null && this.freeFor(target, p)));
 
     // Liste de soutien (Ragnarok 3) : chaque renfort qui manque est relancé, en combat comme hors combat.
@@ -4862,6 +5227,20 @@ export class World {
       if (ally && this.castSkill(p, skill, ally) === "ok") return;
     }
 
+    const cfg = p.data.autoCombat.config;
+    // Sur place : on ne bouge que pour une riposte ou une faille (2.24), sinon on rentre au point d'ancrage.
+    const chase =
+      !!target &&
+      ((cfg.retaliate !== false && target.aggroTarget === p.id) || (target.rift && cfg.joinRifts !== false));
+    if (!target && cfg.hunt.mode === "in_place" && !p.data.quests.auto && !p.resting && distance(p.pos, p.huntCenter) > 0.5) {
+      this.walkTo(p, p.huntCenter, dt);
+      return;
+    }
+    this.fight(p, dt, order, target, chase, inCombat);
+  }
+
+  /** Lance la première compétence utile de la barre sur `target`, sinon s'en approche (`chase` : même sur place). */
+  private fight(p: Player, dt: number, order: SkillDef[], target: Monster | null, chase: boolean, inCombat = true): void {
     // Première compétence disponible de la barre, dans les conditions où elle a un sens ; l'attaque normale en dernier.
     for (const skill of order) {
       if (!this.skillReady(p, skill)) continue;
@@ -4872,11 +5251,11 @@ export class World {
         if (!target || distance(p.pos, target.pos) > this.reachOf(p, skill, level)) continue;
         // Piège (2.22) : posé sur le chemin d'un monstre qui arrive sur le joueur, un seul par monstre.
         if (skill.trap && !this.trapUseful(p, target)) continue;
-        // Fire Wall (2.24) : dressé devant un monstre qui arrive, un seul mur par monstre.
+        // Fire Wall (2.25) : dressé devant un monstre qui arrive, un seul mur par monstre.
         if (def.effects.some((e) => e.kind === "ground") && !this.fireWallUseful(p, target)) continue;
-        // Spell Breaker (2.24) : seulement sur un monstre qui incante.
+        // Spell Breaker (2.25) : seulement sur un monstre qui incante.
         if (def.effects.some((e) => e.kind === "spell_break") && !target.casting) continue;
-        // Turn Undead (2.24) : seulement sur un mort-vivant.
+        // Turn Undead (2.25) : seulement sur un mort-vivant.
         if (def.effects.some((e) => e.kind === "turn_undead") && this.monsterDefElement(target).element !== "undead") continue;
         if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) continue;
         // Compétences payées en pièces (Frappe dorée, Charge du chariot) : pas pour achever un monstre presque mort.
@@ -4898,7 +5277,7 @@ export class World {
     }
 
     // Aucune compétence lancée : s'approcher de la cible jusqu'à la plus courte portée offensive de l'ordre.
-    if (!target || p.data.autoCombat.config.hunt.mode === "in_place" && !p.data.quests.auto) return;
+    if (!target || (p.data.autoCombat.config.hunt.mode === "in_place" && !p.data.quests.auto && !chase)) return;
     // Caché sans pouvoir bouger (Fondu dans l'ombre) et la cible hors de portée : l'auto sort de l'ombre pour la rejoindre.
     if (this.isHidden(p) && !p.hiddenMove && distance(p.pos, target.pos) > this.autoReach(p, order)) {
       p.hiddenUntil = 0;
@@ -5078,7 +5457,7 @@ export class World {
       if (this.time < m.casting.until) return;
       const { skill, target } = m.casting;
       m.casting = null;
-      // Entré dans un Land Protector pendant l'incantation (2.24) : la compétence échoue.
+      // Entré dans un Land Protector pendant l'incantation (2.25) : la compétence échoue.
       if (this.landProtected(m.pos)) return;
       this.applyMonsterSkill(m, skill, target ? (this.players.get(target) ?? null) : null, true);
       return;
@@ -5193,7 +5572,7 @@ export class World {
     target: Player | null,
     only: (kind: MonsterSkill["effect"]["kind"]) => boolean = (k) => k !== "teleport",
   ): boolean {
-    // Land Protector (2.24) : aucune compétence de monstre dans la zone.
+    // Land Protector (2.25) : aucune compétence de monstre dans la zone.
     if (this.landProtected(m.pos)) return false;
     for (const skill of m.type.skills) {
       if (!skill.states.includes(state) || !only(skill.effect.kind)) continue;
@@ -5314,7 +5693,7 @@ export class World {
           }
         }
         for (const v of victims) {
-          // Magic Rod (2.24) : seulement la cible d'une compétence incantée.
+          // Magic Rod (2.25) : seulement la cible d'une compétence incantée.
           for (let i = 0; i < effect.hits && v.respawnAt === null; i++) this.strikePlayer(m, v, effect, cast && v === target);
           if (effect.breaks && v.respawnAt === null && this.rng() * 100 < effect.breaks.chancePct) this.breakEquipment(v, effect.breaks.slot);
         }
@@ -5342,7 +5721,7 @@ export class World {
     const melee = m.type.attackRange <= 2;
     p.lastDamagedAt = this.time;
     this.standUp(p);
-    // Safety Wall (2.24) : le mur sous le joueur bloque les coups de mêlée tant qu'il lui en reste.
+    // Safety Wall (2.25) : le mur sous le joueur bloque les coups de mêlée tant qu'il lui en reste.
     if (melee && !spell && !skill?.magic) {
       const wall = this.safetyWallBlocks(p);
       if (wall) {
@@ -5408,7 +5787,7 @@ export class World {
     amount = Math.floor((amount * (100 - p.stats.derived.damageReductionPct)) / 100);
     if (!melee) amount = Math.floor((amount * (100 - p.stats.derived.rangedReductionPct)) / 100);
     amount = Math.max(1, amount - (p.passives.raceReduce[m.type.race] ?? 0));
-    // Magic Rod (2.24) : la compétence incantée est annulée, 20 % par niveau de ses dégâts rendus en PV.
+    // Magic Rod (2.25) : la compétence incantée est annulée, 20 % par niveau de ses dégâts rendus en PV.
     if (spell && this.hasFlag(p, "magic_rod")) {
       const rod = p.buffs.find((b) => b.flag === "magic_rod")!;
       p.buffs = p.buffs.filter((b) => b !== rod);

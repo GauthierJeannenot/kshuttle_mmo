@@ -1,5 +1,5 @@
 /**
- * Les six compétences de Ragnarok remises (contrat 2.24, choix de Gauthier des 18 et 19/12/2026), sans PM :
+ * Les six compétences de Ragnarok remises (contrat 2.25, choix de Gauthier des 18 et 19/12/2026), sans PM :
  * Turn Undead, Spell Breaker, Magic Rod, Safety Wall, Fire Wall et Land Protector (vraies zones au sol).
  */
 
@@ -27,6 +27,8 @@ function addPlayer(world: World, id: number, job: Job, skills: Record<string, nu
   data.attributes.dex = 60;
   for (const [skill, lv] of Object.entries(skills)) data.skills[treeOf(SKILLS_BY_ID.get(skill)!, job)!][skill] = lv;
   Object.assign(data.autoCombat.config, normalizeBars(Object.keys(skills), []));
+  // Chaque test lance ses compétences à la main : pas de riposte automatique (2.24).
+  data.autoCombat.config.retaliate = false;
   data.equipment.weapon = createItem(weapon);
   return world.addPlayer({ characterId: id, name: `J${id}`, data });
 }
@@ -53,7 +55,7 @@ function ticks(world: World, seconds: number) {
   for (let i = 0; i < Math.ceil(seconds * SERVER_TICK_HZ); i++) world.step();
 }
 
-describe("Turn Undead et Spell Breaker (2.24)", () => {
+describe("Turn Undead et Spell Breaker (2.25)", () => {
   it("Turn Undead détruit un mort-vivant d'un coup, et ne touche pas les autres", () => {
     assert.equal(MONSTER_TYPES.find((t) => t.id === "cairn_haugbui")!.element, "undead");
     const { world, p, undead, other } = setup("volva", { draugr_rest: 10 }, () => 0.01);
@@ -83,7 +85,7 @@ describe("Turn Undead et Spell Breaker (2.24)", () => {
   });
 });
 
-describe("Magic Rod (2.24)", () => {
+describe("Magic Rod (2.25)", () => {
   it("annule la compétence incantée qui vise le Sage et rend 20 % par niveau de ses dégâts", () => {
     const { world, p, other } = setup("vitki", { galdr_staff: 5 });
     other.pos = { x: p.pos.x + 1, y: p.pos.y };
@@ -99,7 +101,7 @@ describe("Magic Rod (2.24)", () => {
   });
 });
 
-describe("zones au sol (2.24)", () => {
+describe("zones au sol (2.25)", () => {
   it("Safety Wall : bloque lv + 1 coups de mêlée sur qui se tient dessus, puis disparaît", () => {
     const { world, p, other } = setup("mage", { aegis_rune: 1 });
     assert.equal(world.useSkill(p.id, "aegis_rune", p.id), "ok");

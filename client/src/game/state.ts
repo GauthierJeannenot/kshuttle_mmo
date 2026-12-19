@@ -14,7 +14,9 @@ import type {
   MonsterTypeInfo,
   PartyState,
   Recipe,
+  ReferenceBuildInfo,
   RejectReason,
+  RiftState,
   SelfState,
   ServerMessage,
   ShopOffer,
@@ -27,7 +29,7 @@ import { CHAT_HISTORY, INTERPOLATION_DELAY_MS, TICK_MS } from "../config";
 import { AutoCombatModel } from "./autocombat";
 import { WallClock } from "./clock";
 import { displayName, gainedItems } from "./inventory";
-import { AILMENT_TEXT, formatStat, MONSTER_NAMES, REJECT_TEXT } from "./labels";
+import { AILMENT_TEXT, formatStat, MONSTER_NAMES, REJECT_TEXT, ZONE_SHORT_NAMES } from "./labels";
 import { LatencyTracker } from "./latency";
 import { Predictor } from "./prediction";
 import { ServerClock, SnapshotBuffer } from "./interpolation";
@@ -137,6 +139,12 @@ export class GameState {
   cart: ItemInstance[] = [];
   /** Compétences d'homoncule, toutes espèces (2.21, `welcome`). */
   homunSkills: HomunSkillInfo[] = [];
+  /** Builds conseillés, toutes évolutions (2.24, `welcome`). */
+  referenceBuilds: ReferenceBuildInfo[] = [];
+  /** Faille ouverte sur le serveur (2.24), `null` = aucune. */
+  rift: RiftState | null = null;
+  /** Heure locale de réception du dernier `self` (décompte de l'heure de bonus). */
+  private selfAt = 0;
   private buffSkillList: Array<Pick<SkillInfo, "id" | "name">> | null = null;
 
   /** Compétences du joueur et de l'homoncule (ces dernières sous `homun:<id>`), pour nommer les renforts. */
@@ -179,7 +187,10 @@ export class GameState {
       case "welcome":
         this.you = msg.you;
         this.skills = msg.skills;
+        this.selfAt = now;
         this.applySelf(msg.self);
+        this.referenceBuilds = msg.referenceBuilds ?? [];
+        this.rift = msg.rift ?? null;
         this.inventory = msg.inventory;
         this.inventorySize = msg.inventorySize;
         this.shop = msg.shop ?? [];
@@ -202,6 +213,7 @@ export class GameState {
         this.onSnapshot(msg, now);
         break;
       case "self":
+        this.selfAt = now;
         this.applySelf(msg.self);
         break;
       case "inventory":
@@ -265,6 +277,23 @@ export class GameState {
         if (msg.lost && msg.lost.length > 0) {
           this.notify("rejected", `Inventaire plein, perdu : ${msg.lost.map((i) => i.name).join(", ")}`, now, msg.lost);
         }
+        break;
+      }
+      case "rift":
+        this.onRift(msg, now);
+        break;
+      case "rift_reward": {
+        const parts = [`+${msg.xp} XP`, ...msg.items.map((i) => `${i.name} ×${i.quantity}`)];
+        this.notify("loot", `Faille refermée : ${parts.join(", ")}`, now, msg.items.length > 0 ? msg.items : undefined);
+        this.notifyLost(msg.lost, now);
+        break;
+      }
+      case "boss_bonus": {
+        const name = this.monsterName(msg.monsterType);
+        const what = msg.kind === "participation" ? "participation" : msg.kind === "first_hit" ? "premier coup du jour" : "dernier coup";
+        const parts = [...(msg.xp > 0 ? [`+${msg.xp} XP`] : []), ...msg.items.map((i) => `${i.name} ×${i.quantity}`)];
+        this.notify("loot", `${name}, ${what} : ${parts.join(", ")}`, now, msg.items.length > 0 ? msg.items : undefined);
+        this.notifyLost(msg.lost, now);
         break;
       }
       case "party_invite":
@@ -427,6 +456,34 @@ export class GameState {
     // La déconnexion fait quitter le groupe côté serveur.
     this.party = null;
     this.invites = [];
+  }
+
+  /** Temps restant de l'heure de bonus (2.24), décompté localement depuis le dernier `self` quand elle est allumée. */
+  bonusRemainingMs(now: number): number {
+    const b = this.me?.bonus;
+    if (!b) return 0;
+    return b.active ? Math.max(0, b.remainingMs - (now - this.selfAt)) : b.remainingMs;
+  }
+
+  /** Faille (2.24) : annonce à tout le serveur, état gardé pour le bandeau et le décor. */
+  private onRift(msg: Extract<ServerMessage, { t: "rift" }>, now: number): void {
+    const where = ZONE_SHORT_NAMES[msg.rift.zone] ?? msg.rift.zone;
+    const here = msg.rift.zone === this.zone?.id;
+    if (msg.status === "open") {
+      this.rift = msg.rift;
+      this.pushChat({ channel: "system", from: "Annonce", text: `Une faille s'ouvre à ${where} ! Trois vagues de monstres, 10 minutes pour la refermer.` });
+      this.notify("info", here ? "Une faille s'ouvre dans cette zone !" : `Une faille s'ouvre à ${where}`, now);
+    } else if (msg.status === "wave") {
+      this.rift = msg.rift;
+      if (here) this.notify("info", `Faille : vague ${msg.rift.wave}`, now);
+    } else {
+      this.rift = null;
+      this.pushChat({ channel: "system", from: "Annonce", text: msg.status === "closed" ? `La faille de ${where} est refermée.` : `La faille de ${where} s'est dissipée.` });
+    }
+  }
+
+  private notifyLost(lost: ItemInstance[] | undefined, now: number): void {
+    if (lost && lost.length > 0) this.notify("rejected", `Inventaire plein, perdu : ${lost.map((i) => i.name).join(", ")}`, now, lost);
   }
 
   private applySelf(self: SelfState): void {
@@ -662,7 +719,7 @@ export class GameState {
         this.addFloaterAt(msg.target, "miss", "Bloqué", now);
         break;
       case "cast_cancel":
-        // Incantation d'un monstre interrompue (2.24, Spell Breaker).
+        // Incantation d'un monstre interrompue (2.25, Spell Breaker).
         this.addFloaterAt(msg.source, "miss", "Interrompu !", now);
         break;
       case "ailment":

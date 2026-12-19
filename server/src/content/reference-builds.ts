@@ -1,14 +1,31 @@
 /**
  * Barres types des 12 évolutions (choix de Gauthier du 18/12/2026) : le build qu'un bon joueur composerait à la main,
  * sur lequel l'équilibrage se fait (freins `JOB_TEMPO`, règle des 60 % et cible des hybrides à 70 %), à la place de
- * la barre choisie par le bot. Elles pourront servir de préréglages proposés au joueur.
+ * la barre choisie par le bot. Elles sont aussi proposées au joueur comme « build conseillé » (contrat 2.24,
+ * `apply_reference_build`).
  *
  * Chaque build donne : la répartition visée des attributs (poids, comme `BOT_BUILDS`), le plan de compétences dans
  * l'ordre où le joueur les monte (prérequis appris d'abord, automatiquement), la barre d'auto-combat, la liste de
  * soutien et l'équipement du palier 3 (une arme encore trop haute est portée dès le niveau requis).
  */
 
-import type { Attribute, Evolution, HomunSpecies, ItemDefId, SkillId } from "../../shared/protocol.ts";
+import {
+  ATTRIBUTE_MAX,
+  ATTRIBUTES,
+  AUTO_SKILL_SLOTS,
+  attributeCost,
+  EVOLUTION_BASE,
+  SUPPORT_SKILL_SLOTS,
+  type Attribute,
+  type Evolution,
+  type HomunSpecies,
+  type ItemDefId,
+  type Job,
+  type ReferenceBuildInfo,
+  type SkillId,
+} from "../../../shared/protocol.ts";
+import { learnSkill, skillLevel, unspent, type CharacterData } from "../character.ts";
+import { SKILLS_BY_ID } from "./skills.ts";
 
 /** Rôle en solo : `top` vise le haut du classement, `hybrid` environ 70 % de la meilleure, `group` sans cible solo. */
 export type SoloTarget = "top" | "hybrid" | "group";
@@ -225,3 +242,80 @@ export const REFERENCE_BUILDS: ReferenceBuild[] = [
 ];
 
 export const REFERENCE_BUILDS_BY_ID: ReadonlyMap<string, ReferenceBuild> = new Map(REFERENCE_BUILDS.map((b) => [b.id, b]));
+
+/** Builds conseillés tels qu'envoyés au client (`welcome.referenceBuilds`, contrat 2.24). */
+export function referenceBuildInfos(): ReferenceBuildInfo[] {
+  return REFERENCE_BUILDS.map((b) => ({
+    id: b.id,
+    job: b.job,
+    label: b.label,
+    attributes: { ...b.attributes },
+    plan: b.plan.map(([id, level]) => [id, level] as [SkillId, number]),
+    skillOrder: [...b.skillOrder],
+    supportOrder: [...b.supportOrder],
+  }));
+}
+
+/** Le build conseillé vaut pour cette classe : son évolution, ou la classe de départ de celle-ci. */
+export function referenceBuildFits(build: ReferenceBuild, job: Job): boolean {
+  return build.job === job || EVOLUTION_BASE[build.job] === job;
+}
+
+/**
+ * Dépense les points d'attributs libres selon les poids, un cran à la fois, en gardant l'attribut le plus en retard
+ * sur sa part (comme le bot d'équilibrage). Renvoie le nombre de crans montés.
+ */
+export function allocateByWeights(data: CharacterData, weights: Partial<Record<Attribute, number>>): number {
+  let raised = 0;
+  for (;;) {
+    let best: Attribute | null = null;
+    let bestRatio = Infinity;
+    for (const a of ATTRIBUTES) {
+      const w = weights[a] ?? 0;
+      if (w <= 0 || data.attributes[a] >= ATTRIBUTE_MAX) continue;
+      const ratio = data.attributes[a] / w;
+      if (ratio < bestRatio) {
+        best = a;
+        bestRatio = ratio;
+      }
+    }
+    if (!best || attributeCost(data.attributes[best]) > unspent(data)) return raised;
+    data.attributes[best]++;
+    raised++;
+  }
+}
+
+/**
+ * Monte le plan, dans l'ordre, tant qu'il reste des points (prérequis manquants d'abord). S'arrête au premier
+ * niveau impossible (plus de points, compétence d'un arbre pas encore ouvert). Renvoie les compétences montées.
+ */
+export function learnPlan(data: CharacterData, plan: ReadonlyArray<readonly [SkillId, number]>): SkillId[] {
+  const learned: SkillId[] = [];
+  const raise = (id: SkillId, level: number, depth = 0): boolean => {
+    const skill = SKILLS_BY_ID.get(id);
+    if (!skill || depth > 8) return false;
+    for (const r of skill.requires) if (skillLevel(data, r.skill) < r.level && !raise(r.skill, r.level, depth + 1)) return false;
+    while (skillLevel(data, id) < level) {
+      if (learnSkill(data, id) !== "ok") return false;
+      learned.push(id);
+    }
+    return true;
+  };
+  for (const [id, level] of plan) if (!raise(id, level)) break;
+  return learned;
+}
+
+/**
+ * Applique un build conseillé (contrat 2.24) : points d'attributs libres, plan de compétences avec les points libres,
+ * puis barre et liste de soutien réduites à ce qui est appris. Une barre qui resterait vide garde l'ancienne.
+ */
+export function applyReferenceBuild(data: CharacterData, build: ReferenceBuild): void {
+  allocateByWeights(data, build.attributes);
+  learnPlan(data, build.plan);
+  const known = (id: SkillId) => skillLevel(data, id) > 0;
+  const cfg = data.autoCombat.config;
+  const skillOrder = build.skillOrder.filter(known).slice(0, AUTO_SKILL_SLOTS);
+  const supportOrder = build.supportOrder.filter(known).slice(0, SUPPORT_SKILL_SLOTS);
+  if (skillOrder.length > 0) cfg.skillOrder = skillOrder;
+  if (supportOrder.length > 0) cfg.supportOrder = supportOrder;
+}

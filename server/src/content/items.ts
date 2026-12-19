@@ -98,6 +98,8 @@ export interface ConsumableDef extends BaseDef {
   oil?: { element: Element; durationMs: number };
   /** Aliment d'homoncule de cette espèce (2.21) : mangé seul depuis le sac, ou donné à la main. */
   homunFood?: HomunSpecies;
+  /** Plume de Huginn (2.24, Fly Wing) : téléporte au hasard dans la zone actuelle, hors ville, sans recharge. */
+  teleport?: true;
 }
 
 export type ItemDef = MaterialDef | SoulDef | EquipmentDef | ConsumableDef;
@@ -125,6 +127,7 @@ export function consumableDescription(def: ConsumableDef): string {
   if (def.buff) {
     return `Vitesse d'attaque +${def.buff.amount} % pendant ${def.buff.durationMs / 60_000} min (une seule potion de vitesse à la fois, cumulable avec les compétences ; perdue à la mort).${level}`;
   }
+  if (def.teleport) return "Emporte au hasard ailleurs dans la zone (pas en ville). Utilisable aussi par l'auto-combat (onglet Automatismes).";
   if (def.oil) {
     return `Arme d'élément ${OIL_ELEMENT_NAMES[def.oil.element]} pendant ${def.oil.durationMs / 60_000} min (une seule huile à la fois ; perdue à la mort).${level}`;
   }
@@ -345,6 +348,8 @@ export const ITEMS: ItemDef[] = [
   { id: "sage_infusion", name: "Infusion de sauge", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 2, cures: ["poison", "silence", "blind", "confusion"] }, // Green Potion
   { id: "urd_water", name: "Eau de la source d'Urd", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 1, cures: ["curse"] }, // Holy Water
   { id: "eir_elixir", name: "Élixir d'Eir", kind: "consumable", rarity: "uncommon", heal: 0, minLevel: 1, value: 25, cures: ["poison", "silence", "blind", "confusion", "curse"] }, // Panacea
+  // Plume de Huginn (2.24), la Fly Wing de Ragnarok (60 zeny).
+  { id: "huginn_feather", name: "Plume de Huginn", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 60, teleport: true }, // Fly Wing
   // Aliments d'homoncule (2.21), un par espèce (Ragnarok : Pet Food, Zargon, Garlet, Scell), en boutique.
   { id: "honeycomb", name: "Rayon de miel", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 6, homunFood: "eir" },
   { id: "clay_loaf", name: "Pain d'argile", kind: "consumable", rarity: "common", heal: 0, minLevel: 1, value: 6, homunFood: "mokkur" },
