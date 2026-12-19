@@ -27,6 +27,7 @@ const COLORS = {
   tagged: "#9a86b8",
   npc: "#6cc28a",
   companion: "#b58a5a",
+  trap: "#d9a441",
   gate: "#7fb7d9",
   dead: "#666",
   dest: "#ffffff",

@@ -9,6 +9,14 @@
  * (pertes réduites par les maîtrises de main droite et de main gauche), et `DerivedStats.offhandAtk` donne l'ATK
  * de l'arme de la main gauche.
  *
+ * Nouveautés de la 2.22 : vrais pièges au sol du Chasseur, comme dans Ragnarok (choix de Gauthier, 18/12/2026).
+ * Une compétence de piège (`SkillInfo.trap`) ne frappe plus sa cible : elle pose un piège au sol entre le lanceur et
+ * le monstre visé (sur le chemin qu'il prend pour venir), visible de tous (`EntityKind` `"trap"`, `owner`,
+ * `trapSkill`). Le premier monstre qui passe dessus le déclenche : l'effet de la compétence part alors du piège
+ * (sur ce monstre, ou en zone autour du piège). Gratuits (seule la recharge compte), `TRAPS.maxPerPlayer` au plus
+ * au sol par joueur (un nouveau remplace le plus ancien), disparus après `TRAPS.lifetimeMs`. En auto-combat, le
+ * piège est posé sur le chemin du monstre qui arrive sur le joueur.
+ *
  * Nouveautés de la 2.21 : homoncule de l'Alchimiste, complet comme dans Ragnarok (choix de Gauthier, 18/12/2026).
  * Quatre espèces (`HomunSpecies`), choisies par `homun_create` (en changer = repartir du niveau 1) ; appelé et
  * renvoyé par la compétence Appel de l'homoncule, ramené à la vie par Résurrection de l'homoncule (l'auto-combat
@@ -161,6 +169,13 @@
  */
 
 export const PROTOCOL_VERSION = 25;
+
+/**
+ * Pièges au sol (2.22) : au plus `maxPerPlayer` par joueur, durée de vie `lifetimeMs`, déclenchés par un monstre à
+ * moins de `triggerRadius` tuiles ; posés à `distanceFromTarget` tuiles du monstre visé, vers le lanceur (sans
+ * dépasser la portée de la compétence).
+ */
+export const TRAPS = { maxPerPlayer: 3, lifetimeMs: 60_000, triggerRadius: 0.7, distanceFromTarget: 1.5 } as const;
 
 /** Espèces d'homoncule (2.21) : soigneur (Lif), tank (Amistr), attaque rapide (Filir), mage (Vanilmirth). */
 export const HOMUN_SPECIES = ["eir", "mokkur", "hrafn", "glod"] as const;
@@ -556,7 +571,8 @@ export interface Vec2 {
 
 /** `gate` : porte vers une autre zone (y entrer fait changer de zone). */
 /** `companion` : créature invoquée par un joueur (`owner`), qui le suit et combat avec lui. */
-export type EntityKind = "player" | "monster" | "npc" | "gate" | "companion";
+/** `trap` (2.22) : piège posé au sol par un joueur. */
+export type EntityKind = "player" | "monster" | "npc" | "gate" | "companion" | "trap";
 
 /** Rôle d'un PNJ : `storage` = gardien du coffre ; `quests` = donneur des quêtes journalières. */
 export type NpcRole = "storage" | "quests";
@@ -773,11 +789,13 @@ export interface EntityState {
   job?: Job;
   /** Joueurs seulement : plumes de cygne de la Valkyrie (absent = aucune). */
   spheres?: number;
-  /** Compagnons seulement : joueur qui l'a invoqué, et type. */
+  /** Compagnons et pièges (2.22) : joueur qui l'a invoqué ou posé ; type du compagnon. */
   owner?: EntityId;
   companionType?: CompanionType;
   /** Homoncule seulement (2.21) : espèce et forme. */
   homun?: { species: HomunSpecies; evolved: boolean };
+  /** Pièges seulement (2.22) : compétence qui l'a posé (`owner` = le joueur). */
+  trapSkill?: SkillId;
   /**
    * Monstres seulement : affaiblissements en cours (absent = aucun). Une compétence relancée sur
    * le même monstre remplace son affaiblissement précédent.
@@ -972,6 +990,11 @@ export interface SkillInfo {
    * barrière, dévouement), sans soin. Va dans la liste de soutien (`supportOrder`), jamais dans la barre.
    */
   support?: true;
+  /**
+   * Piège (2.22) : lancé sur un monstre, il pose un piège au sol sur son chemin (voir `TRAPS`) ; ses effets
+   * partent quand un monstre le déclenche, la zone (`area`) étant centrée sur le piège.
+   */
+  trap?: true;
 }
 
 /**

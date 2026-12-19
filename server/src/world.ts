@@ -65,6 +65,7 @@ import {
   BREAK_MS,
   type BossStatus,
   type ZoneInfo,
+  TRAPS,
 } from "../../shared/protocol.ts";
 import { collides, isBlockedTile, PLAYER_SPEED, stepMovement, TICK_SECONDS } from "../../shared/simulation.ts";
 import {
@@ -274,6 +275,16 @@ interface Buff {
 }
 
 /** Compagnon invoqué (golem d'argile, plante carnivore) ; `until` en temps de simulation (s). */
+/** Piège au sol (2.22) ; `until` en temps de simulation (s). */
+interface Trap {
+  id: EntityId;
+  owner: EntityId;
+  skill: SkillDef;
+  level: number;
+  pos: Vec2;
+  until: number;
+}
+
 export interface Companion {
   id: EntityId;
   kind: "companion";
@@ -554,6 +565,8 @@ export class World {
   /** Homoncules présents (2.21), par maître. */
   private readonly homuns = new Map<EntityId, HomunRuntime>();
   private nextCompanionId = 1;
+  private readonly traps = new Map<EntityId, Trap>();
+  private nextTrapId = 1;
   private events: GameEvent[] = [];
   private outbox: Array<{ to: EntityId; msg: PrivateMessage }> = [];
   private announcements: Announcement[] = [];
@@ -564,6 +577,11 @@ export class World {
   /** Acheteurs qui ont ouvert chaque échoppe, par vendeur (prévenus à sa fermeture). */
   private readonly browsers = new Map<EntityId, Set<EntityId>>();
   private readonly rng: () => number;
+  /**
+   * Tirages des armes sans emplacement en butin (19/12/2026) : flux à part, pour que leur ajout ne décale pas les
+   * tirages du combat (les simulations d'équilibrage à graine fixe restent identiques). Graine fixe si `rng` l'est.
+   */
+  private readonly weaponDropRng: () => number;
   private readonly now: () => number;
   private nextMonsterId = 1;
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
@@ -573,6 +591,10 @@ export class World {
   constructor(zone: Zone, options: WorldOptions = {}) {
     this.zone = zone;
     this.rng = options.rng ?? Math.random;
+    if (options.rng) {
+      let seed = 0x9e3779b9;
+      this.weaponDropRng = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0), seed / 4294967296);
+    } else this.weaponDropRng = Math.random;
     this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
     this.log = options.log ?? (() => {});
@@ -684,6 +706,7 @@ export class World {
     this.browsers.delete(id);
     for (const set of this.browsers.values()) set.delete(id);
     this.dismissCompanions(id);
+    for (const t of [...this.traps.values()]) if (t.owner === id) this.traps.delete(t.id);
     for (const m of this.monsters.values()) {
       if (m.taggedBy === id) m.taggedBy = null;
       if (m.aggroTarget === id) this.loseTarget(m);
@@ -1786,6 +1809,7 @@ export class World {
     }
     for (const c of [...this.companions.values()]) this.updateCompanion(c);
     for (const p of this.players.values()) this.updateHomun(p);
+    this.updateTraps();
     // `self` porte `inCombat` et la cible de l'auto-combat : le renvoyer quand ils changent.
     for (const p of this.players.values()) {
       if (p.autoTarget !== p.sentAutoTarget || this.isInCombat(p) !== p.sentInCombat) p.selfDirty = true;
@@ -1847,6 +1871,20 @@ export class World {
         owner: h.owner,
         companionType: "homunculus",
         homun: { species: data.species, evolved: data.evolved },
+      });
+    }
+    for (const t of this.traps.values()) {
+      out.push({
+        id: t.id,
+        kind: "trap",
+        name: t.skill.name,
+        pos: { x: round3(t.pos.x), y: round3(t.pos.y) },
+        facing: 0,
+        hp: 1,
+        maxHp: 1,
+        level: t.level,
+        owner: t.owner,
+        trapSkill: t.skill.id,
       });
     }
     for (const g of this.zone.gates) {
@@ -2472,7 +2510,7 @@ export class World {
       if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) return "conditions";
       resolved = target;
     }
-    if (resolved !== p && distance(p.pos, resolved.pos) > this.rangeOf(p, skill, level)) return "out_of_range";
+    if (resolved !== p && distance(p.pos, resolved.pos) > this.reachOf(p, skill, level)) return "out_of_range";
 
     this.standUp(p);
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
@@ -2669,6 +2707,12 @@ export class World {
     p.selfDirty = true;
     if (resolved !== p) p.facing = Math.atan2(resolved.pos.y - p.pos.y, resolved.pos.x - p.pos.x);
     this.events.push({ t: "event", kind: "skill", source: p.id, target: resolved.id, skill: skill.id });
+
+    // Piège (2.22) : posé au sol sur le chemin du monstre, ses effets partent quand un monstre le déclenche.
+    if (skill.trap && !proc && resolved.kind === "monster") {
+      this.placeTrap(p, skill, level, resolved);
+      return;
+    }
 
     if (skill.basic && resolved.kind === "monster") {
       this.basicAttack(p, resolved);
@@ -3880,6 +3924,62 @@ export class World {
    * attribués, ou à lui ou à son groupe), à `radius` tuiles au plus de `center`. La cible visée
    * est toujours comprise.
    */
+  /** Portée d'une compétence sur un monstre ; un piège se pose jusqu'à `TRAPS.distanceFromTarget` devant lui. */
+  private reachOf(p: Player, skill: SkillDef, level: number): number {
+    return this.rangeOf(p, skill, level) + (skill.trap ? TRAPS.distanceFromTarget : 0);
+  }
+
+  /**
+   * Pose un piège (2.22) entre le lanceur et le monstre, à `TRAPS.distanceFromTarget` tuiles de celui-ci (sur une
+   * case praticable, sinon sous le monstre). Au-delà de `TRAPS.maxPerPlayer`, le plus ancien disparaît.
+   */
+  private placeTrap(p: Player, skill: SkillDef, level: number, m: Monster): void {
+    const d = distance(p.pos, m.pos);
+    const back = Math.min(TRAPS.distanceFromTarget, Math.max(0, d - 0.5));
+    let pos = d > 0 ? { x: m.pos.x + ((p.pos.x - m.pos.x) / d) * back, y: m.pos.y + ((p.pos.y - m.pos.y) / d) * back } : { ...m.pos };
+    if (!this.isValidPosition(pos)) pos = { ...m.pos };
+    const mine = [...this.traps.values()].filter((t) => t.owner === p.id).sort((a, b) => a.until - b.until);
+    while (mine.length >= TRAPS.maxPerPlayer) this.traps.delete(mine.shift()!.id);
+    const id = `trap${this.nextTrapId++}`;
+    this.traps.set(id, { id, owner: p.id, skill, level, pos, until: this.time + TRAPS.lifetimeMs / 1000 });
+  }
+
+  /** L'auto-combat pose un piège si le monstre arrive sur le joueur (pas encore au contact) et n'a pas déjà le sien devant lui. */
+  private trapUseful(p: Player, m: Monster): boolean {
+    if (m.aggroTarget !== p.id || m.type.ai.immobile) return false;
+    if (distance(p.pos, m.pos) <= TRAPS.distanceFromTarget + TRAPS.triggerRadius) return false;
+    for (const t of this.traps.values()) {
+      if (t.owner === p.id && distance(t.pos, m.pos) <= TRAPS.distanceFromTarget + TRAPS.triggerRadius) return false;
+    }
+    return true;
+  }
+
+  /** Pièges (2.22) : expiration, puis déclenchement par le premier monstre libre (pour le poseur) qui passe dessus. */
+  private updateTraps(): void {
+    for (const t of [...this.traps.values()]) {
+      const owner = this.players.get(t.owner);
+      if (!owner || this.time >= t.until) {
+        this.traps.delete(t.id);
+        continue;
+      }
+      let hit: Monster | null = null;
+      for (const m of this.monsters.values()) {
+        if (m.respawnAt !== null || m.hp <= 0 || m.hidden || !this.freeFor(m, owner)) continue;
+        if (distance(t.pos, m.pos) <= TRAPS.triggerRadius) {
+          hit = m;
+          break;
+        }
+      }
+      if (!hit) continue;
+      this.traps.delete(t.id);
+      const def = t.skill.levels[t.level - 1]!;
+      const monsters = def.area ? this.monstersAround(owner, t.pos, def.area.radius, hit) : [hit];
+      this.events.push({ t: "event", kind: "skill", source: owner.id, target: hit.id, skill: t.skill.id });
+      const ctx = { chargeFrom: 0, spheresUsed: 0 };
+      for (const effect of def.effects) this.applyEffect(owner, t.skill, t.level, effect, monsters, [], hit, ctx);
+    }
+  }
+
   private monstersAround(p: Player, center: Vec2, radius: number, main: Monster): Monster[] {
     const out: Monster[] = [main];
     for (const m of this.monsters.values()) {
@@ -4268,7 +4368,7 @@ export class World {
   rollLoot(type: MonsterTypeId, mvp = false): ItemInstance[] {
     const out: ItemInstance[] = [];
     for (const entry of (mvp ? MVP_LOOT_TABLES : LOOT_TABLES)[type] ?? []) {
-      if (this.rng() >= entry.chance) continue;
+      if ((entry.weaponDrop ? this.weaponDropRng : this.rng)() >= entry.chance) continue;
       if (entry.slottedFromZone !== undefined) {
         const pool = slottedEquipmentOfZone(entry.slottedFromZone);
         const def = pool[Math.floor(this.rng() * pool.length)];
@@ -4422,7 +4522,8 @@ export class World {
   private autoReach(p: Player, order: SkillDef[]): number {
     const ranges: number[] = [];
     for (const s of order) {
-      if (s.basic || s.target !== "enemy") continue;
+      // Les pièges se posent devant le monstre : ils ne rapprochent pas le joueur.
+      if (s.basic || s.target !== "enemy" || s.trap) continue;
       const lv = this.levelOf(p, s);
       const def = s.levels[lv - 1]!;
       if (def.needs.weapons || def.needs.shield) {
@@ -4563,7 +4664,9 @@ export class World {
       const def = skill.levels[level - 1]!;
       if (this.needsMet(p, skill, def) !== "ok") continue;
       if (skill.target === "enemy") {
-        if (!target || distance(p.pos, target.pos) > this.rangeOf(p, skill, level)) continue;
+        if (!target || distance(p.pos, target.pos) > this.reachOf(p, skill, level)) continue;
+        // Piège (2.22) : posé sur le chemin d'un monstre qui arrive sur le joueur, un seul par monstre.
+        if (skill.trap && !this.trapUseful(p, target)) continue;
         if (def.needs.targetHpBelowPct && (target.hp / target.maxHp) * 100 > def.needs.targetHpBelowPct) continue;
         // Compétences payées en pièces (Frappe dorée, Charge du chariot) : pas pour achever un monstre presque mort.
         if (def.needs.currency && (target.hp / target.maxHp) * 100 <= AUTO_PAID_SKILL_MIN_HP_PCT) continue;

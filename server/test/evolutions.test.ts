@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { baseClassOf, isEvolution, MAX_JOB_LEVEL, type Evolution, type Job } from "../../shared/protocol.ts";
+import { baseClassOf, isEvolution, MAX_JOB_LEVEL, TRAPS, type Evolution, type Job } from "../../shared/protocol.ts";
 import { createItem, newCharacterData, normalizeBars } from "../src/character.ts";
 import { SKILLS_BY_ID, treeOf } from "../src/content/skills.ts";
 import { parseSkills } from "../src/persistence.ts";
@@ -112,4 +112,51 @@ describe("évolutions : décisions du 18/12/2026", () => {
     assert.equal(world.useSkill(p.id, "disarm", a.id), "ok");
     for (const m of [a, b]) assert.ok(m.debuffs.some((d) => d.skill === "disarm" && d.stat === "attack"));
   });
+
+  it("piège au sol : posé sur le chemin du monstre, déclenché quand il passe dessus", () => {
+    const { world, p, monsters } = setup("hunter", { ember_trap: 1 }, "ash_bow");
+    const m = monsters[0]!;
+    m.pos = { x: p.pos.x + 4, y: p.pos.y };
+    world.drainEvents();
+    assert.equal(world.useSkill(p.id, "ember_trap", m.id), "ok");
+    const trap = world.snapshot().find((e) => e.kind === "trap")!;
+    assert.ok(trap && trap.owner === p.id && trap.trapSkill === "ember_trap");
+    assert.ok(Math.abs(trap.pos.x - (m.pos.x - TRAPS.distanceFromTarget)) < 0.01, "devant le monstre, vers le joueur");
+    ticks(world, 2);
+    assert.equal(world.drainEvents().filter((e) => e.kind === "damage" && e.target === m.id).length, 0, "rien tant qu'il n'y passe pas");
+    m.pos = { ...trap.pos };
+    ticks(world, 1);
+    assert.ok(world.drainEvents().some((e) => e.kind === "damage" && e.target === m.id && e.skill === "ember_trap"), "déclenché");
+    assert.equal(world.snapshot().filter((e) => e.kind === "trap").length, 0, "consommé");
+  });
+
+  it("pièges : trois au plus par joueur, le plus ancien disparaît", () => {
+    const { world, p, monsters } = setup("hunter", { ember_trap: 1 }, "ash_bow");
+    const m = monsters[0]!;
+    m.pos = { x: p.pos.x + 4, y: p.pos.y };
+    for (let i = 0; i < TRAPS.maxPerPlayer + 1; i++) {
+      p.cooldowns.clear();
+      p.globalCooldownUntil = 0;
+      assert.equal(world.useSkill(p.id, "ember_trap", m.id), "ok");
+      ticks(world, 1);
+    }
+    assert.equal(world.snapshot().filter((e) => e.kind === "trap").length, TRAPS.maxPerPlayer);
+  });
+
+  it("auto-combat : le piège est posé devant le monstre qui arrive", () => {
+    const { world, p, monsters } = setup("hunter", { ember_trap: 1 }, "ash_bow");
+    p.data.autoCombat.config.skillOrder = ["ember_trap"];
+    const m = monsters[0]!;
+    m.aggroTarget = p.id;
+    m.nextAttackAt = Infinity;
+    m.pos = { x: p.pos.x + 1, y: p.pos.y };
+    world.setAutoEnabled(p.id, true);
+    ticks(world, 3);
+    assert.equal(world.snapshot().filter((e) => e.kind === "trap").length, 0, "pas sur un monstre déjà au contact");
+    m.pos = { x: p.pos.x + 4, y: p.pos.y };
+    m.aggroTarget = p.id;
+    ticks(world, 3);
+    assert.equal(world.snapshot().filter((e) => e.kind === "trap").length, 1);
+  });
 });
+

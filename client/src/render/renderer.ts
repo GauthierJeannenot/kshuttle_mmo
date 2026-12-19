@@ -65,6 +65,8 @@ const COLORS = {
   npc: 0x6cc28a,
   /** Compagnon (golem, plante de l'Alchimiste, contrat 2.11). */
   companion: 0xb58a5a,
+  /** Piège au sol du Chasseur (2.22). */
+  trap: 0xd9a441,
   /** Porte vers une autre zone. */
   gate: 0x7fb7d9,
   /** Boss de zone (2.13). */
@@ -160,6 +162,8 @@ export class Renderer {
     monster: new THREE.DodecahedronGeometry(0.36).translate(0, 0.36, 0),
     npc: new THREE.BoxGeometry(0.5, 0.8, 0.5).translate(0, 0.4, 0),
     companion: new THREE.BoxGeometry(0.4, 0.5, 0.4).translate(0, 0.25, 0),
+    /** Piège (2.22) : disque plat posé au sol. */
+    trap: new THREE.CylinderGeometry(0.3, 0.34, 0.06, 6).translate(0, 0.03, 0),
     /** Arche : demi-anneau debout. */
     gate: new THREE.TorusGeometry(0.42, 0.09, 8, 20, Math.PI),
     nose: new THREE.ConeGeometry(0.1, 0.25, 8).rotateZ(-Math.PI / 2),
@@ -349,7 +353,8 @@ export class Renderer {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const bodies: THREE.Object3D[] = [];
-    for (const v of this.entities.values()) if (!filter || filter(v.kind)) bodies.push(v.body);
+    // Les pièges (2.22) ne se sélectionnent pas.
+    for (const v of this.entities.values()) if (v.kind !== "trap" && (!filter || filter(v.kind))) bodies.push(v.body);
     const hit = this.raycaster.intersectObjects(bodies, false)[0];
     return (hit?.object.userData.entityId as EntityId | undefined) ?? null;
   }
@@ -427,7 +432,7 @@ export class Renderer {
     v.signEl.title = sign ? `Échoppe de ${e.name} : cliquer pour voir` : "";
     // Plumes de cygne (Valkyrie, contrat 2.11) : une puce par plume.
     const spheres = e.spheres ? ` ${"◆".repeat(e.spheres)}` : "";
-    v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" ? e.name : `${e.name} · ${e.level}${spheres}`;
+    v.nameEl.textContent = e.kind === "npc" || e.kind === "gate" || e.kind === "trap" ? e.name : `${e.name} · ${e.level}${spheres}`;
     const ratio = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 0;
     v.hpFill.style.width = `${ratio * 100}%`;
     v.hpFill.className = `hp-fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
@@ -439,7 +444,7 @@ export class Renderer {
     body.userData.entityId = e.id;
     const nose = new THREE.Mesh(this.geometries.nose, material);
     nose.position.set(0.38, 0.4, 0);
-    nose.visible = e.kind !== "gate";
+    nose.visible = e.kind !== "gate" && e.kind !== "trap";
     const footRing = new THREE.Mesh(this.geometries.footRing, material);
     footRing.position.y = 0.015;
     footRing.visible = false;
@@ -456,8 +461,8 @@ export class Renderer {
     const hpFill = document.createElement("div");
     hpFill.className = "hp-fill high";
     bar.appendChild(hpFill);
-    // PNJ et portes n'ont pas de PV à montrer.
-    bar.hidden = e.kind === "npc" || e.kind === "gate";
+    // PNJ, portes et pièges n'ont pas de PV à montrer.
+    bar.hidden = e.kind === "npc" || e.kind === "gate" || e.kind === "trap";
     const tagEl = document.createElement("span");
     tagEl.className = "label-tag";
     // Enseigne d'échoppe (2.17) : seul élément cliquable de l'étiquette.
@@ -490,7 +495,7 @@ export class Renderer {
     }
     const c = v.character;
     v.body.visible = !c;
-    v.nose.visible = !c && e.kind !== "gate";
+    v.nose.visible = !c && e.kind !== "gate" && e.kind !== "trap";
     v.footRing.visible = !!c;
     if (!c) return;
     c.setOpacity(hidden ? 0.15 : 1);
