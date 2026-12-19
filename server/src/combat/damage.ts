@@ -99,6 +99,8 @@ export interface AttackOptions {
   hitBonus?: number;
   /** Critique forcé (riposte). */
   forceCrit?: boolean;
+  /** Ignore la DEF dure et douce de la cible (compétences de monstre Frappe critique, Frappe perçante). */
+  ignoreDef?: boolean;
 }
 
 export type AttackOutcome = { result: "miss"; perfect: boolean } | { result: "hit"; amount: number; crit: boolean };
@@ -131,7 +133,7 @@ export function physicalAttack(a: PhysicalAttacker, d: Defender, opts: AttackOpt
   }
   raw = Math.floor((raw * opts.ratioPct) / 100);
   raw = Math.floor((raw * (opts.multiplierPct ?? 100)) / 100);
-  if (!crit) raw = Math.floor((raw * (100 - d.def)) / 100) - softDef(d, rng);
+  if (!crit && !opts.ignoreDef) raw = Math.floor((raw * (100 - d.def)) / 100) - softDef(d, rng);
   // Élément à 0 % (ou moins) : aucun dégât, comme dans Ragnarok ; sinon au moins 1.
   if ((opts.multiplierPct ?? 100) <= 0) return { result: "hit", amount: 0, crit };
   return { result: "hit", amount: Math.max(1, raw), crit };

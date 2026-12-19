@@ -1,5 +1,10 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.23 (`PROTOCOL_VERSION` 25).
+ * Contrat de protocole client <-> serveur — version 2.26 (`PROTOCOL_VERSION` 28).
+ *
+ * Nouveautés de la 2.26 : monde 1-30 calqué sur la carte de Ragnarok (choix de Gauthier, 19/12/2026). Nouvelles
+ * zones de chasse (identifiants de zone et de monstre restent des chaînes libres) et noms des compétences de
+ * monstre de Ragnarok qui manquaient (`MONSTER_SKILL_NAMES` : frappes des ténèbres et spectrale, aveuglante,
+ * soporifique, critique, perçante, Saignée, Garde, Jet de pierre, Jet de sable, Tir double, Éclair de feu).
  *
  * Nouveautés de la 2.23 : armes de Ragnarok pour toutes les classes (choix de Gauthier, 18/12/2026). Trois types
  * d'armes en plus (`sword_2h` épée à deux mains, `spear_2h` lance à deux mains, `knuckle` gantelets de combat) ;
@@ -168,7 +173,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 25;
+export const PROTOCOL_VERSION = 28;
 
 /**
  * Pièges au sol (2.22) : au plus `maxPerPlayer` par joueur, durée de vie `lifetimeMs`, déclenchés par un monstre à
@@ -456,6 +461,19 @@ export const MONSTER_SKILL_NAMES: Readonly<Record<string, string>> = {
   mob_ground_attack: "Choc tellurique",
   mob_guided_attack: "Frappe sûre",
   mob_smoking: "Fumée",
+  // Monde 1-30 calqué sur Ragnarok (contrat 2.26)
+  mob_dark_attack: "Frappe des ténèbres",
+  mob_ghost_attack: "Frappe spectrale",
+  mob_blind_attack: "Frappe aveuglante",
+  mob_sleep_attack: "Frappe soporifique",
+  mob_critical_slash: "Frappe critique",
+  mob_piercing_attack: "Frappe perçante",
+  mob_blood_drain: "Saignée",
+  mob_keeping: "Carapace",
+  mob_throw_stone: "Jet de pierre",
+  mob_sand_attack: "Jet de sable",
+  mob_double_strafe: "Tir double",
+  mob_fire_bolt: "Éclair de feu",
 };
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,8 @@
 
 import type { Element, ElementLevel, MonsterTypeId, Race, Size, StatusAilment } from "../../../shared/protocol.ts";
 import { PLAYER_SPEED } from "../../../shared/simulation.ts";
+import { AI, ailmentAttack, elementalAttack, type RagnarokEntry } from "./monster-kit.ts";
+import { RARE_ENTRIES, RARE_ESCORT_ENTRIES, WORLD_ENTRIES } from "./monsters-world.ts";
 import { computeMonsterStats, type Attributes, type MonsterStats } from "../combat/stats.ts";
 
 /** Durée d'un pas de joueur dans Ragnarok, en ms par case (vitesse de base). */
@@ -69,6 +71,10 @@ export interface MonsterSkill {
         range?: number;
         area?: { radius: number; at: "target" | "self" };
         breaks?: { slot: "weapon" | "armor"; chancePct: number };
+        /** Ignore la DEF de la cible (Frappe critique, Frappe perçante de Ragnarok). */
+        ignoreDef?: boolean;
+        /** Rend au monstre ce % des dégâts infligés (Saignée, NPC_BLOODDRAIN). */
+        drainPct?: number;
       }
     | { kind: "cloak" }
     | { kind: "guard"; blockPct: number; durationMs: number }
@@ -151,46 +157,6 @@ export interface MonsterType {
   respawnSpread: number;
 }
 
-/** Fiche brute de Ragnarok (noms de champs de la base de référence) et réglages propres. */
-interface RagnarokEntry {
-  id: MonsterTypeId;
-  name: string;
-  model: string;
-  level: number;
-  hp: number;
-  baseExp: number;
-  jobExp: number;
-  attack: number;
-  attack2: number;
-  defense?: number;
-  magicDefense?: number;
-  str?: number;
-  agi?: number;
-  vit?: number;
-  int?: number;
-  dex?: number;
-  luk?: number;
-  /** Portées en cases. */
-  attackRange: number;
-  skillRange: number;
-  chaseRange: number;
-  size: Size;
-  race: Race;
-  element: Element;
-  elementLevel: ElementLevel;
-  walkSpeed: number;
-  attackDelay: number;
-  boss?: boolean;
-  mvp?: boolean;
-  escort?: boolean;
-  escortType?: MonsterTypeId;
-  mvpExp?: number;
-  ai: MonsterAi;
-  skills?: MonsterSkill[];
-  respawnDelay: number;
-  respawnSpread?: number;
-}
-
 function fromRagnarok(e: RagnarokEntry): MonsterType {
   const toTiles = (cells: number) => Math.round((cells / CELLS_PER_TILE) * 100) / 100;
   return {
@@ -226,47 +192,6 @@ function fromRagnarok(e: RagnarokEntry): MonsterType {
     attackCooldown: e.attackDelay / 1000,
     respawnDelay: e.respawnDelay,
     respawnSpread: e.respawnSpread ?? 0,
-  };
-}
-
-/** Comportements de Ragnarok utilisés ici (numéros de la base de référence). */
-const AI = {
-  /** 01 et 02 : passif (02 ramasse le butin, non repris). */
-  passive: { aggressive: false, assist: false, immobile: false, castSensor: false, changeTarget: false },
-  /** 03 : passif, entraide, change de cible. 07 : idem et ramasseur (non repris). */
-  passiveAssist: { aggressive: false, assist: true, immobile: false, castSensor: false, changeTarget: true },
-  /** 04 : agressif, change de cible. */
-  aggressive: { aggressive: true, assist: false, immobile: false, castSensor: false, changeTarget: true },
-  /** 10 : agressif, immobile. */
-  aggressiveImmobile: { aggressive: true, assist: false, immobile: true, castSensor: false, changeTarget: false },
-  /** 17 : passif, sensible aux incantations. */
-  passiveCastSensor: { aggressive: false, assist: false, immobile: false, castSensor: true, changeTarget: false },
-} satisfies Record<string, MonsterAi>;
-
-/** Frappe élémentaire de monstre (niveau `lv` : 100 % + 100 % par niveau au-delà du premier). */
-function elementalAttack(element: Element, lv: number, ratePermil: number, castMs = 0): MonsterSkill {
-  return {
-    id: `mob_${element}_attack`,
-    effect: { kind: "attack", ratioPct: 100 * lv, hits: 1, element },
-    states: ["attack"],
-    ratePermil,
-    delayMs: 5000,
-    castMs,
-  };
-}
-
-/**
- * Frappe qui inflige un état (poison, étourdissement, silence), chance de Ragnarok 50 % + 10 % par niveau
- * avant résistance. L'état lui-même est appliqué par le moteur d'états du contrat 2.12.
- */
-function ailmentAttack(id: string, ailment: StatusAilment, lv: number, ratePermil: number, castMs: number): MonsterSkill {
-  return {
-    id,
-    effect: { kind: "attack", ratioPct: 100 * lv, hits: 1, ailment: { id: ailment, chancePct: 50 + 10 * lv } },
-    states: ["attack"],
-    ratePermil,
-    delayMs: 5000,
-    castMs,
   };
 }
 
@@ -875,7 +800,7 @@ const BOSS_ENTRIES: RagnarokEntry[] = [
   },
 ];
 
-export const MONSTER_TYPES: MonsterType[] = [...ENTRIES, ...BOSS_ENTRIES].map(fromRagnarok);
+export const MONSTER_TYPES: MonsterType[] = [...ENTRIES, ...WORLD_ENTRIES, ...RARE_ENTRIES, ...BOSS_ENTRIES, ...RARE_ESCORT_ENTRIES].map(fromRagnarok);
 
 export const MONSTER_TYPES_BY_ID: ReadonlyMap<MonsterTypeId, MonsterType> = new Map(
   MONSTER_TYPES.map((m) => [m.id, m]),

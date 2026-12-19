@@ -95,7 +95,7 @@ function huntFor(monsterType: MonsterTypeId, level: number): HuntDef {
     monsterType,
     cycle,
     tiers: [
-      { at: 0.25, reward: { kind: "item", item: METAL[monsterType] ?? ARMOR_PLATE, quantity: 1 } },
+      { at: 0.25, reward: { kind: "item", item: METAL[monsterType] ?? (soul.location === "weapon" ? ALLOY : ARMOR_PLATE), quantity: 1 } },
       { at: 0.5, reward: { kind: "currency", amount: 35 * level } },
       { at: 0.75, reward: { kind: "huntCurrency", amount: HUNT_CURRENCY[monsterType] ?? level } },
       { at: 1, reward: { kind: "item", item: soul.id, quantity: 1 } },

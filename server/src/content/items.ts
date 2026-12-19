@@ -373,6 +373,54 @@ export const ITEMS: ItemDef[] = [
   soul("soul_fallen_dvergr", "Âme de dvergr déchu", "rare", "accessory", { bonus: { dex: 3 } }, "Accessoire : DEX +3."), // Zerom
   soul("soul_cave_troll", "Âme de troll des cavernes", "rare", "armor", { bonus: { vit: 3 } }, "Armure : VIT +3."), // Savage
   soul("soul_abyss_wyrmling", "Âme de wyrmeau des abîmes", "rare", "weapon", { damageVsElement: { poison: 20 } }, "Arme : +20 % de dégâts contre les monstres de poison."), // Anacondaq
+  // Monde 1-30 calqué sur Ragnarok (19/12/2026) : effets des cartes des monstres modèles (pre-renewal).
+  soul("soul_sap_cocoon", "Âme de cocon de sève", "rare", "armor", { bonus: { maxHp: 700 } }, "Armure : PV max +700."), // Pupa
+  soul("soul_ember_drop", "Âme de goutte de braise", "rare", "weapon", { bonus: { dex: 1, hit: 3 } }, "Arme : DEX +1, précision +3."), // Drops
+  soul("soul_iron_gnat", "Âme de moucheron de fer", "rare", "shoes", { bonus: { agi: 1, flee: 2 } }, "Chaussures : AGI +1, esquive +2."), // Chonchon
+  soul("soul_ash_chick", "Âme de poussin des cendres", "rare", "armor", { bonus: { str: 1, atk: 10 } }, "Armure : FOR +1, ATK +10."), // Picky
+  soul("soul_heath_egg", "Âme d'œuf de coureur", "rare", "weapon", { damageVsRace: { formless: 20 } }, "Arme : +20 % de dégâts contre les informes."), // Peco Peco Egg
+  soul("soul_crag_vulture", "Âme de vautour des crêtes", "rare", "garment", { bonus: { flee: 10 } }, "Cape : esquive +10."), // Condor
+  soul("soul_bragi_cricket", "Âme de grillon de Bragi", "rare", "armor", { bonus: { dex: 1, atk: 5 } }, "Armure : DEX +1, ATK +5."), // Rocker
+  soul("soul_saga_moth", "Âme de phalène de Sága", "rare", "accessory", { bonus: { agi: 1, flee: 3 } }, "Accessoire : AGI +1, esquive +3."), // Creamy
+  soul("soul_venom_wight", "Âme de vættelin vénéneux", "rare", "accessory", { resist: { ailment: "poison", pct: 50 } }, "Accessoire : chance de subir le poison −50 %."), // Poporing
+  soul("soul_crawler_egg", "Âme d'œuf de grouillard", "rare", "shield", { bonus: { maxHp: 400 } }, "Bouclier : PV max +400."), // Thief Bug Egg
+  soul("soul_crawler", "Âme de grouillard", "rare", "armor", { bonus: { agi: 1 } }, "Armure : AGI +1."), // Thief Bug
+  soul("soul_foundation_rat", "Âme de rat des fondations", "rare", "accessory", { bonus: { str: 2 } }, "Accessoire : FOR +2."), // Tarou
+  soul("soul_hel_bat", "Âme de chauve-souris de Hel", "rare", "weapon", { bonus: { atk: 5 }, inflict: { ailment: "blind", chancePct: 5, on: "attack" } }, "Arme : ATK +5, 5 % d'aveugler la cible en attaquant."), // Familiar
+  soul("soul_murk_jelly", "Âme de gelée des eaux noires", "rare", "weapon", { bonus: { atk: 5 }, inflict: { ailment: "sleep", chancePct: 5, on: "attack" } }, "Arme : ATK +5, 5 % d'endormir la cible en attaquant."), // Plankton
+  soul("soul_hexed_willow", "Âme de saule ensorcelé", "rare", "head_top", { bonus: { maxHp: 80 } }, "Tête : PV max +80."), // Willow
+  soul("soul_peat_spore", "Âme de spore de tourbe", "rare", "accessory", { bonus: { vit: 2 } }, "Accessoire : VIT +2."), // Spore
+  soul("soul_peak_beetle", "Âme de hanneton des cimes", "rare", "head_top", { bonus: { def: 1 }, resist: { ailment: "silence", pct: 20 } }, "Tête : DEF +1, chance de subir le silence −20 %."), // Stainer
+  soul("soul_stone_stag", "Âme de lucane des pierres", "rare", "shield", { bonus: { rangedReductionPct: 35 } }, "Bouclier : dégâts reçus à distance −35 %."), // Horn
+  soul("soul_ratatoskr_kin", "Âme d'un fils de Ratatoskr", "rare", "head_top", { bonus: { def: 1 }, resist: { ailment: "sleep", pct: 20 } }, "Tête : DEF +1, chance de subir le sommeil −20 %."), // Coco
+  soul("soul_pass_hedgehog", "Âme de hérisson des cols", "rare", "weapon", { damageVsRace: { insect: 20 } }, "Arme : +20 % de dégâts contre les insectes."), // Caramel
+  soul("soul_heath_wolf", "Âme de loup des landes", "rare", "weapon", { bonus: { atk: 15, crit: 10 } }, "Arme : ATK +15, critique +1 %."), // Wolf
+  soul("soul_barrow_willow", "Âme de saule des tertres", "rare", "head_top", { bonus: { int: 2 } }, "Tête : INT +2."), // Elder Willow
+  soul("soul_smoke_fox", "Âme de renardeau de fumée", "rare", "accessory", { grantSkill: { skill: "hide", level: 1 } }, "Accessoire : permet Dissimulation niveau 1."), // Smokie
+  soul("soul_snow_bjorn", "Âme de björn des neiges", "rare", "shield", { reduceFromRace: { insect: 30 } }, "Bouclier : dégâts reçus des insectes −30 %."), // Bigfoot
+  soul("soul_haunted_egg", "Âme d'œuf hanté", "rare", "shoes", { hpRegenPct: 15 }, "Chaussures : régénération naturelle des PV +15 %."), // Eggyra
+  soul("soul_bone_draugr", "Âme de draugr d'os", "rare", "weapon", { bonus: { atk: 10 }, inflict: { ailment: "stun", chancePct: 2, on: "attack" } }, "Arme : ATK +10, 2 % d'étourdir la cible en attaquant."), // Skeleton
+  soul("soul_fjord_louse", "Âme de cloporte des fjords", "rare", "accessory", { bonus: { agi: 2 } }, "Accessoire : AGI +2."), // Kukre
+  soul("soul_fjord_crab", "Âme de crabe des fjords", "rare", "weapon", { damageVsElement: { fire: 20 } }, "Arme : +20 % de dégâts contre les monstres de feu."), // Vadon
+  soul("soul_ran_jelly", "Âme de méduse de Rán", "rare", "weapon", { bonus: { atk: 5 }, inflict: { ailment: "freeze", chancePct: 5, on: "attack" } }, "Arme : ATK +5, 5 % de geler la cible en attaquant."), // Marina
+  soul("soul_aegir_conch", "Âme de conque d'Ægir", "rare", "armor", { bonus: { def: 2 } }, "Armure : DEF +2."), // Cornutus
+  soul("soul_rock_snake", "Âme de couleuvre des rochers", "rare", "weapon", { bonus: { atk: 5 }, inflict: { ailment: "poison", chancePct: 5, on: "attack" } }, "Arme : ATK +5, 5 % d'empoisonner la cible en attaquant."), // Boa
+  soul("soul_muspell_wolf", "Âme de loup de Muspell", "rare", "weapon", { bonus: { atk: 5, crit: 10 } }, "Arme : ATK +5, critique +1 %."), // Desert Wolf
+  soul("soul_thurs_warrior", "Âme de thurse guerrier", "rare", "shield", { reduceFromRace: { brute: 30 } }, "Bouclier : dégâts reçus des bêtes −30 %."), // Orc Warrior
+  soul("soul_thurs_matron", "Âme de thursesse", "rare", "weapon", { damageVsRace: { demihuman: 10 } }, "Arme : +10 % de dégâts contre les humanoïdes."), // Orc Lady
+  soul("soul_nisse_raider", "Âme de nisse pillard", "rare", "weapon", { damageVsRace: { brute: 20 } }, "Arme : +20 % de dégâts contre les bêtes."), // Goblin
+  soul("soul_nisse_archer", "Âme de nisse archer", "rare", "weapon", { bonus: { crit: 30 } }, "Arme : critique +3 %."), // Goblin Archer
+  soul("soul_dead_thurs", "Âme de thurse mort", "rare", "garment", { bonus: { flee: 5 }, reduceFromElement: { undead: 30 } }, "Cape : esquive +5, dégâts de mort-vivant reçus −30 %."), // Orc Zombie
+  soul("soul_thurs_bones", "Âme d'ossements de thurse", "rare", "weapon", { damageVsElement: { holy: 20 } }, "Arme : +20 % de dégâts contre les monstres sacrés."), // Orc Skeleton
+  soul("soul_black_thurs", "Âme de thurse noir", "rare", "weapon", { bonus: { atk: 10 }, inflict: { ailment: "poison", chancePct: 4, on: "attack" } }, "Arme : ATK +10, 4 % d'empoisonner la cible en attaquant."), // Zenorc
+  soul("soul_abyss_bat", "Âme de vampire des abîmes", "rare", "weapon", { damageVsElement: { water: 20 } }, "Arme : +20 % de dégâts contre les monstres d'eau."), // Drainliar
+  soul("soul_draugr_warrior", "Âme de draugr guerrier", "rare", "weapon", { bonus: { crit: 90 } }, "Arme : critique +9 %."), // Soldier Skeleton
+  soul("soul_draugr_archer", "Âme de draugr archer", "rare", "weapon", { damageVsRace: { formless: 5, undead: 5, brute: 5, plant: 5, insect: 5, fish: 5, demon: 5, demihuman: 5, angel: 5, dragon: 5 } }, "Arme : +5 % de dégâts contre toutes les races."), // Archer Skeleton
+  soul("soul_skald_cricket", "Âme de grillon-skald", "rare", "garment", { bonus: { mdef: 3 } }, "Cape : MDEF +3."), // Vocal
+  soul("soul_skoll_hare", "Âme de lièvre de Sköll", "rare", "garment", { bonus: { vit: 1 } }, "Cape : VIT +1."), // Eclipse
+  soul("soul_ran_toad", "Âme de crapaud de Rán", "rare", "garment", { bonus: { perfectDodge: 10 } }, "Cape : esquive parfaite +1 %."), // Toad
+  soul("soul_garmr", "Âme de Garmr errant", "rare", "garment", { bonus: { str: 1 } }, "Cape : FOR +1."), // Vagabond Wolf
+  soul("soul_nisse_chief", "Âme du chef des nisses", "rare", "weapon", { damageVsRace: { demihuman: 15 } }, "Arme : +15 % de dégâts contre les humanoïdes."), // Goblin Leader
   // Boss (contrat 2.13) : réservées ici.
   soul("soul_eldklo", "Âme d'Eldklo", "epic", "shoes", { bonus: { maxHpPct: -25 }, slowImmune: true }, "Chaussures : PV max −25 %, insensible aux ralentissements."), // Eddga
   soul("soul_hati", "Âme de Hati", "epic", "armor", { inflict: { ailment: "freeze", chancePct: 50, on: "hit_taken" } }, "Armure : 50 % de geler l'attaquant quand on est frappé."), // Garm
