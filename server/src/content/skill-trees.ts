@@ -755,6 +755,34 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "damage", type: "magic", pct: 70 + 10 * lv, element: "fire" }],
   },
   {
+    // Safety Wall (remise le 19/12/2026, choix de Gauthier : vraie zone au sol, sans pierre bleue ni PM)
+    id: "aegis_rune",
+    name: "Rune d'Algiz",
+    tree: "mage",
+    maxLevel: 10,
+    target: "ally",
+    requires: { nauthiz_rune: 7, ansuz_rune: 5 },
+    range: SPELL_RANGE,
+    castMs: (lv) => [4000, 3500, 3000, 2500, 2000, 1500, 1000, 1000, 1000, 1000][lv - 1]!,
+    cooldownMs: 2000,
+    effects: (lv) => [{ kind: "ground", ground: "safety_wall", radius: 0.7, hits: lv + 1, durationMs: 5000 * lv }],
+  },
+  {
+    // Fire Wall (remise le 19/12/2026 : mur de trois cases au sol entre le mage et le monstre)
+    id: "muspell_wall",
+    name: "Mur de Múspell",
+    tree: "mage",
+    maxLevel: 10,
+    target: "enemy",
+    requires: { ember_ball: 5 },
+    element: "fire",
+    damage: "magic",
+    range: SPELL_RANGE,
+    castMs: (lv) => 2000 - 150 * (lv - 1),
+    cooldownMs: 3000,
+    effects: (lv) => [{ kind: "ground", ground: "fire_wall", radius: 0.6, hits: lv + 2, pct: 50, durationMs: (5 + lv) * 1000 }],
+  },
+  {
     // Thunderstorm
     id: "rumbling_sky",
     name: "Ciel grondant",
@@ -1464,12 +1492,37 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     { book_mastery: 4 },
   ), // Hindsight (Auto Spell)
   {
+    // Magic Rod (remise le 19/12/2026 ; sans PM : rend en PV 20 % par niveau des dégâts du sort absorbé)
+    id: "galdr_staff",
+    name: "Bâton d'absorption",
+    tree: "vitki",
+    maxLevel: 5,
+    target: "self",
+    range: 0,
+    cooldownMs: 1000,
+    effects: (lv) => [{ kind: "buff", flag: "magic_rod", durationMs: 400 + 200 * lv }],
+  },
+  {
+    // Land Protector (remise le 19/12/2026 : zone au sol où les monstres ne lancent plus de compétences)
+    id: "yggdrasil_ward",
+    name: "Garde d'Yggdrasil",
+    tree: "vitki",
+    maxLevel: 5,
+    target: "self",
+    requires: { muspell_land: 3, aegir_flood: 3, kari_gale: 3 },
+    range: 0,
+    castMs: 5000,
+    cooldownMs: 10_000,
+    effects: (lv) => [{ kind: "ground", ground: "land_protector", radius: [3.5, 3.5, 4.5, 4.5, 5.5][lv - 1]!, durationMs: (165 + 45 * (lv - 1)) * 1000 }],
+  },
+  {
     // Spell Breaker (remise le 19/12/2026, choix de Gauthier ; sans PM : interrompt, et draine des PV au niveau 5)
     id: "galdr_breaker",
     name: "Brise-galdr",
     tree: "vitki",
     maxLevel: 5,
     target: "enemy",
+    requires: { galdr_staff: 1 },
     range: 9,
     castMs: 700,
     cooldownMs: 2000,

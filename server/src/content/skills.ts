@@ -9,6 +9,7 @@
  */
 
 import {
+  type GroundType,
   AUTO_SKILL_SLOTS,
   BASIC_ATTACK,
   TRAPS,
@@ -101,6 +102,8 @@ export type BuffFlag =
   | "immobile"
   /** Prochaine incantation plus rapide (consommé). */
   | "next_cast"
+  /** Magic Rod (2.24) : annule la prochaine compétence à incantation d'un monstre qui vise le joueur (consommé). */
+  | "magic_rod"
   /** Ouvre la Lance de Gunnr. */
   | "fury"
   /** Élément de l'arme. */
@@ -180,6 +183,12 @@ export type SkillEffect =
    * lui retire aussi `drainPct` % de ses PV max, rendus au lanceur.
    */
   | { kind: "spell_break"; drainPct: number }
+  /**
+   * Zone au sol (2.24) : Safety Wall sous l'allié visé (bloque `hits` coups de mêlée), Fire Wall en mur de trois cases
+   * entre le lanceur et le monstre visé (chaque case frappe à `pct` % de MATK en feu et repousse, `hits` fois),
+   * Land Protector centré sur le lanceur. Durée `durationMs`, rayon `radius` (par case).
+   */
+  | { kind: "ground"; ground: GroundType; radius: number; durationMs: number; hits?: number; pct?: number }
   /** Lancer de potion : la potion la plus faible de l'inventaire soigne l'allié, `pct` % de son effet. */
   | { kind: "potion"; pct: number };
 
@@ -567,6 +576,9 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
         case "next_cast":
           parts.push("pour la prochaine incantation seulement");
           break;
+        case "magic_rod":
+          parts.push("annule la prochaine compétence à incantation d'un monstre qui vous vise et rend 20 % par niveau de ses dégâts en PV");
+          break;
         case "fury":
           parts.push("ouvre la Lance de Gunnr");
           break;
@@ -606,6 +618,12 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
       return `Invoque ${e.count} plume (${e.max} au plus) : +3 ATK par plume, consommées par certaines compétences.`;
     case "devotion":
       return `Vous encaissez les coups portés à l'allié pendant ${seconds(e.durationMs)}, tant qu'il reste à ${num(e.range)} tuiles.`;
+    case "ground":
+      if (e.ground === "safety_wall")
+        return `Pose sous l'allié un mur de protection (${num(e.radius)} tuile) qui bloque ${e.hits} coups de mêlée des monstres, pendant ${seconds(e.durationMs)}.`;
+      if (e.ground === "fire_wall")
+        return `Dresse entre vous et le monstre un mur de feu de trois cases : chaque case frappe à ${e.pct} % de la MATK en feu et repousse le monstre qui la traverse, ${e.hits} fois, pendant ${seconds(e.durationMs)}.`;
+      return `Protège le sol autour de vous (${num(e.radius)} tuiles) pendant ${seconds(e.durationMs)} : les monstres n'y lancent plus de compétences, et les pièges et autres zones au sol y disparaissent.`;
     case "turn_undead":
       return "Mort-vivant seulement (hors boss) : chance de le détruire d'un coup, 20 ‰ par niveau + CHA + INT + niveau + jusqu'à 200 ‰ selon ses PV perdus ; sinon niveau + INT + 10 × niveau de compétence en dégâts sacrés.";
     case "spell_break":
@@ -829,11 +847,11 @@ function buildSkill(s: SkillSource): SkillDef {
 const SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set(["buff", "barrier", "devotion"]);
 /** Effets qui excluent la liste de soutien : soins, résurrection, dégâts, invocation, cachette… */
 const NOT_SUPPORT_KINDS: ReadonlySet<SkillEffect["kind"]> = new Set([
-  "heal", "resurrect", "potion", "cure", "damage", "dot", "summon", "hide", "spheres", "charge", "taunt",
+  "heal", "resurrect", "potion", "cure", "damage", "dot", "summon", "hide", "spheres", "charge", "taunt", "ground",
 ]);
 
 /** Postures de combat (riposte, prochaine incantation, immobile) : restent sur la barre, au bon moment. */
-const COMBAT_FLAGS: ReadonlySet<BuffFlag> = new Set(["counter", "next_cast", "immobile"]);
+const COMBAT_FLAGS: ReadonlySet<BuffFlag> = new Set(["counter", "next_cast", "immobile", "magic_rod"]);
 
 /**
  * Renfort (liste de soutien) : sur soi ou un allié, au moins un effet durable, aucun soin ni dégât, pas une

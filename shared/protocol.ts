@@ -1,5 +1,12 @@
 /**
- * Contrat de protocole client <-> serveur — version 2.23 (`PROTOCOL_VERSION` 25).
+ * Contrat de protocole client <-> serveur — version 2.24 (`PROTOCOL_VERSION` 26).
+ *
+ * Nouveautés de la 2.24 : les six compétences retirées de Ragnarok reviennent, sans PM (choix de Gauthier,
+ * 18/12/2026). Turn Undead (Priest), Spell Breaker et Magic Rod (Sage), Safety Wall et Fire Wall (Mage), Land
+ * Protector (Sage). Safety Wall, Fire Wall et Land Protector posent de vraies zones au sol (`EntityKind` `"ground"`,
+ * `EntityState.ground`, `GroundType`). Spell Breaker interrompt l'incantation d'un monstre (événement
+ * `cast_cancel`). Magic Rod annule la prochaine compétence à incantation d'un monstre qui vise le lanceur et rend en
+ * PV 20 % par niveau des dégâts évités (événement `blocked`).
  *
  * Nouveautés de la 2.23 : armes de Ragnarok pour toutes les classes (choix de Gauthier, 18/12/2026). Trois types
  * d'armes en plus (`sword_2h` épée à deux mains, `spear_2h` lance à deux mains, `knuckle` gantelets de combat) ;
@@ -168,7 +175,7 @@
  *   sans fermer la connexion.
  */
 
-export const PROTOCOL_VERSION = 25;
+export const PROTOCOL_VERSION = 26;
 
 /**
  * Pièges au sol (2.22) : au plus `maxPerPlayer` par joueur, durée de vie `lifetimeMs`, déclenchés par un monstre à
@@ -571,8 +578,16 @@ export interface Vec2 {
 
 /** `gate` : porte vers une autre zone (y entrer fait changer de zone). */
 /** `companion` : créature invoquée par un joueur (`owner`), qui le suit et combat avec lui. */
-/** `trap` (2.22) : piège posé au sol par un joueur. */
-export type EntityKind = "player" | "monster" | "npc" | "gate" | "companion" | "trap";
+/** `trap` (2.22) : piège posé au sol par un joueur. `ground` (2.24) : zone au sol (Safety Wall, Fire Wall, Land Protector). */
+export type EntityKind = "player" | "monster" | "npc" | "gate" | "companion" | "trap" | "ground";
+
+/**
+ * Zones au sol (2.24, comme dans Ragnarok) : `safety_wall` bloque les coups de mêlée des monstres sur les joueurs
+ * qui s'y tiennent (un nombre de coups), `fire_wall` (une case d'un mur de trois) frappe en feu et repousse les
+ * monstres qui la traversent (un nombre de coups), `land_protector` empêche les monstres de lancer leurs
+ * compétences dans la zone, efface les pièges et les autres zones au sol qu'elle couvre et empêche d'en poser.
+ */
+export type GroundType = "safety_wall" | "fire_wall" | "land_protector";
 
 /** Rôle d'un PNJ : `storage` = gardien du coffre ; `quests` = donneur des quêtes journalières. */
 export type NpcRole = "storage" | "quests";
@@ -796,6 +811,8 @@ export interface EntityState {
   homun?: { species: HomunSpecies; evolved: boolean };
   /** Pièges seulement (2.22) : compétence qui l'a posé (`owner` = le joueur). */
   trapSkill?: SkillId;
+  /** Zones au sol seulement (2.24) : type, compétence et rayon en tuiles (`owner` = le joueur). */
+  ground?: { type: GroundType; skill: SkillId; radius: number };
   /**
    * Monstres seulement : affaiblissements en cours (absent = aucun). Une compétence relancée sur
    * le même monstre remplace son affaiblissement précédent.
@@ -1995,7 +2012,7 @@ export type ServerMessage =
   | { t: "event"; kind: "miss"; target: EntityId; source: EntityId; skill?: SkillId; perfect?: true }
   /** Début d'une incantation, qui finit à `until` (temps serveur). */
   | { t: "event"; kind: "cast"; source: EntityId; target: EntityId | null; skill: SkillId; until: number }
-  /** Incantation d'un monstre interrompue (2.24, Spell Breaker) par le joueur `by`. */
+  /** Incantation d'un monstre interrompue (2.24, Spell Breaker ou Land Protector) par le joueur `by`. */
   | { t: "event"; kind: "cast_cancel"; source: EntityId; by: EntityId; skill: SkillId }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
