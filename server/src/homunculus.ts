@@ -8,7 +8,7 @@
  */
 
 import { HOMUN_SPECIES, HOMUNCULUS, type HomunSkillInfo, type HomunSpecies, type HomunState } from "../../shared/protocol.ts";
-import type { Attributes } from "./combat/stats.ts";
+import { type Attributes, steppedSquare } from "./combat/stats.ts";
 
 /** Homoncule tel que sauvegardé avec le personnage. */
 export interface HomunData {
@@ -225,12 +225,13 @@ export function homunStats(h: Pick<HomunData, "species" | "level" | "evolved" | 
   const hpPct = 100 + N.mokkurSkinHp(skinLv) * (skinLv > 0 ? 1 : 0) + N.eirMindHp(mindLv) * (mindLv > 0 ? 1 : 0) + companionPct;
   const maxHp = Math.floor((grow(sp.hp, lv, h.evolved, 1) * hpPct) / 100);
   const { str, agi, vit, int, dex, luk } = attributes;
-  const statusAtk = str + Math.floor(str / 10) ** 2 + Math.floor(dex / 5) + Math.floor(luk / 5);
+  // Paliers de Ragnarok lissés, comme pour les joueurs.
+  const statusAtk = str + steppedSquare(str, 10) + dex / 5 + luk / 5;
   return {
     attributes,
     maxHp,
     atk: Math.floor(((statusAtk + 2 * lv) * (100 + companionPct)) / 100),
-    matk: int + Math.floor(int / 7) ** 2 + lv,
+    matk: Math.floor(int + steppedSquare(int, 7) + lv),
     def: Math.min(60, Math.floor(lv / 3) + (skinLv > 0 ? N.mokkurSkinDef(skinLv) : 0)),
     defSoft: vit,
     mdef: Math.min(60, Math.floor(lv / 4)),

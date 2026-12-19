@@ -112,6 +112,13 @@ interface MockStats {
   crit: number;
 }
 
+/** Palier de Ragnarok `floor(x / n)²` lissé : monte en ligne droite entre deux paliers (copie du serveur). */
+function steppedSquare(x: number, n: number): number {
+  const q = x / n;
+  const k = Math.floor(q);
+  return k * k + (q - k) * (2 * k + 1);
+}
+
 function baseAttributes(): Record<Attribute, number> {
   return { str: 1, agi: 1, vit: 1, int: 1, dex: 1, luk: 1 };
 }
@@ -385,10 +392,10 @@ export class MockWorld {
     const lvl = c.level;
     return {
       maxHp: Math.floor((35 + lvl * 9) * (1 + a.vit / 100)) + this.bonus(c, "maxHp"),
-      attack: a.str + Math.floor(a.str / 10) ** 2 + Math.floor(a.dex / 5) + Math.floor(a.luk / 5) + this.bonus(c, "atk"),
+      attack: Math.floor(a.str + steppedSquare(a.str, 10) + a.dex / 5 + a.luk / 5) + this.bonus(c, "atk"),
       defense: this.bonus(c, "def") + a.vit,
-      power: a.int + Math.floor(a.int / 7) ** 2 + this.bonus(c, "matk"),
-      heal: Math.floor((lvl + a.int) / 8) * 8,
+      power: Math.floor(a.int + steppedSquare(a.int, 7)) + this.bonus(c, "matk"),
+      heal: Math.floor(((lvl + a.int) / 8) * 8),
       hit: lvl + a.dex,
       crit: 10 + Math.floor((a.luk * 10) / 3),
     };
@@ -402,12 +409,12 @@ export class MockWorld {
       maxHp: s.maxHp,
       atk: s.attack - this.bonus(c, "atk"),
       weaponAtk: this.bonus(c, "atk"),
-      matkMin: a.int + Math.floor(a.int / 7) ** 2,
-      matkMax: a.int + Math.floor(a.int / 5) ** 2,
+      matkMin: Math.floor(a.int + steppedSquare(a.int, 7)),
+      matkMax: Math.floor(a.int + steppedSquare(a.int, 5)),
       def: this.bonus(c, "def"),
       defSoft: a.vit,
       mdef: 0,
-      mdefSoft: a.int + Math.floor(a.vit / 2),
+      mdefSoft: Math.floor(a.int + a.vit / 2),
       hit: s.hit,
       flee: c.level + a.agi,
       perfectDodge: 10 + a.luk,
@@ -1582,7 +1589,7 @@ export class MockWorld {
     if (c.hp >= c.maxHp || this.time < c.nextRegenAt) return;
     c.nextRegenAt = this.time + (c.seated ? REGEN.sittingIntervalMs : REGEN.intervalMs);
     const vit = this.totalAttributes(c).vit;
-    c.hp = Math.min(c.maxHp, c.hp + Math.max(1, Math.floor(vit / 5) + Math.floor(c.maxHp / 200)));
+    c.hp = Math.min(c.maxHp, c.hp + Math.max(1, Math.floor(vit / 5 + c.maxHp / 200)));
   }
 
   // --- Monstres ---------------------------------------------------------------------------

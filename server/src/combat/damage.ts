@@ -10,7 +10,7 @@
  * - Modificateurs à venir (élément, race, âmes) : `multiplier` en %, appliqué avant les défenses.
  */
 
-import type { Attributes } from "./stats.ts";
+import { type Attributes, steppedSquare } from "./stats.ts";
 
 export type Rng = () => number;
 
@@ -49,15 +49,17 @@ export interface Defender {
   asleep?: boolean;
 }
 
-/** DEF douce tirée au coup : joueur `fixe + aléa(0 .. VIT²/150 − VIT×0,3 − 1)`, monstre `VIT + aléa(0 .. (VIT/20)² − 1)`. */
+/**
+ * DEF douce tirée au coup : joueur `fixe + aléa(0 .. VIT²/150 − VIT×0,3 − 1)`, monstre `VIT + aléa(0 .. (VIT/20)² − 1)`.
+ * Le palier (VIT/20)² du monstre est lissé (voir `steppedSquare`).
+ */
 export function softDef(d: Defender, rng: Rng): number {
   const vit = d.attributes.vit;
   if (d.kind === "player") {
     const spread = Math.max(0, Math.floor((vit * vit) / 150) - Math.floor((3 * vit) / 10) - 1);
     return d.defSoft + roll(rng, 0, spread);
   }
-  const tw = Math.floor(vit / 20);
-  const spread = tw * tw;
+  const spread = steppedSquare(vit, 20);
   return d.defSoft + (spread > 0 ? Math.floor(rng() * spread) : 0);
 }
 
@@ -150,12 +152,15 @@ export function magicAttack(
   return Math.max(1, raw);
 }
 
-/** Soin de Ragnarok : `floor((niveau + INT) / 8) × facteur`, puis bonus de soin en %. */
+/**
+ * Soin de Ragnarok : `(niveau + INT) / 8 × facteur`, puis bonus de soin en %.
+ * Palier lissé : Ragnarok arrondit (niveau + INT) / 8 avant de multiplier ; ici on n'arrondit qu'à la fin.
+ */
 export function healAmount(level: number, int: number, factor: number, healPct = 0): number {
-  return Math.max(0, Math.floor((Math.floor((level + int) / 8) * factor * (100 + healPct)) / 100));
+  return Math.max(0, Math.floor((((level + int) / 8) * factor * (100 + healPct)) / 100));
 }
 
-/** Régénération naturelle d'un tick : `VIT / 5 + PV max / 200`, au moins 1. */
+/** Régénération naturelle d'un tick : `VIT / 5 + PV max / 200`, au moins 1 (arrondi sur le total). */
 export function regenAmount(vit: number, maxHp: number): number {
-  return Math.max(1, Math.floor(vit / 5) + Math.floor(maxHp / 200));
+  return Math.max(1, Math.floor(vit / 5 + maxHp / 200));
 }

@@ -3053,7 +3053,7 @@ export class World {
       case "claymore_trap":
         return Math.floor(level * (a.dex / 2 + 75) * (2 + a.int / 100));
       case "raven":
-        return Math.floor((Math.floor(a.dex / 10) + Math.floor(a.int / 2) + p.passives.ravenAtk + 40) * 2);
+        return Math.floor((a.dex / 10 + a.int / 2 + p.passives.ravenAtk + 40) * 2);
       case "asura":
         return (p.stats.derived.atk + p.stats.derived.weaponAtk) * 8 + 250 + 150 * level;
       default:
@@ -5038,7 +5038,7 @@ export class World {
       }
       case "heal": {
         const st = monsterStats(m.type);
-        // Soin de Ragnarok : floor((niveau + INT) / 8) × (4 + 8 × niveau de compétence).
+        // Soin de Ragnarok : (niveau + INT) / 8 × (4 + 8 × niveau de compétence), palier lissé.
         const amount = Math.min(m.maxHp - m.hp, healAmount(m.type.level, st.attributes.int, 4 + 8 * effect.level));
         if (amount <= 0) return;
         m.hp += amount;
