@@ -565,12 +565,14 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
   },
   passive("steel_talons", "Serres d'acier", "hunter", 10, (lv) => [{ kind: "ravenAtk", flat: 3 * lv }], { huginn_strike: 5 }), // Steel Crow
   {
-    // Ankle Snare (pièges posés sous la cible et déclenchés aussitôt)
+    // Ankle Snare. Pièges (2.22, choix de Gauthier du 18/12/2026) : posés au sol sur le chemin du monstre visé,
+    // déclenchés par le premier monstre qui passe dessus (voir `TRAPS`).
     id: "gleipnir_snare",
     name: "Lien de Gleipnir",
     tree: "hunter",
     maxLevel: 5,
     target: "enemy",
+    trap: true,
     range: 3,
     cooldownMs: 4000,
     afterCastMs: 1000,
@@ -583,6 +585,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     tree: "hunter",
     maxLevel: 5,
     target: "enemy",
+    trap: true,
     element: "earth",
     range: 3,
     cooldownMs: 3000,
@@ -599,6 +602,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     tree: "hunter",
     maxLevel: 5,
     target: "enemy",
+    trap: true,
     requires: { gleipnir_snare: 1 },
     element: "water",
     damage: "physical",
@@ -618,6 +622,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     tree: "hunter",
     maxLevel: 5,
     target: "enemy",
+    trap: true,
     requires: { gleipnir_snare: 1 },
     range: 3,
     area: { radius: 2, center: "target" },
@@ -632,6 +637,7 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     tree: "hunter",
     maxLevel: 5,
     target: "enemy",
+    trap: true,
     requires: { ember_trap: 1, frost_trap: 1 },
     element: "fire",
     range: 3,

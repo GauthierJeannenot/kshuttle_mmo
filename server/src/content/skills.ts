@@ -11,6 +11,7 @@
 import {
   AUTO_SKILL_SLOTS,
   BASIC_ATTACK,
+  TRAPS,
   baseClassOf,
   isEvolution,
   type Attribute,
@@ -288,6 +289,8 @@ export interface SkillSource {
   basic?: true;
   chained?: true;
   song?: true;
+  /** Piège au sol (2.22). */
+  trap?: true;
   /** Phrase ajoutée à la description (mécanique non chiffrée). */
   note?: PerLevel<string>;
 }
@@ -675,6 +678,7 @@ function describeLevel(s: SkillSource, lv: number, def: SkillLevelDef): string {
   const parts: string[] = [];
   if (s.basic) parts.push("Attaque normale, au rythme de l'ASPD. Portée de l'arc à l'arc, sinon mêlée.");
   if (s.chained) parts.push("Enchaînée automatiquement.");
+  if (s.trap) parts.push(`Pose un piège au sol sur le chemin du monstre visé (${TRAPS.maxPerPlayer} au plus, ${seconds(TRAPS.lifetimeMs)}) ; le premier monstre qui passe dessus le déclenche.`);
   for (const p of def.passives) parts.push(describePassive(p, lv));
   for (const e of def.effects) parts.push(describeEffect(e, s, lv, def.area));
   const note = at(s.note, lv, "");
@@ -711,7 +715,7 @@ export const JOB_TEMPO: Partial<Record<Job, number>> = {
   alchemist: 2.2,
   runecaster: 1.12,
   skald: 0.3,
-  hunter: 1.35,
+  hunter: 1.42,
   shadowblade: 1.1,
   vargr: 0.3,
   valkyrie: 0.8,
@@ -791,6 +795,7 @@ function buildSkill(s: SkillSource): SkillDef {
   if (s.basic) skill.basic = true;
   if (s.chained) skill.chained = true;
   if (s.song) skill.song = true;
+  if (s.trap) skill.trap = true;
   if (isSupportDef(skill)) skill.support = true;
   return skill;
 }
@@ -852,6 +857,7 @@ export function skillInfos(): SkillInfo[] {
     if (s.damage) info.damage = s.damage;
     if (s.basic) info.basic = true;
     if (s.support) info.support = true;
+    if (s.trap) info.trap = true;
     return info;
   });
 }
