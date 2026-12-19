@@ -53,7 +53,7 @@ describe("zones et contenu", () => {
     assert.ok(levels[0]! < levels[1]! && levels[1]! < levels[2]!);
   });
 
-  it("chaque monstre a une table de butin : composants de forge, éclat d'étoile, une âme à 0,01 %, équipement à emplacements très rare", () => {
+  it("chaque monstre a une table de butin : composants de forge, éclat d'étoile, une âme à 0,01 %, équipement à emplacements très rare, armes de son niveau", () => {
     // Boss et serviteurs (contrat 2.13) : voir « boss de zone ».
     for (const m of MONSTER_TYPES.filter((t) => !t.mvp && !t.escort)) {
       const table = LOOT_TABLES[m.id];
@@ -69,6 +69,12 @@ describe("zones et contenu", () => {
         }
         const def = ITEMS_BY_ID.get(e.item);
         assert.ok(def, `objet inconnu ${e.item}`);
+        if (def.kind === "equipment") {
+          // Armes sans emplacement (19/12) : une arme de la zone du monstre, taux de 0,01 % à 1 %.
+          assert.ok(e.weaponDrop && def.weapon, `${e.item} : seules les armes tombent sans emplacement`);
+          assert.ok(e.chance >= 0.0001 && e.chance <= 0.01, `${e.item} sur ${m.id} : taux ${e.chance}`);
+          continue;
+        }
         kinds.add(def.kind);
         if (def.kind === "soul") assert.equal(e.chance, 0.0001, "âmes au taux de Ragnarok");
       }

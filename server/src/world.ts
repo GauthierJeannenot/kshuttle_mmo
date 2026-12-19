@@ -574,6 +574,11 @@ export class World {
   /** Acheteurs qui ont ouvert chaque échoppe, par vendeur (prévenus à sa fermeture). */
   private readonly browsers = new Map<EntityId, Set<EntityId>>();
   private readonly rng: () => number;
+  /**
+   * Tirages des armes sans emplacement en butin (19/12/2026) : flux à part, pour que leur ajout ne décale pas les
+   * tirages du combat (les simulations d'équilibrage à graine fixe restent identiques). Graine fixe si `rng` l'est.
+   */
+  private readonly weaponDropRng: () => number;
   private readonly now: () => number;
   private nextMonsterId = 1;
   /** Groupes (fournis par la passerelle, communs à toutes les zones). */
@@ -583,6 +588,10 @@ export class World {
   constructor(zone: Zone, options: WorldOptions = {}) {
     this.zone = zone;
     this.rng = options.rng ?? Math.random;
+    if (options.rng) {
+      let seed = 0x9e3779b9;
+      this.weaponDropRng = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0), seed / 4294967296);
+    } else this.weaponDropRng = Math.random;
     this.now = options.now ?? Date.now;
     this.partyOf = options.partyOf ?? (() => null);
     this.log = options.log ?? (() => {});
@@ -4349,7 +4358,7 @@ export class World {
   rollLoot(type: MonsterTypeId, mvp = false): ItemInstance[] {
     const out: ItemInstance[] = [];
     for (const entry of (mvp ? MVP_LOOT_TABLES : LOOT_TABLES)[type] ?? []) {
-      if (this.rng() >= entry.chance) continue;
+      if ((entry.weaponDrop ? this.weaponDropRng : this.rng)() >= entry.chance) continue;
       if (entry.slottedFromZone !== undefined) {
         const pool = slottedEquipmentOfZone(entry.slottedFromZone);
         const def = pool[Math.floor(this.rng() * pool.length)];
