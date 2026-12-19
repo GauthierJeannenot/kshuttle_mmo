@@ -169,6 +169,17 @@ export type SkillEffect =
   | { kind: "cure"; ailments: Ailment[] }
   /** Fonce jusqu'à la cible. */
   | { kind: "charge" }
+  /**
+   * Turn Undead (Ragnarok) : sur un monstre d'élément mort-vivant hors boss, chance en ‰ de le détruire d'un coup
+   * = 20 × niveau + CHA + INT + niveau de base + 200 × (1 − PV / PV max) ; sinon (ou sur un boss) dégâts sacrés
+   * fixes = niveau de base + INT + 10 × niveau. Sans effet sur les autres monstres.
+   */
+  | { kind: "turn_undead" }
+  /**
+   * Spell Breaker (Ragnarok) : interrompt l'incantation en cours du monstre ; au niveau `drainFromLevel` et plus,
+   * lui retire aussi `drainPct` % de ses PV max, rendus au lanceur.
+   */
+  | { kind: "spell_break"; drainPct: number }
   /** Lancer de potion : la potion la plus faible de l'inventaire soigne l'allié, `pct` % de son effet. */
   | { kind: "potion"; pct: number };
 
@@ -595,6 +606,10 @@ function describeEffect(e: SkillEffect, s: SkillSource, lv: number, area: { radi
       return `Invoque ${e.count} plume (${e.max} au plus) : +3 ATK par plume, consommées par certaines compétences.`;
     case "devotion":
       return `Vous encaissez les coups portés à l'allié pendant ${seconds(e.durationMs)}, tant qu'il reste à ${num(e.range)} tuiles.`;
+    case "turn_undead":
+      return "Mort-vivant seulement (hors boss) : chance de le détruire d'un coup, 20 ‰ par niveau + CHA + INT + niveau + jusqu'à 200 ‰ selon ses PV perdus ; sinon niveau + INT + 10 × niveau de compétence en dégâts sacrés.";
+    case "spell_break":
+      return e.drainPct > 0 ? `Interrompt l'incantation de la cible et lui retire ${e.drainPct} % de ses PV max, que vous récupérez.` : "Interrompt l'incantation de la cible.";
     case "dispel":
       return `${e.chancePct} % de chance de retirer garde, accélération et renforts de la cible.`;
     case "cure":

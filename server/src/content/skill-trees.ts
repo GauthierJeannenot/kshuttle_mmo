@@ -1168,6 +1168,22 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     effects: (lv) => [{ kind: "resurrect", hpPct: [10, 30, 50, 80][lv - 1]! }],
   },
   {
+    // Turn Undead (remise le 19/12/2026, choix de Gauthier)
+    id: "draugr_rest",
+    name: "Repos des draugar",
+    tree: "volva",
+    maxLevel: 10,
+    target: "enemy",
+    requires: { valhalla_return: 1, vidar_seal: 3 },
+    element: "holy",
+    damage: "magic",
+    range: SPELL_RANGE,
+    castMs: 1000,
+    afterCastMs: 3000,
+    cooldownMs: 3000,
+    effects: () => [{ kind: "turn_undead" }],
+  },
+  {
     // Lex Divina
     id: "vidar_seal",
     name: "Sceau de Víðarr",
@@ -1447,6 +1463,18 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
     (lv) => [{ kind: "proc", chancePct: 3 * lv, cast: ["kenaz_rune", "hagalaz_rune", "thurisaz_rune"] }],
     { book_mastery: 4 },
   ), // Hindsight (Auto Spell)
+  {
+    // Spell Breaker (remise le 19/12/2026, choix de Gauthier ; sans PM : interrompt, et draine des PV au niveau 5)
+    id: "galdr_breaker",
+    name: "Brise-galdr",
+    tree: "vitki",
+    maxLevel: 5,
+    target: "enemy",
+    range: 9,
+    castMs: 700,
+    cooldownMs: 2000,
+    effects: (lv) => [{ kind: "spell_break", drainPct: lv >= 5 ? 2 : 0 }],
+  },
   endow("fire_endow", "Arme de Kenaz", "fire", { kenaz_rune: 1, book_mastery: 5 }), // Endow Blaze
   endow("water_endow", "Arme de Hagalaz", "water", { hagalaz_rune: 1, book_mastery: 5 }), // Endow Tsunami
   endow("wind_endow", "Arme de Thurisaz", "wind", { thurisaz_rune: 1, book_mastery: 5 }), // Endow Tornado

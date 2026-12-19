@@ -1995,6 +1995,8 @@ export type ServerMessage =
   | { t: "event"; kind: "miss"; target: EntityId; source: EntityId; skill?: SkillId; perfect?: true }
   /** Début d'une incantation, qui finit à `until` (temps serveur). */
   | { t: "event"; kind: "cast"; source: EntityId; target: EntityId | null; skill: SkillId; until: number }
+  /** Incantation d'un monstre interrompue (2.24, Spell Breaker) par le joueur `by`. */
+  | { t: "event"; kind: "cast_cancel"; source: EntityId; by: EntityId; skill: SkillId }
   | { t: "event"; kind: "skill"; source: EntityId; target: EntityId | null; skill: SkillId }
   | { t: "event"; kind: "death"; target: EntityId; source?: EntityId }
   | { t: "event"; kind: "respawn"; target: EntityId }

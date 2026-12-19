@@ -2920,6 +2920,33 @@ export class World {
           a.selfDirty = true;
         }
         return;
+      case "turn_undead":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          if (this.monsterDefElement(m).element !== "undead") {
+            this.events.push({ t: "event", kind: "miss", target: m.id, source: p.id, skill: skill.id });
+            continue;
+          }
+          const a = p.stats.attributes;
+          const chance = 20 * level + a.luk + a.int + p.data.level + 200 * (1 - m.hp / m.maxHp);
+          if (!m.type.boss && this.rng() * 1000 < chance) this.damageMonster(m, p, m.hp, skill.id);
+          else this.damageMonster(m, p, p.data.level + a.int + 10 * level, skill.id);
+        }
+        return;
+      case "spell_break":
+        for (const m of monsters) {
+          if (!alive(m)) continue;
+          this.engage(m, p);
+          if (m.casting) {
+            m.casting = null;
+            this.events.push({ t: "event", kind: "cast_cancel", source: m.id, by: p.id, skill: skill.id });
+          }
+          if (effect.drainPct > 0) {
+            const drained = this.damageMonster(m, p, Math.floor((m.maxHp * effect.drainPct) / 100), skill.id);
+            if (drained > 0) this.healPlayer(p, drained, p.id, skill.id, true);
+          }
+        }
+        return;
       case "dispel":
         for (const m of monsters) {
           if (!alive(m)) continue;
