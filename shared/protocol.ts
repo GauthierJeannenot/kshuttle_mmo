@@ -7,6 +7,7 @@
  * `EntityState.ground`, `GroundType`). Spell Breaker interrompt l'incantation d'un monstre (événement
  * `cast_cancel`). Magic Rod annule la prochaine compétence à incantation d'un monstre qui vise le lanceur et rend en
  * PV 20 % par niveau des dégâts évités (événement `blocked`).
+ * Le Rogue (Vargr) perd l'arc et Tir du hors-la-loi (Double Strafe) : son build archer est retiré (19/12/2026).
  *
  * Nouveautés de la 2.23 : armes de Ragnarok pour toutes les classes (choix de Gauthier, 18/12/2026). Trois types
  * d'armes en plus (`sword_2h` épée à deux mains, `spear_2h` lance à deux mains, `knuckle` gantelets de combat) ;
@@ -1093,7 +1094,8 @@ export const JOB_WEAPONS: Record<Job, readonly WeaponType[]> = {
   valkyrie: ["knuckle", "mace", "staff"],
   thief: ["dagger", "sword_1h", "axe_1h", "bow"],
   shadowblade: ["dagger", "sword_1h", "axe_1h", "katar"],
-  vargr: ["dagger", "sword_1h", "bow"],
+  // Rogue sans arc (choix de Gauthier du 19/12/2026) : le build archer du Rogue est retiré du jeu.
+  vargr: ["dagger", "sword_1h"],
   merchant: ["dagger", "sword_1h", "axe_1h", "axe_2h", "mace"],
   smith: ["dagger", "sword_1h", "axe_1h", "axe_2h", "mace"],
   alchemist: ["dagger", "sword_1h", "axe_1h", "axe_2h", "mace"],

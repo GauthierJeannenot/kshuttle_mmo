@@ -869,9 +869,10 @@ export const SKILLS: SkillDef[] = SKILL_TREE_SOURCES.map(buildSkill);
 
 /**
  * Compétences retirées du jeu : oubliées au chargement d'un personnage, leurs points rendus, sans vider le reste
- * de l'arbre. Vigueur de Thor : réunie à la Rage de Módi le 18/12/2026.
+ * de l'arbre. Vigueur de Thor : réunie à la Rage de Módi le 18/12/2026. Tir du hors-la-loi : build archer du
+ * Rogue retiré le 19/12/2026.
  */
-export const REMOVED_SKILLS: ReadonlySet<SkillId> = new Set(["thor_vigor"]);
+export const REMOVED_SKILLS: ReadonlySet<SkillId> = new Set(["thor_vigor", "outlaw_shot"]);
 export const SKILLS_BY_ID: ReadonlyMap<SkillId, SkillDef> = new Map(SKILLS.map((s) => [s.id, s]));
 
 /** Informations publiques des compétences (envoyées dans `welcome`). */

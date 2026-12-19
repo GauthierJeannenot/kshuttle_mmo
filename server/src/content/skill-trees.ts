@@ -1780,7 +1780,6 @@ export const SKILL_TREE_SOURCES: SkillSource[] = [
 
   // ===== Vargr (évolution du voleur, Malandrin) ===============================
   mastery("outlaw_blade", "Lame du hors-la-loi", "vargr", 4, ["dagger", "sword_1h"]), // Sword Mastery
-  doubleStrafe("outlaw_shot", "Tir du hors-la-loi", "vargr"), // Double Strafe
   // Build pilleur du Vargr (choix de Gauthier du 18/12/2026) : vol d'objets et de pièces renforcé par rapport à Ragnarok.
   passive("quick_hands", "Mains lestes", "vargr", 10, (lv) => [{ kind: "proc", chancePct: 5 + 2 * lv, steal: true }], { pilfer: 1 }), // Gank (Snatcher)
   {
