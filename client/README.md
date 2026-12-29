@@ -26,7 +26,7 @@ Test de bout en bout (`e2e/`, `playwright.config.ts`) : un nouveau personnage ni
 Il faut PostgreSQL (`npm run db:up` dans `server/`, ou `DATABASE_URL`) ; Playwright démarre seul
 le serveur de jeu (port 8091) et Vite (port 5174). La première fois : `npx playwright install chromium`.
 Rien n'est accéléré : les quêtes gardent leur calibrage (~10 min chacune), compter 25 à 45 minutes.
-Ces tests tournent chaque nuit à 3 h, heure de Paris (workflow « Nuit », `.github/workflows/nightly.yml`,
+Ces tests tournent chaque nuit sauf le dimanche, à 3 h, heure de Paris (workflow « Nuit », `.github/workflows/nightly.yml`,
 aussi lançable à la main depuis l'onglet Actions), pas sur les PR : ils portent l'étiquette `@nuit`.
 Les tests courts (sans `@nuit`, ex. `e2e/itemisation.spec.ts`) tournent sur chaque PR :
 `npm run e2e -- --grep-invert @nuit`. Chaque parcours écrit ses observables
