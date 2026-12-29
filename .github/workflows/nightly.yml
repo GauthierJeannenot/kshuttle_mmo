@@ -7,7 +7,8 @@ name: Nuit
 on:
   schedule:
     # 3 h à Paris en heure d'hiver (UTC+1). GitHub ne connaît que l'UTC : 4 h en heure d'été.
-    - cron: "0 2 * * *"
+    # Du lundi au samedi : pas de lancement le dimanche.
+    - cron: "0 2 * * 1-6"
   # Lancement à la main depuis l'onglet Actions.
   workflow_dispatch:
 
